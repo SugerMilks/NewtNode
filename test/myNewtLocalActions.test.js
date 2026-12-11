@@ -135,7 +135,8 @@ test("each-image workflows and previews wire all named sources and verify the re
     const built = buildMyNewtLocalWorkflow(p.workflowId, { catalog, createData: (_, title) => ({ title }), nodeWidth: () => 500, sourceNodes: state.nodes, ...p });
     const completed = { ...state, nodes: [...state.nodes, ...built.nodes], edges: [...state.edges, ...built.edges, ...built.externalEdges] };
     const result = { createdIds: built.nodes.map((node) => node.id) };
-    assert.equal(new Set(completed.nodes.map((node) => node.data?.title).filter(Boolean)).size, completed.nodes.filter((node) => node.data?.title).length);
+    for (const node of built.nodes) assert.equal(node.data.title, catalog.find(entry => entry.type === node.type).label);
+    assert.equal(new Set(completed.nodes.map(node => node.id)).size, completed.nodes.length);
     assert.equal(verifyMyNewtLocalResult(compiled.action, result, completed, state).length, built.nodes.length);
     assert.throws(() => verifyMyNewtLocalResult(compiled.action, result, { ...completed, edges: completed.edges.filter((edge) => edge !== built.externalEdges[0]) }, state), /reference was not connected/);
     if (p.copies) { assert.equal(built.nodes.filter((node) => node.type === "utility" && node.data.utilityImageModel === "Coverage").length, 2); assert.equal(built.externalEdges.length, 2); }
@@ -143,7 +144,7 @@ test("each-image workflows and previews wire all named sources and verify the re
   }
 });
 
-test("duplicates preserve outputs, internal references, external incoming edges, groups and unique names", () => {
+test("duplicates preserve outputs, internal references and node names with unique IDs and groups", () => {
   const state = assetGraph();
   state.nodes[1].data = { ...state.nodes[1].data, resultItems: [{ url: "/outputs/full.png" }], locked: true };
   state.edges.push({ from: { nodeId: "park", port: "imageOut" }, to: { nodeId: "image", port: "imagePromptIn" } }, { from: { nodeId: "image", port: "imageOut" }, to: { nodeId: "preview", port: "sourceIn" } });
@@ -155,7 +156,8 @@ test("duplicates preserve outputs, internal references, external incoming edges,
     assert.equal(built.nodes.length, 4); assert.equal(built.edges.length, 2); assert.equal(built.externalEdges.length, 2); assert.equal(built.groups.length, 2);
     assert.equal(new Set([...state.groups, ...built.groups].map((group) => group.name)).size, 3);
     assert.ok(built.groups[1].x > built.groups[0].x + built.groups[0].width);
-    assert.equal(new Set(built.nodes.map((node) => node.data.title)).size, 4);
+    assert.deepEqual(built.nodes.map(node => node.data.title), ["Image Model", "Preview", "Image Model", "Preview"]);
+    assert.equal(new Set([...state.nodes, ...built.nodes].map(node => node.id)).size, state.nodes.length + 4);
     assert.deepEqual(built.nodes[0].data.resultItems, state.nodes[1].data.resultItems);
     assert.equal(built.nodes[0].data.locked, true);
     assert.equal(verifyMyNewtLocalResult(compiled.action, { createdIds: built.nodes.map((node) => node.id) }, { ...state, nodes: [...state.nodes, ...built.nodes], edges: [...state.edges, ...built.edges, ...built.externalEdges] }, state).length, 4);
@@ -164,6 +166,17 @@ test("duplicates preserve outputs, internal references, external incoming edges,
   assert.equal(compile('Duplicate 99 copies of "Image Model"', state).route, "blocked");
   state.nodes[1].data.status = "generating";
   assert.equal(compile('Duplicate "Image Model"', state).route, "blocked");
+});
+
+test("Newt copies simplify legacy defaults but retain custom titles and refuse ambiguous name commands", () => {
+  const state = graph();
+  state.nodes[1].data.title = "Image Model 2 Copy";
+  state.nodes[3].data.title = "Hero Shot 2";
+  const before = structuredClone(state);
+  const copied = buildMyNewtDuplicateGraph(state, ["image", "preview"], 2);
+  assert.deepEqual(copied.nodes.map(node => node.data.title), ["Image Model", "Hero Shot 2", "Image Model", "Hero Shot 2"]);
+  assert.deepEqual(state, before);
+  assert.match(compile('Rename "Image Model" to "Frames"', { ...state, nodes: [...state.nodes, ...copied.nodes] }).error, /More than one/);
 });
 
 test("planned source changes are detected even in compact action snapshots", () => {

@@ -96,6 +96,19 @@ test("copying selections preserves the source and isolates the new graph", () =>
   assert.equal(copied.selectedNodeIds.length, 2);
 });
 
+test("canvas copies simplify default titles without renaming originals, moved nodes or custom titles", () => {
+  const graph = fixture();
+  graph.nodes[0].data.title = "Image 3 Copy";
+  graph.nodes[1].data.title = "Hero Shot 2";
+  const before = structuredClone(graph);
+  assert.deepEqual(copyCanvasGraph(graph, "one", "copy").nodes.map(node => node.data.title), ["Image", "Hero Shot 2"]);
+  const copied = transferCanvasNodes(graph, ["a", "b"], "two", true);
+  assert.deepEqual(copied.nodes.filter(node => copied.selectedNodeIds.includes(node.id)).map(node => node.data.title), ["Image", "Hero Shot 2"]);
+  const moved = transferCanvasNodes(graph, ["a", "b"], "two");
+  assert.equal(moved.nodes.find(node => node.id === "a").data.title, "Image 3 Copy");
+  assert.deepEqual(graph, before);
+});
+
 test("canvas undo cannot erase a background generation completed on another canvas", () => {
   const graph = fixture(), snapshot = canvasGraph(graph, "one");
   graph.nodes.find(n => n.id === "c").data.resultUrl = "/outputs/just-finished.png";

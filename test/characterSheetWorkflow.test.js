@@ -210,7 +210,7 @@ test("CU signatures depend on portrait-generation inputs, not the regular sheet"
   }
   for (const patch of [
     { characterPortrait: { url: "/different-portrait.png" } },
-    { characterSheetModel: "Nano Banana 2.1" },
+    { characterSheetModel: "Nano Banana 3" },
     { characterPhysicalDetails: "Scar" }
   ]) {
     assert.notEqual(characterBaseVideoGenerationSignature({ ...data, ...patch }), signature);

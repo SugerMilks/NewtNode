@@ -12,7 +12,7 @@ function fixture(endpoint = atlasSeedanceEstimateEndpoints[0]) {
   return { id: endpoint, display: true, type: "video", currency: "USD", billing_category: "video_token_postpaid", billing_mode: "token_postpaid",
     pricing_mode: endpoint.endsWith("/reference-to-video") ? "runtime_estimate" : "per_second",
     requires_runtime_quote: true, price_version: `sha256:${"a".repeat(64)}`, pricing_params: ["duration", "resolution"],
-    billing_explanation: { lines: [...lines, "The final charge uses actual completion tokens after the task finishes."] }, price_count: 3,
+    billing_explanation: { lines: [...lines, "The final charge uses actual completion tokens after the task finishes."] }, price_count: 4,
     price_rows: Object.entries(atlasSeedanceEstimateRates).map(([resolution, amount]) => ({ row_id: resolution,
       billing_unit: "/s (estimated)", official_price: String(amount), our_price: "0.001", account_price: "0.0001", estimated: true,
       requires_quote: true, quote_defaults: { duration: 5, resolution } })) };
@@ -39,10 +39,34 @@ test("unknown reference-video billing, unverified tiers, invalid durations and a
   }
 });
 
+test("native 4K and refreshed 1080p use standard-column rates across all three routes", () => {
+  for (const endpoint of atlasSeedanceEstimateEndpoints) {
+    const options = { model: endpoint, duration: 4, referenceImageCount: endpoint.endsWith("/reference-to-video") ? 2 : 0 };
+    assert.equal(estimateAtlasVideoCost({ ...options, resolution: "4K" }).amountUsd, 6.126486);
+    assert.equal(estimateAtlasVideoCost({ ...options, resolution: "1080p" }).amountUsd, 3.718143);
+    assert.equal(estimateAtlasVideoCost({ ...options, resolution: "4k-esr" }).amountUsd, null);
+    const entry = parse(fixture(endpoint)).entry;
+    const snapshot = { version: 1, revision: "verified-native-4k", entries: { [`atlas:${endpoint}`]: entry } };
+    assert.equal(estimateAtlasVideoCost({ ...options, resolution: "4k", snapshot }).amountUsd, 6.126486);
+  }
+});
+
+test("old or invalidated catalogs do not invent 4K prices; verified refresh adds the tier", () => {
+  const endpoint = atlasSeedanceEstimateEndpoints[0], key = `atlas:${endpoint}`;
+  const options = { model: endpoint, duration: 4, resolution: "4k" };
+  const entry = parse(fixture(endpoint)).entry;
+  const old = { ...entry, points: entry.points.filter(point => point.dimensions.resolution !== "4k") };
+  const snapshot = { version: 1, revision: "before-4k", entries: { [key]: old } };
+  assert.equal(estimateAtlasVideoCost({ ...options, snapshot }).amountUsd, null);
+  assert.equal(estimateAtlasVideoCost({ ...options, snapshot: { ...snapshot, entries: { [key]: entry } } }).amountUsd, 6.126486);
+  assert.equal(estimateAtlasVideoCost({ ...options, snapshot: { ...snapshot, entries: { [key]: { ...entry, invalidatedAt: "2026-11-23" } } } }).amountUsd, null);
+  assert.ok(old.points.every(point => point.dimensions.resolution !== "4k"));
+});
+
 test("weekly parser accepts published token estimates as estimates and ignores promotional/account columns", () => {
   for (const endpoint of atlasSeedanceEstimateEndpoints) {
     const parsed = parse(fixture(endpoint)); assert.ok(parsed.entry, parsed.issue);
-    assert.equal(parsed.entry.priceKind, "standard-estimate"); assert.equal(parsed.entry.points.length, 81);
+    assert.equal(parsed.entry.priceKind, "standard-estimate"); assert.equal(parsed.entry.points.length, 108);
     const snapshot = { version: 1, revision: "test-atlas-estimates", entries: { [`atlas:${endpoint}`]: { ...parsed.entry, checkedAt: "2026-09-11" } } };
     const price = estimateAtlasVideoCost({ model: endpoint, resolution: "720p", duration: 4, snapshot });
     assert.equal(price.amountUsd, 1.50228); assert.equal(price.pricingVersion, snapshot.revision);

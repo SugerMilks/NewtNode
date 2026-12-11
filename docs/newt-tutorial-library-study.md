@@ -1,5 +1,7 @@
 # Newt Tutorial Library Study
 
+This page records the 2026-11-12 review. See the [2026-11-28 additions](newt-tutorial-additions-2026-11-28.md) for the now-published Vector tutorial, Audio Basics & Character Voices, and Swap Out Character. Historical availability and capability notes below describe the original review, not the current catalog.
+
 ## Evidence and Scope
 
 Reviewed on 2026-11-12 from the [NewtNode tutorial library](https://newtnode-tutorials.sweinzierl.chatgpt.site). Read the complete available English captions for eight tutorials and inspected three selected video frames from each. This is a transcript-led study with sampled visuals, not continuous audiovisual viewing. Automatic captions can contain errors; audio quality, lip sync and continuous motion were not independently assessed.

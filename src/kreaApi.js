@@ -1,19 +1,21 @@
 import { applyPricingQuote } from "./pricingCatalog.js";
 import { kling4ModelName, kling4KreaEndpoint } from "./kling4.js";
-import { isNanoBanana21Model, nanoBanana21ModelName, nanoBanana21KreaEndpoint, buildNanoBanana21Input, nanoBanana21Cost } from "./nanoBanana21.js";
+import { happyWanEndpoint, happyWanModels } from "./happyWan.js";
+import { isNanoBanana3Model, nanoBanana3ModelName, nanoBanana3KreaEndpoint, buildNanoBanana3Input, nanoBanana3Cost, nanoBanana3ResolutionOptions, nanoBanana3Ratios } from "./nanoBanana3.js";
 import { isOpenAiImage26Model, normalizeOpenAiImage26Quality, normalizeOpenAiImage26Background, openAiImage26Variant, validateOpenAiImage26KreaRequest } from "./openAiImage26.js";
 
 export const kreaApiBaseUrl = "https://api.krea.ai";
 
 export const kreaEndpoints = Object.freeze({
   image: Object.freeze({
-    [nanoBanana21ModelName]: nanoBanana21KreaEndpoint,
+    [nanoBanana3ModelName]: nanoBanana3KreaEndpoint,
     "Nano Banana Pro": "/generate/image/google/nano-banana-pro",
     "OpenAI Image 2": "/generate/image/openai/gpt-image-2",
     "OpenAI Image 2.6 Sunburst": "/generate/image/openai/gpt-image-2.6-sunburst",
     "OpenAI Image 2.6 Flare": "/generate/image/openai/gpt-image-2.6-flare"
   }),
   video: Object.freeze({
+    ...Object.fromEntries(happyWanModels.map(model => [model, happyWanEndpoint(model, "krea")])),
     [kling4ModelName]: kling4KreaEndpoint,
     "Seedance 2.0": "/generate/video/bytedance/seedance-2",
     "Seedance 2.5": "/generate/video/bytedance/seedance-2-5",
@@ -115,10 +117,11 @@ export function buildKreaImageInput({
   aspectRatio = "16:9",
   resolution = "2K",
   quality = "high",
-  background = "auto"
+  background = "auto",
+  thinkingLevel
 } = {}) {
   if (!supportsKreaModel("image", modelName)) throw Object.assign(new Error("Unsupported Krea image model. Choose a supported image model."), { status: 400 });
-  if (isNanoBanana21Model(modelName)) return buildNanoBanana21Input({ prompt, images: referenceUrls, aspectRatio, resolution, background, provider: "krea" });
+  if (isNanoBanana3Model(modelName)) return buildNanoBanana3Input({ prompt, images: referenceUrls, aspectRatio, resolution, background, thinkingLevel, provider: "krea" });
   const normalizedResolution = normalizeKreaImageResolution(modelName, resolution);
   const normalizedAspectRatio = normalizeKreaImageAspectRatio(modelName, aspectRatio);
   const refs = referenceUrls.filter(Boolean);
@@ -126,7 +129,7 @@ export function buildKreaImageInput({
 
   if (isOpenAiImage26Model(modelName)) {
     validateOpenAiImage26KreaRequest({ model: modelName, resolution, aspectRatio, referenceCount: refs.length, background });
-    return compact({ ...input, quality: normalizeOpenAiImage26Quality(quality), image_urls: refs,
+    return compact({ ...input, quality: normalizeOpenAiImage26Quality(quality, "krea"), image_urls: refs,
       aspect_ratio: aspectRatio, resolution: normalizedResolution,
       ...(openAiImage26Variant(modelName) === "flare" ? { background: normalizeOpenAiImage26Background(background) } : {}) });
   }
@@ -151,10 +154,18 @@ export function buildKreaImageInput({
 
 export function normalizeKreaImageResolution(modelName, value) {
   const requested = String(value || "2K").toUpperCase();
+  if (isNanoBanana3Model(modelName)) {
+    if (!nanoBanana3ResolutionOptions.includes(requested)) throw Object.assign(new Error("Nano Banana 3 supports 1K, 2K, 4K, or 8K output."), { status: 400 });
+    return requested;
+  }
   return normalizeChoice(requested, ["1K", "2K", "4K"], "2K");
 }
 
 export function normalizeKreaImageAspectRatio(modelName, value) {
+  if (isNanoBanana3Model(modelName)) {
+    if (!nanoBanana3Ratios("krea").includes(value)) throw Object.assign(new Error("Choose a supported Nano Banana 3 aspect ratio for Krea."), { status: 400 });
+    return value;
+  }
   const ratio = String(value || "16:9").match(/\d+(?:\.\d+)?:\d+(?:\.\d+)?/)?.[0] || "16:9";
   const options =
     modelName === "OpenAI Image 2"
@@ -163,8 +174,8 @@ export function normalizeKreaImageAspectRatio(modelName, value) {
   return closestRatio(ratio, options);
 }
 
-export function estimateKreaImageCost({ modelName, resolution, aspectRatio, referenceCount = 0 } = {}) {
-  if (isNanoBanana21Model(modelName)) return applyPricingQuote(nanoBanana21Cost({ provider: "krea", resolution, referenceCount }), "krea", nanoBanana21KreaEndpoint, { resolution });
+export function estimateKreaImageCost({ modelName, resolution, aspectRatio, referenceCount = 0, thinkingLevel } = {}) {
+  if (isNanoBanana3Model(modelName)) return nanoBanana3Cost({ provider: "krea", resolution, thinkingLevel });
   const normalizedResolution = normalizeKreaImageResolution(modelName, resolution);
   const amountUsd = kreaImagePrices[modelName]?.[normalizedResolution] ?? null;
 

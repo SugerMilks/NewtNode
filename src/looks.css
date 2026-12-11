@@ -13,6 +13,9 @@
 .looks-folder input { flex: 1; min-width: 160px; }
 .looks-workspace input, .looks-workspace select { background: #151515; color: #eee; border: 1px solid #363636; border-radius: 6px; padding: 10px 12px; font-size: 14px; min-width: 0; }
 .looks-filters { display: flex; gap: 12px; align-items: center; }
+.looks-library-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.looks-library-controls button { flex-shrink: 0; }
+.looks-library-controls svg { flex-shrink: 0; }
 .looks-search { display: flex; flex: 1; min-width: 100px; align-items: center; gap: 10px; background: #151515; border: 1px solid #363636; border-radius: 6px; padding-left: 12px; color: #999; }
 .looks-search input { width: 100%; background: transparent; border: 0; }
 .looks-workspace button[aria-pressed="true"], .look-detail button[aria-pressed="true"] { color: #e1cc41; border-color: #8a7c27; }
@@ -137,6 +140,7 @@
 @media (max-width: 760px) {
   .looks-workspace { padding: 16px 0; }
   .looks-filters { flex-wrap: wrap; gap: 8px; }
+  .looks-library-controls { width: 100%; }
   .looks-search { flex-basis: 100%; }
   .looks-filters select { flex: 1; }
   .looks-grid { --look-rows: 1; --look-gap: 12; }

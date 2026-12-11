@@ -128,16 +128,13 @@ export function buildMyNewtLocalWorkflow(id, { catalog, createData, nodeWidth, b
   }
   const workflow = localWorkflowShape(id, bindings);
   if (!workflow) throw new Error("Unknown local workflow.");
-  const usedNames = new Set(sourceNodes.map((node) => normalized(node.data?.title)));
   let x = 0;
   const nodes = workflow.types.map((type, index) => {
     const entry = catalog.find((item) => item.type === type);
     if (!entry) throw new Error("A required node type is unavailable.");
     const node = { id: `local-${index}`, type, x, y: 0, data: createData(type, entry.label), };
     if (id === "coverage" && type === "utility") node.data = { ...createData("coverage", entry.label), utilityMode: "image", utilityImageModel: "Coverage", resultType: "image" };
-    const name = node.data.title || entry.label; let suffix = 2;
-    while (usedNames.has(normalized(node.data.title))) node.data.title = `${name} ${suffix++}`;
-    usedNames.add(normalized(node.data.title));
+    node.data.title ||= entry.label;
     if (type === "preview") node.data.previewTab = "layout";
     if (type === "skillDirector" && id === "music-video") { node.data.skillApproach = "music-video"; node.data.skillDirectorAudioMode = "full"; }
     x += nodeWidth(node) + 100;

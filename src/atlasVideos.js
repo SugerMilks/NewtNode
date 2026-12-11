@@ -9,6 +9,7 @@
 import { validateSeedance25Task } from "./seedance25.js";
 import { validateSeedanceDraft } from "./seedanceDraft.js";
 import { buildKling4Input, isKling4Model } from "./kling4.js";
+import { buildHappyWanInput, isHappyWanModel } from "./happyWan.js";
 
 const models = new Map([
   ["seedance 2.0", { id: "bytedance/seedance-2.0", family: "seedance", version: "2.0", limits: [9, 3, 3] }],
@@ -21,10 +22,10 @@ const models = new Map([
 const excludedKlingModels = new Set(["kling o3 pro", "kling o3 4k"]);
 const ratios = ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9"];
 const seedance20Resolutions = ["480p", "720p", "720p-SR", "1080p", "1080p-SR", "1440p-SR", "4k"];
-const seedance25Resolutions = ["480p", "720p", "720p-sr", "720p-esr", "1080p", "1080p-sr", "1080p-esr", "1080p-esr & 60fps", "1440p-sr", "1440p-esr", "4k-esr"];
+const seedance25Resolutions = ["480p", "720p", "720p-sr", "720p-esr", "1080p", "1080p-sr", "1080p-esr", "1080p-esr & 60fps", "1440p-sr", "1440p-esr", "4k-esr", "4k"];
 
 export function supportsAtlasVideoModel(name) {
-  return models.has(modelKey(name)) || isKling4Model(name);
+  return models.has(modelKey(name)) || isKling4Model(name) || isHappyWanModel(name);
 }
 
 // Pure preflight: no uploads, credentials, network calls, clamping, or truncation.
@@ -38,7 +39,7 @@ export function buildAtlasVideoRequest({
   if (excludedKlingModels.has(modelKey(model))) {
     fail("Atlas Kling O3 is excluded from this integration until direct image/video reference mention syntax is verified. Documented <<<element_N>>> tokens require elements[], not images[]. Kling v3 will not be substituted.");
   }
-  const spec = models.get(modelKey(model)) || (isKling4Model(model) ? { family: "kling4" } : null);
+  const spec = models.get(modelKey(model)) || (isKling4Model(model) ? { family: "kling4" } : isHappyWanModel(model) ? { family: "happywan" } : null);
   if (!spec) fail(`Unsupported Atlas video model: ${String(model)}. Kling v3 is not an alias for O3.`);
   const draft = validateSeedanceDraft({ model, seedanceDraft, provider: "atlas" });
   const unsupportedFields = Object.keys(unsupported).filter((field) => unsupported[field] !== undefined);
@@ -61,6 +62,11 @@ export function buildAtlasVideoRequest({
     return buildKling4Input({ provider: "atlas", prompt, duration, resolution, aspectRatio,
       startFrames: first ? [first] : [], endFrames: last ? [last] : [],
       images: refs.images, videos: refs.videos, audio: refs.audios, generateAudio }).input;
+  }
+  if (spec.family === "happywan") {
+    if (seed !== undefined) fail(`Atlas ${model} does not document a seed setting.`);
+    return buildHappyWanInput({ model, provider: "atlas", prompt, duration, resolution, aspectRatio, generateAudio,
+      startFrames: first ? [first] : [], endFrames: last ? [last] : [], images: refs.images, videos: refs.videos, audio: refs.audios }).input;
   }
   const hasReferences = Object.values(refs).some((items) => items.length);
   if (last && !first) fail("Atlas endImage requires startImage.");

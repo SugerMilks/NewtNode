@@ -2,10 +2,12 @@ export const openAiImage26Models = Object.freeze({
   sunburst: "OpenAI Image 2.6 Sunburst",
   flare: "OpenAI Image 2.6 Flare"
 });
-export const openAiImage26QualityOptions = ["low", "medium", "high"];
-export const openAiImage26KreaQualityOptions = [...openAiImage26QualityOptions, "xhigh", "max"];
+export const openAiImage26QualityOptions = ["auto", "low", "medium", "high", "xhigh", "max"];
+export const openAiImage26KreaQualityOptions = openAiImage26QualityOptions.filter(value => value !== "auto");
+export const openAiImage26PlanningOptions = ["low", "medium", "high"];
+export function normalizeOpenAiImage26Planning(value) { return openAiImage26PlanningOptions.includes(value) ? value : "high"; }
 export function openAiImage26Qualities(provider) { return provider === "krea" ? openAiImage26KreaQualityOptions : openAiImage26QualityOptions; }
-// Live Fal and Krea OpenAPI schemas verified 2026-11-04. Atlas has no published 2.6 route yet.
+// Live Fal, Krea and Atlas schemas verified 2026-11-25. Krea has no planning control or Auto quality.
 export const openAiImage26KreaAspectRatios = ["16:9", "2:1", "3:2", "4:3", "1:1", "3:4", "2:3", "1:2", "9:16"];
 export const openAiImage26KreaResolutionOptions = ["1K", "2K", "4K"];
 export const openAiImage26BackgroundOptions = ["auto", "opaque", "transparent"];
@@ -41,7 +43,7 @@ export function migrateOpenAiImagePreferences(values = {}) {
 }
 
 export function isOpenAiImage26Model(model) { return Boolean(openAiImage26Variant(model)); }
-export function normalizeOpenAiImage26Quality(value, provider = "krea") {
+export function normalizeOpenAiImage26Quality(value, provider = "fal") {
   const quality = String(value || "").toLowerCase();
   return openAiImage26Qualities(provider).includes(quality) ? quality : "high";
 }
@@ -56,7 +58,7 @@ export function openAiImage26KreaSelection(data = {}) {
   const aspectRatio = data.aspectRatio === "Auto" ? "Auto" : openAiImage26KreaAspectRatios.includes(data.aspectRatio)
     ? data.aspectRatio : openAiImage26KreaAspectRatios.reduce((best, value) => distance(value) < distance(best) ? value : best);
   const resolution = String(data.resolution || "2K").toUpperCase();
-  return { resolution: openAiImage26KreaResolutionOptions.includes(resolution) ? resolution : "2K", aspectRatio, quality: normalizeOpenAiImage26Quality(data.quality),
+  return { resolution: openAiImage26KreaResolutionOptions.includes(resolution) ? resolution : "2K", aspectRatio, quality: normalizeOpenAiImage26Quality(data.quality, "krea"),
     background: openAiImage26Variant(data.model) === "sunburst" ? "auto" : normalizeOpenAiImage26Background(data.background) };
 }
 
@@ -70,11 +72,12 @@ export function validateOpenAiImage26KreaRequest({ model, resolution, aspectRati
     fail("Krea Sunburst does not currently offer a background setting. Use Auto or enable Fal.");
 }
 
-export function buildOpenAiImage26FalRequest({ model, prompt, size, quality, imageUrls = [], maskUrl, background } = {}) {
+export function buildOpenAiImage26FalRequest({ model, prompt, size, quality, planningEffort = "high", imageUrls = [], maskUrl, background } = {}) {
   const variant = openAiImage26Variant(model);
   const fail = (message) => { throw Object.assign(new Error(message), { status: 400 }); };
   if (!variant) fail("Choose GPT Image 2.6 Sunburst or Flare.");
-  if (String(prompt || "").trim().length < 2 || String(prompt).length > 32000) fail("GPT Image 2.6 needs a prompt between 2 and 32,000 characters.");
+  if (typeof prompt !== "string" || !prompt.trim() || Array.from(prompt).length > 32000) fail("GPT Image 2.6 needs a prompt between 1 and 32,000 characters.");
+  if (!openAiImage26PlanningOptions.includes(planningEffort)) fail("Choose Low, Medium or High planning effort.");
   if (imageUrls.length > 16) fail("Fal GPT Image 2.6 accepts up to 16 reference images. Remove extra references before running.");
   if (maskUrl && !imageUrls.length) fail("An edit mask needs a reference image.");
   const [width, height] = String(size || "").split("x").map(Number);
@@ -83,7 +86,7 @@ export function buildOpenAiImage26FalRequest({ model, prompt, size, quality, ima
     fail("GPT Image 2.6 requires valid image dimensions up to 4K.");
   return {
     endpoint: `openai/gpt-image-2.6/${variant}/${imageUrls.length ? "edit" : "text-to-image"}`,
-    input: { prompt, image_size: { width, height }, quality: normalizeOpenAiImage26Quality(quality, "fal"),
+    input: { prompt, image_size: { width, height }, quality: normalizeOpenAiImage26Quality(quality, "fal"), reasoning_effort: planningEffort,
       background: normalizeOpenAiImage26Background(background), num_images: 1, output_format: "png", sync_mode: false,
       ...(imageUrls.length ? { image_urls: imageUrls } : {}), ...(maskUrl ? { mask_url: maskUrl } : {}) }
   };
@@ -94,5 +97,5 @@ export function openAiImage26Cost({ model, provider, endpoint, resolution, size,
   return { amountUsd: null, currency: "USD", unit: "image", units: 1, mediaType: "image", model,
     provider, endpoint, resolution, size, quality,
     pricingBasis: "Variable token-based cost; GPT Image 2.6 per-image estimate is not yet verified.",
-    pricingSource: "gpt-image-2.6-provider-docs-2026-11-04" };
+    pricingSource: "gpt-image-2.6-provider-docs-2026-11-25" };
 }

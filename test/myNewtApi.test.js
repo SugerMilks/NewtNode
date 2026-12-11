@@ -67,7 +67,7 @@ test("favorite models cannot be silently ignored by an older backend", async (t)
   let available = false;
   t.after(() => { globalThis.fetch = original; });
   globalThis.fetch = async (url, options) => {
-    if (String(url).endsWith("/api/health")) return new Response(JSON.stringify({ ok: true, routes: { myNewtPlanning: true, myNewtLocalActions: true, myNewtBackgroundActions: true, myNewtApprovedWork: true, myNewtCreativeSkills: true, myNewtCanvasOrganization: true, myNewtFavoriteModels: available } }));
+    if (String(url).endsWith("/api/health")) return new Response(JSON.stringify({ ok: true, routes: { myNewtPlanning: true, myNewtLocalActions: true, myNewtBackgroundActions: true, myNewtApprovedWork: true, myNewtCreativeSkills: true, myNewtCanvasOrganization: true, myNewtFavoriteModels: true, myNewtFavoritePresetCopies: available } }));
     posts.push(JSON.parse(options.body)); return new Response(JSON.stringify({ id: "test" }));
   };
   const settings = { favoriteImageModel: "Nano Banana Pro", favoriteVideoModel: "Seedance 2.5" };

@@ -24,6 +24,8 @@ export const myNewtModelRates = Object.freeze({
   "gpt-5.6-sol": { input: 4, cached: 0.4, writes: 5, output: 20 },
   // GPT-6 Sol Standard rates verified 2026-11-04; used by Smart Text, not agent model selection.
   "gpt-6-sol": { input: 2, cached: 0.2, writes: 2.5, output: 10, long: { input: 4, cached: 0.4, writes: 5, output: 15 } },
+  // GPT-6.2 Sol Standard rates verified 2026-11-22, including Fal/OpenRouter.
+  "gpt-6.2-sol": { input: 2, cached: 0.1, writes: 2.5, output: 10, long: { input: 4, cached: 0.2, writes: 5, output: 15 } },
   "gpt-6-astra": { input: 10, cached: 1, writes: 12.5, output: 50 }
 });
 
@@ -35,7 +37,8 @@ export function myNewtReasoningProfile(settings = {}, { brief = "", escalated = 
   const economy = mode === "economy" || (mode === "auto" && !escalated && routine && !creative);
   return economy
     ? { model: "gpt-5.6-luna", effort: "medium", maxOutputTokens: 4000, reason: mode === "economy" ? "Economy selected" : "Routine project operation" }
-    : { model: "gpt-6-astra", effort: effort.value, maxOutputTokens: effort.maxOutputTokens, reason: escalated ? "Creative reasoning required" : "Creative or complex task" };
+    : { model: mode === "best" ? "gpt-6-astra" : "gpt-6.2-sol", effort: effort.value, maxOutputTokens: effort.maxOutputTokens,
+      reason: mode === "best" ? "Best selected" : escalated ? "Creative reasoning required" : "Balanced creative reasoning" };
 }
 
 export function myNewtTokenCost(model, usage, rates = currentOpenAiRates(myNewtModelRates)) {

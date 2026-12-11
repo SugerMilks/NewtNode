@@ -1,14 +1,14 @@
 import sharp from "sharp";
 
-// Allocate the source alpha across overlapping children rather than multiplying each
-// child independently, which would thicken semi-transparent edges when composited.
+// Constrain transparent edges without erasing completed pixels behind opaque content.
+// Only partial source coverage needs allocation to avoid thickening soft edges.
 export function confineLayerAlpha(pixels, source, remaining, opacity = 1) {
   for (let p = 0, i = 3; i < pixels.length; p++, i += 4) {
     const alpha = source[i] / 255 * opacity;
     const original = pixels[i] / 255;
     const visible = remaining[p] * original;
     const available = 1 - alpha * (1 - remaining[p]);
-    pixels[i] = available > 0 ? Math.round(255 * alpha * visible / available) : 0;
+    if (alpha < 1) pixels[i] = available > 0 ? Math.round(255 * alpha * visible / available) : 0;
     remaining[p] *= 1 - original;
   }
   return pixels;

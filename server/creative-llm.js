@@ -3,11 +3,13 @@ import { explorePlanSchema, normalizeExplorePlan } from "../src/explore.js";
 import { storyboardCastSchema } from "../src/storyboardCast.js";
 import { storyboardPlanSchema, storyboardRevisionSchema, storyboardReviewSchema, storyboardCastRepairSchema } from "../src/storyboardWorkflow.js";
 import { filmDirectorApproachOptions } from "../src/filmDirectorApproaches.js";
+import { filmDirectorDurationOptions } from "../src/filmDirectorDurations.js";
 import { scriptCatalogSchema, scriptOcrSchema, scriptShotsSchema } from "../src/storyboardScriptImport.js";
 import { storyboardCameraChoices } from "../src/storyboardCinematography.js";
 import { vectorLayerNameSchema } from "./vector-layer-names.js";
 import { lookAnalysisSchema } from "./looks-analysis.js";
 import { createLookAnalysisSchema } from "../src/createLookStyle.js";
+import { assistantResponseSchema } from "../src/assistantConversation.js";
 
 export const creativeOpenAiModel = "gpt-6-astra";
 export const creativeFalModel = `openai/${creativeOpenAiModel}`;
@@ -26,6 +28,7 @@ const cameraShot = { number, shotFrame: nonempty, cameraAngle: nonempty, lensBeh
 const captions = object({ descriptions: list(nonempty, 1, 35) });
 
 export const creativeSchemas = {
+  "assistant-chat": assistantResponseSchema,
   "look-style-analysis": lookAnalysisSchema,
   "look-create-analysis": createLookAnalysisSchema,
   "vector-layer-names": vectorLayerNameSchema,
@@ -43,7 +46,7 @@ export const creativeSchemas = {
   "film-director-shotlist": object(shotPlan),
   "film-director-shot-repair": object(shotPlan),
   "film-director-revision": object({
-    changeSummary: nonempty, sceneName: text, videoModel: text, durationSeconds: { type: "string", pattern: "^(?:[4-9]|[12][0-9]|30)$" },
+    changeSummary: nonempty, sceneName: text, videoModel: text, durationSeconds: { type: "string", enum: filmDirectorDurationOptions },
     resolution: nonempty, aspectRatio: nonempty, audioMode: { type: "string", enum: ["production", "full", "silent"] },
     approach: { type: "string", enum: filmDirectorApproachOptions.map((option) => option.value) },
     activeReferenceTags: list(nonempty), styleDirection: text, cameraDirection: text, sceneOverview: text, ...shotPlan
@@ -127,7 +130,7 @@ export function validateCreativeResponse(data, { route, provider, text: outputTe
   const validator = validators.get(route);
   if (!validator) return null;
   data = data?.data || data;
-  const label = route.startsWith("look-") ? "Looks" : route === "explore-plan" ? "Explore" : route.startsWith("vector-") ? "Vector" : route.startsWith("storyboard") ? "Storyboard" : "Director";
+  const label = route === "assistant-chat" ? "Assistant" : route.startsWith("look-") ? "Looks" : route === "explore-plan" ? "Explore" : route.startsWith("vector-") ? "Vector" : route.startsWith("storyboard") ? "Storyboard" : "Director";
   const contents = (Array.isArray(data?.output) ? data.output : []).flatMap((item) => item.content || []);
   if (data?.error || data?.status === "failed") throw new Error(`${label}: ${provider} could not complete this response.`);
   if (data?.partial || data?.status === "incomplete" || ["length", "content_filter"].includes(data?.choices?.[0]?.finish_reason)

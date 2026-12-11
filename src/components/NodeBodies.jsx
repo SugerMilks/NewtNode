@@ -6,6 +6,7 @@ import { applyFilmDirectorAudioPolicyToPrompt, filmDirectorAudioModeOptions, nor
 import { filmDirectorAspectRatioOptions, normalizeFilmDirectorAspectRatio } from "../filmDirectorAspectRatios.js";
 import { filmDirectorDurationOptions } from "../filmDirectorDurations.js";
 import { isKling4Model } from "../kling4.js";
+import { isHappyWanModel, happyWanResolutionOptions, happyWanAspectRatioOptions } from "../happyWan.js";
 import { filmDirectorApproachChanged, filmDirectorApproachOptions, filmDirectorDefaultCameraDirection, filmDirectorMusicVideoError, filmDirectorSupportsMusic, filmDirectorUsesMusic, normalizeFilmDirectorApproach } from "../filmDirectorApproaches.js";
 import { filmDirectorResolutionOptions, normalizeFilmDirectorResolution } from "../filmDirectorResolutions.js";
 import {
@@ -38,8 +39,8 @@ import {
 import { MediaPreview, UploadIcon } from "./MediaViews.jsx";
 import { DirectorTaskStatus } from "./DirectorTaskStatus.jsx";
 import { NodeRow, OutputPortRow, PortHandle } from "./NodePorts.jsx";
-import { smartTextOriginalPrompt } from "../smartTextPrompt.js";
 import { supportsSeedanceDraft, seedanceDraftHint } from "../seedanceDraft.js";
+import { seedance25Krea4kHint } from "../seedance25.js";
 
 export function PlainTextNodeBody({ node, outputPort, onUpdate, onConnectStart, onDisconnectInput, connectedPortKeys }) {
   return (
@@ -50,83 +51,6 @@ export function PlainTextNodeBody({ node, outputPort, onUpdate, onConnectStart, 
           <textarea aria-label="Text prompt" value={node.data.text || ""} onChange={(event) => onUpdate(node.id, { text: event.target.value })} />
         </label>
       </div>
-    </div>
-  );
-}
-
-export function TextModelNodeBody({ node, config, outputPort, incoming, onUpdate, onRun, running, onConnectStart, onDisconnectInput, connectedPortKeys }) {
-  const hasOutputPanel = Boolean(node.data.resultText) || node.data.status === "running" || node.data.status === "complete";
-  const imagePort = config.input.find((port) => port.id === "imageIn");
-  const videoPort = config.input.find((port) => port.id === "videoIn");
-  const hasOutput = Boolean(String(node.data.resultText || "").trim());
-  const revisionNote = node.data.smartTextRevision || "";
-  const hasImage = Boolean(incoming.imageIn?.length);
-  const hasVideo = Boolean(incoming.videoIn?.length);
-  const previousMediaConnection = useRef(null);
-  useEffect(() => {
-    const previous = previousMediaConnection.current;
-    const justConnected = (hasImage && (previous?.id !== node.id || !previous.hasImage))
-      || (hasVideo && (previous?.id !== node.id || !previous.hasVideo));
-    previousMediaConnection.current = { id: node.id, hasImage, hasVideo };
-    if (justConnected && !String(node.data.text || "").trim()) onUpdate(node.id, { text: smartTextOriginalPrompt("", hasImage, hasVideo) });
-  }, [hasImage, hasVideo, node.id, node.data.text, onUpdate]);
-  const hasRunInput =
-    Boolean(String(node.data.text || "").trim()) ||
-    hasImage || hasVideo;
-
-  return (
-    <div className="node-body text-node-body">
-      <OutputPortRow node={node} port={outputPort} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys} />
-      <div className="text-input-port-stack" aria-label="Smart Text Model node inputs">
-        {[imagePort, videoPort].filter(Boolean).map((port) => (
-          <PortHandle
-            key={port.id}
-            node={node}
-            port={port}
-            side="input"
-            onConnectStart={onConnectStart}
-            onDisconnectInput={onDisconnectInput}
-            connectedPortKeys={connectedPortKeys}
-          />
-        ))}
-      </div>
-      <div className={hasOutputPanel ? "text-split-panel" : "text-single-panel"}>
-        <label className="text-field-group">
-          <span>Original prompt</span>
-          <textarea aria-label="Smart Text Model prompt" value={node.data.text || ""} onChange={(event) => onUpdate(node.id, { text: event.target.value })} />
-        </label>
-        {hasOutputPanel && (
-          <label className="text-field-group">
-            <span>Output</span>
-            <textarea
-              aria-label="Smart Text output"
-              readOnly={running}
-              value={node.data.resultText || ""}
-              placeholder={running ? "Running..." : "Output will appear here"}
-              onChange={(event) => onUpdate(node.id, { resultText: event.target.value })}
-            />
-          </label>
-        )}
-      </div>
-      <button className="run-node-button" onClick={() => onRun(node)} disabled={running || !hasRunInput}>
-        {running ? "Running..." : "Improve Prompt"}
-      </button>
-      {hasOutput && (
-        <details className="smart-text-revisions">
-          <summary>Revisions</summary>
-          <label className="text-field-group">
-            <span>Revision note</span>
-            <textarea aria-label="Smart Text revision note" value={revisionNote}
-              onChange={event => onUpdate(node.id, { smartTextRevision: event.target.value })} />
-          </label>
-          <button type="button" className="run-node-button" disabled={running || !revisionNote.trim()}
-            onClick={() => onRun(node, "revise-smart-text")}>
-            <WandSparkles size={15} /> Apply Revision
-          </button>
-        </details>
-      )}
-      {node.data.lastRunModel && <small className="upload-status">Processed with {node.data.lastRunModel}</small>}
-      {node.data.error && <small className="upload-error">{node.data.error}</small>}
     </div>
   );
 }
@@ -908,7 +832,7 @@ export function SkillDirectorNodeBody({
               <label className="node-row">
                 <span>Duration</span>
                 <select value={durationValue} disabled={running || locks.setup} onChange={(event) => onUpdate(node.id, { skillDurationSeconds: event.target.value, durationSeconds: event.target.value })}>
-                  {filmDirectorDurationOptions.map((duration) => (
+                  {filmDirectorDurationOptions.filter(duration => isHappyWanModel(videoModelValue) || Number(duration) >= 4 && Number(duration) <= 30).map((duration) => (
                     <option key={duration} value={duration}>
                       {duration}s
                     </option>
@@ -917,7 +841,15 @@ export function SkillDirectorNodeBody({
               </label>
               <label className="node-row skill-director-model-row">
                 <span>Video Model</span>
-                <select value={videoModelValue} disabled={running || locks.setup} onChange={(event) => onUpdate(node.id, { skillVideoModel: normalizeFilmDirectorVideoModel(event.target.value) })}>
+                <select value={videoModelValue} disabled={running || locks.setup} onChange={(event) => {
+                  const model = normalizeFilmDirectorVideoModel(event.target.value);
+                  const happyWan = isHappyWanModel(model);
+                  const duration = String(Math.max(happyWan ? 2 : 4, Math.min(happyWan ? 45 : 30, Number(durationValue) || 15)));
+                  onUpdate(node.id, { skillVideoModel: model, skillDurationSeconds: duration, durationSeconds: duration,
+                    ...(happyWan ? { skillSeedanceDraft: false,
+                      skillResolution: happyWanResolutionOptions.includes(resolutionValue) ? resolutionValue : "1080p",
+                      skillAspectRatio: happyWanAspectRatioOptions.includes(aspectRatioValue) ? aspectRatioValue : "16:9" } : {}) });
+                }}>
                   <option value="">Connected Model</option>
                   {filmDirectorVideoModelOptions.map((model) => (
                     <option key={model} value={model} disabled={musicVideo && Boolean(filmDirectorMusicVideoError({ approach: approachValue, audioInputs: [{ url: "connected" }], videoModel: model }))}>{model}</option>
@@ -926,8 +858,10 @@ export function SkillDirectorNodeBody({
               </label>
               <label className="node-row">
                 <span>Resolution</span>
-                <select value={draftMode ? "480p" : resolutionValue} disabled={running || locks.setup || draftMode} onChange={(event) => onUpdate(node.id, { skillResolution: event.target.value })}>
-                  {filmDirectorResolutionOptions.map((resolution) => (
+                <select value={draftMode ? "480p" : resolutionValue} disabled={running || locks.setup || draftMode}
+                  title={generationProvider === "krea" && (!videoModelValue || videoModelValue === "Seedance 2.5") ? seedance25Krea4kHint : undefined}
+                  onChange={(event) => onUpdate(node.id, { skillResolution: event.target.value })}>
+                  {(isHappyWanModel(videoModelValue) ? happyWanResolutionOptions : filmDirectorResolutionOptions).map((resolution) => (
                     <option key={resolution} value={resolution}>
                       {resolution}
                     </option>
@@ -937,7 +871,7 @@ export function SkillDirectorNodeBody({
               <label className="node-row">
                 <span>Aspect Ratio</span>
                 <select value={aspectRatioValue} disabled={running || locks.setup} onChange={(event) => onUpdate(node.id, { skillAspectRatio: event.target.value })}>
-                  {filmDirectorAspectRatioOptions.map((aspectRatio) => (
+                  {(isHappyWanModel(videoModelValue) ? happyWanAspectRatioOptions.filter(ratio => ratio !== "Adaptive") : filmDirectorAspectRatioOptions).map((aspectRatio) => (
                     <option key={aspectRatio} value={aspectRatio}>
                       {aspectRatio}
                     </option>

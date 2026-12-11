@@ -48,10 +48,24 @@ export function saveImageLayersSession(key, state, storage) {
   storage.setItem(key, JSON.stringify(state));
 }
 
-export function resizeRasterLayer(layer, corner, dx, dy) {
+export function resizeRasterLayer(layer, corner, dx, dy, fromCenter = false, lockAspect = true) {
   const left = corner.includes("w"), top = corner.includes("n");
+  if (fromCenter) { dx *= 2; dy *= 2; }
+  if (!lockAspect) {
+    const horizontal = left || corner.includes("e"), vertical = top || corner.includes("s");
+    let width = horizontal ? Math.max(1, Math.min(8192, Math.round(layer.width + (left ? -dx : dx)))) : layer.width;
+    let height = vertical ? Math.max(1, Math.min(8192, Math.round(layer.height + (top ? -dy : dy)))) : layer.height;
+    if (width * height > 36000000) {
+      if (!vertical) width = Math.floor(36000000 / height);
+      else if (!horizontal) height = Math.floor(36000000 / width);
+      else { const factor = Math.sqrt(36000000 / (width * height)); width = Math.max(1, Math.floor(width * factor)); height = Math.max(1, Math.floor(height * factor)); }
+    }
+    return { x: layer.x + (fromCenter ? (layer.width - width) / 2 : left ? layer.width - width : 0),
+      y: layer.y + (fromCenter ? (layer.height - height) / 2 : top ? layer.height - height : 0), width, height };
+  }
   const factor = Math.max(1 / Math.min(layer.width, layer.height), Math.min(8192 / Math.max(layer.width, layer.height),
     Math.sqrt(36000000 / (layer.width * layer.height)), Math.max((layer.width + (left ? -dx : dx)) / layer.width, (layer.height + (top ? -dy : dy)) / layer.height)));
   const width = Math.max(1, Math.round(layer.width * factor)), height = Math.max(1, Math.min(Math.floor(36000000 / width), Math.round(layer.height * factor)));
-  return { x: layer.x + (left ? layer.width - width : 0), y: layer.y + (top ? layer.height - height : 0), width, height };
+  return { x: layer.x + (fromCenter ? (layer.width - width) / 2 : left ? layer.width - width : 0),
+    y: layer.y + (fromCenter ? (layer.height - height) / 2 : top ? layer.height - height : 0), width, height };
 }

@@ -7,7 +7,7 @@ import { validateVectorText } from "../src/vectorArtwork.js";
 const ns = "http://www.w3.org/2000/svg";
 const attr = (node, name) => node.attrs?.find(a => a.name === name)?.value;
 const solid = value => { try { const color = Color(value); return color.alpha() > 0 ? color.hexa().toLowerCase() : null; } catch { return null; } };
-const drawables = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan"]);
+const drawables = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "use"]);
 const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
 
 export function vectorPaintEntries(root) {

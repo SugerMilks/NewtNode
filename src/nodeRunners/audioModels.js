@@ -1,10 +1,14 @@
 import { audioModelApi } from "../api/newtApi.js";
 import { audioModelDefaults, buildAudioRequest, normalizeAudioModelData } from "../audioModel.js";
+import { resolveAudioSpeakers } from "../audioSpeakers.js";
 
-export async function runAudioModelGeneration({ node, prompt, sourceAudioUrl, workflowContext, index }) {
+export async function runAudioModelGeneration({ node, prompt, speechInputs = [], sourceAudioUrl, workflowContext, index }) {
   const normalized = normalizeAudioModelData(node.data);
-  const data = { ...Object.fromEntries(Object.keys(audioModelDefaults).map((key) => [key, normalized[key]])), prompt, sourceAudioUrl };
-  buildAudioRequest(data);
+  const data = { ...Object.fromEntries(Object.keys(audioModelDefaults).map((key) => [key, normalized[key]])), prompt, sourceAudioUrl,
+    ...(["tts", "dialogue"].includes(normalized.audioMode) && speechInputs.length ? { speechInputs } : {}) };
+  const namedSpeech = data.speechInputs?.length || data.audioMode === "dialogue";
+  const prepared = namedSpeech ? resolveAudioSpeakers(data, (await audioModelApi.voices()).voices).data : data;
+  buildAudioRequest(prepared);
   const result = await audioModelApi.generate({
     ...data, ...workflowContext, nodeId: node.id, nodeTitle: node.data.title, runIndex: index
   });

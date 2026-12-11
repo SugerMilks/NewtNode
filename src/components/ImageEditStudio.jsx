@@ -2,25 +2,26 @@ import React from "react";
 import { ArrowUpRight, Brush, Check, Circle, Download, Eraser, Hand, LoaderCircle, Maximize, Minus, MoveHorizontal, Pencil, Plus, Redo2, Scan, Square, Trash2, Type, Undo2, X } from "lucide-react";
 import { drawImageEditMarks, imageEditColors, imageEditDefaultModel, imageEditModels, imageEditHasPixels, imageEditPoint, imageEditSize } from "../imageEdit.js";
 import { nodeApi } from "../api/newtApi.js";
-import { openAiImage26Models, openAiImage26QualityOptions } from "../openAiImage26.js";
+import { openAiImage26Models, openAiImage26QualityOptions, openAiImage26PlanningOptions } from "../openAiImage26.js";
 import { ideogramImageEditModel, ideogramImageEditQualityOptions, ideogramImageEditPrecisionOptions } from "../ideogramImageEdit.js";
-import { nanoBanana21ModelName, nanoBanana21ResolutionOptions } from "../nanoBanana21.js";
+import { nanoBanana3EditResolutions, isNanoBanana3Model } from "../nanoBanana3.js";
 import { appendWorkflowContextFormFields } from "../workflowContext.js";
 import { notifyGenerationTaskComplete } from "../generationChime.js";
+import { useEditorUndoScope } from "./useEditorUndo.js";
 import "./imageEditStudio.css";
 const ImageEditLayers = React.lazy(() => import("./ImageEditLayers.jsx"));
 
 const tools = [["pen", Pencil, "Draw"], ["arrow", ArrowUpRight, "Arrow"], ["ellipse", Circle, "Circle"], ["rectangle", Square, "Rectangle"], ["text", Type, "Text note"], ["eraser", Eraser, "Erase marks"], ["hand", Hand, "Pan"]];
 const blobOf = (canvas) => new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Could not prepare the drawing.")), "image/png"));
 const emptyHistory = { past: [], marks: [], future: [] };
-const qualityLabels = { very_low: "Very Low", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Maximum" };
+const qualityLabels = { auto: "Auto", very_low: "Very Low", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Maximum" };
 const modelLabel = (model) => model === openAiImage26Models.sunburst ? "Image 2.6 Sunburst" : model;
 
 function IconButton({ icon: Icon, label, active = false, ...props }) {
   return <button type="button" title={label} aria-label={label} aria-pressed={active} className={`ies-icon ${active ? "active" : ""}`} {...props}><Icon size={18} /></button>;
 }
 
-export function ImageEditStudio({ item, workflowContext, falAvailable, provider = falAvailable ? "fal" : "", canApply, onAccept, onClose, showApiCosts = false }) {
+export function ImageEditStudio({ item, workflowContext, falAvailable, provider = falAvailable ? "fal" : "", canApply, onAccept, onClose, showApiCosts = false, initialPrompt = "", acceptLabel = "Add Image to Canvas" }) {
   const [base, setBase] = React.useState(item);
   const [size, setSize] = React.useState(null);
   const [history, setHistory] = React.useState(emptyHistory);
@@ -28,16 +29,18 @@ export function ImageEditStudio({ item, workflowContext, falAvailable, provider 
   const [tool, setTool] = React.useState("pen");
   const [layer, setLayer] = React.useState("drawing");
   const [color, setColor] = React.useState(imageEditColors[2]);
-  const [brushSize, setBrushSize] = React.useState(1);
+  const [brushSizeOverride, setBrushSize] = React.useState(null);
   const [opacity, setOpacity] = React.useState(100);
   const [note, setNote] = React.useState("");
-  const [prompt, setPrompt] = React.useState("");
+  const [prompt, setPrompt] = React.useState(initialPrompt);
   const [mode, setMode] = React.useState("edit");
+  const brushSize = brushSizeOverride ?? (mode === "edit" ? 0.5 : 6);
   const [layersVisited, setLayersVisited] = React.useState(false);
   const [layerActivity, setLayerActivity] = React.useState({ busy: false, dirty: false });
   const [blank, setBlank] = React.useState(false);
   const [model, setModel] = React.useState(imageEditDefaultModel);
   const [quality, setQuality] = React.useState("high");
+  const [planningEffort, setPlanningEffort] = React.useState("high");
   const [resolution, setResolution] = React.useState("2K");
   const [editPrecision, setEditPrecision] = React.useState("regular");
   const [zoom, setZoom] = React.useState(1);
@@ -70,10 +73,10 @@ export function ImageEditStudio({ item, workflowContext, falAvailable, provider 
   const hasSelection = history.marks.some((mark) => mark.layer === "selection" && mark.tool !== "eraser");
   const dirty = history.marks.length || prompt.trim() || layerActivity.dirty;
   const isIdeogram = model === ideogramImageEditModel;
-  const isNano = model === nanoBanana21ModelName;
+  const isNano = isNanoBanana3Model(model);
   const qualityOptions = isIdeogram ? ideogramImageEditQualityOptions : openAiImage26QualityOptions;
-  const providerAvailable = provider === "fal";
-  const providerLabel = (isIdeogram || isNano) && !providerAvailable ? "Fal required" : provider === "atlas" ? "Atlas Cloud" : provider === "fal" ? "Fal" : provider === "krea" ? "Krea" : "Unavailable";
+  const providerAvailable = provider === "fal" || (provider === "krea" && isNanoBanana3Model(model));
+  const providerLabel = (isIdeogram || isNano) && !providerAvailable ? isNanoBanana3Model(model) ? "Fal or Krea required" : "Fal required" : provider === "atlas" ? "Atlas Cloud" : provider === "fal" ? "Fal" : provider === "krea" ? "Krea" : "Unavailable";
   const resultProvider = result?.provider || result?.cost?.provider;
 
   React.useEffect(() => { rootRef.current?.focus(); }, []);
@@ -126,6 +129,7 @@ export function ImageEditStudio({ item, workflowContext, falAvailable, provider 
     setHistory((s) => !s.future.length ? s : ({ past: [...s.past, s.marks], marks: s.future[0], future: s.future.slice(1) }));
   }
   function close() { if (!busyRef.current && !saving && !layerActivity.busy) dirty ? setConfirmClose(true) : onClose(); }
+  useEditorUndoScope(rootRef, forward => { if (!confirmClose && mode !== "layers") forward ? redo() : undo(); });
   function keyboard(event) {
     if (event.target.closest(".ies-layer-workspace") && event.key !== "Tab") return;
     event.stopPropagation();
@@ -138,10 +142,6 @@ export function ImageEditStudio({ item, workflowContext, falAvailable, provider 
       else if (!event.shiftKey && (document.activeElement === last || !controls.includes(document.activeElement))) { event.preventDefault(); first?.focus(); }
     }
     if (event.target.closest(".ies-split-line")) { comparisonKeyboard(event); return; }
-    if (event.target.closest("input, textarea, select")) return;
-    if ((event.metaKey || event.ctrlKey) && ["z", "y"].includes(event.key.toLowerCase())) {
-      event.preventDefault(); event.shiftKey || event.key.toLowerCase() === "y" ? redo() : undo();
-    }
   }
   function point(event) { return imageEditPoint(event.clientX, event.clientY, surfaceRef.current.getBoundingClientRect()); }
   function startComparison(event) {
@@ -233,11 +233,13 @@ export function ImageEditStudio({ item, workflowContext, falAvailable, provider 
       appendWorkflowContextFormFields(form, workflowContext);
       for (const [key, value] of Object.entries({ sourceUrl: base.url, requestId: crypto.randomUUID(), prompt, mode, model, ...(isNano ? { resolution } : { quality }), blank: String(blank), nodeId: item.editContext?.nodeId || "", nodeTitle: item.label || "Image Edit" })) form.append(key, value);
       if (isIdeogram) form.append("editPrecision", editPrecision);
+      if (!isIdeogram && !isNano) form.append("planningEffort", planningEffort);
       if (drawing) form.append("drawing", drawing, "drawing.png");
       if (selection) form.append("selection", selection, "selection.png");
       const data = await nodeApi.editImage(form);
       if (!data.item?.url) throw new Error("The edit returned no image. Check History before running again.");
-      setVersions((old) => [...old, { ...data.item, model: data.item.model || model, before: base.url }]);
+      setVersions((old) => [...old, { ...data.item, model: data.item.model || model, before: base.url,
+        editDescription: prompt.trim(), editMethod: mode }]);
       setResultIndex(versions.length); setView("split"); setSplit(50); setWarning(data.warning || "");
       notifyGenerationTaskComplete();
     } catch (failure) { setError(failure.message || "Image edit failed."); }
@@ -270,10 +272,10 @@ export function ImageEditStudio({ item, workflowContext, falAvailable, provider 
   const previewScale = size ? Math.min(1, 1600 / Math.max(size.width, size.height)) : 1;
   const setActiveLayer = (value) => { setLayer(value); if (value === "selection" && ["text", "arrow"].includes(tool)) setTool("pen"); };
 
-  return <section ref={rootRef} tabIndex={-1} className="image-edit-studio" aria-label="Image Edit" role="dialog" aria-modal="true" onKeyDownCapture={keyboard} onPointerDown={(event) => event.stopPropagation()}>
+  return <section data-editor-history-root ref={rootRef} tabIndex={-1} className="image-edit-studio" aria-label="Image Edit" role="dialog" aria-modal="true" onKeyDownCapture={keyboard} onPointerDown={(event) => event.stopPropagation()}>
     <header className="ies-header"><span><Pencil size={18} /><strong>Image Edit</strong></span>{methodControl}<small title={item.label || item.fileName || "Image"}>{item.label || item.fileName || "Image"}</small><IconButton icon={X} label="Close image editor" onClick={close} disabled={busy || saving || layerActivity.busy} /></header>
     {layersVisited && <div className="ies-layers-host" hidden={mode !== "layers"}><React.Suspense fallback={<div role="status">Loading Layers...</div>}><ImageEditLayers key={JSON.stringify([(result || base).url, workflowContext?.projectId, workflowContext?.workflowPackagePath])}
-      item={{ ...(result || base), editContext: item.editContext }} workflowContext={workflowContext} provider={provider} showApiCosts={showApiCosts} canApply={canApply} onActivityChange={setLayerActivity}
+      item={{ ...(result || base), editContext: item.editContext }} workflowContext={workflowContext} provider={provider} showApiCosts={showApiCosts} canApply={canApply} onActivityChange={setLayerActivity} acceptLabel={acceptLabel}
       onClose={close} onAccept={async (result, action) => { await onAccept(item, result, action); onClose(); }}
       onContinue={result => { setBase(result); setResultIndex(-1); setHistory(emptyHistory); setPrompt(""); setBlank(false); setMode("edit"); setError(""); setZoom(1); setPan({ x: 0, y: 0 }); }} /></React.Suspense></div>}
     <div className="ies-workspace" hidden={mode === "layers"}>
@@ -311,22 +313,23 @@ export function ImageEditStudio({ item, workflowContext, falAvailable, provider 
           <label>Model<select aria-label="Edit model" value={model} onChange={(e) => { setModel(e.target.value); setQuality("high"); setError(""); }}>{imageEditModels.map(value => <option key={value} value={value}>{modelLabel(value)}</option>)}</select></label>
           {mode === "sketch" && <label className="ies-checkbox"><input type="checkbox" checked={blank} onChange={(e) => { setBlank(e.target.checked); if (e.target.checked) setActiveLayer("drawing"); }} />Blank canvas</label>}
           {layer === "drawing" && <div className="ies-color-row" aria-label="Drawing color">{imageEditColors.map((value) => <button type="button" key={value} aria-label={`Color ${value}`} title={value} aria-pressed={color === value} className={`ies-swatch ${color === value ? "active" : ""}`} style={{ background: value }} onClick={() => setColor(value)} />)}<input aria-label="Custom drawing color" type="color" value={color} onChange={(e) => setColor(e.target.value)} /></div>}
-          <label className="ies-slider">{tool === "text" ? "Text size" : "Brush size"}<output>{brushSize.toFixed(1)}</output><input aria-label="Brush size" type="range" min="0.2" max="12" step="0.2" value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))} /></label>
+          <label className="ies-slider">{tool === "text" ? "Text size" : "Brush size"}<output>{brushSize.toFixed(1)}</output><input aria-label="Brush size" type="range" min="0.2" max="12" step="0.1" value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))} /></label>
           {layer === "drawing" && <label className="ies-slider">Opacity<output>{opacity}%</output><input aria-label="Drawing opacity" type="range" min="10" max="100" value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} /></label>}
           {tool === "text" && <label>Text note<textarea aria-label="Text note" rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} /></label>}
           <label>Prompt<textarea className="ies-prompt" aria-label="Edit prompt" rows={5} maxLength={isIdeogram ? 10000 : 16000} placeholder={mode === "remove" ? "Additional direction (optional)" : "Describe the change..."} value={prompt} onChange={(e) => setPrompt(e.target.value)} /></label>
-          {isNano ? <label>Resolution<select aria-label="Edit resolution" value={resolution} onChange={(e) => setResolution(e.target.value)}>{nanoBanana21ResolutionOptions.map(value => <option key={value} value={value}>{value}</option>)}</select></label> : <label>Quality<select aria-label="Edit quality" value={quality} onChange={(e) => setQuality(e.target.value)}>{qualityOptions.map((value) => <option key={value} value={value}>{qualityLabels[value]}</option>)}</select></label>}
+          {isNano ? <label>Resolution<select aria-label="Edit resolution" value={resolution} onChange={(e) => setResolution(e.target.value)}>{nanoBanana3EditResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label> : <label>Quality<select aria-label="Edit quality" value={quality} onChange={(e) => setQuality(e.target.value)}>{qualityOptions.map((value) => <option key={value} value={value}>{qualityLabels[value]}</option>)}</select></label>}
+          {!isIdeogram && !isNano && <label title="Planning before rendering. Higher effort can help complex layouts and text, but takes longer.">Planning<select aria-label="Edit planning effort" value={planningEffort} onChange={event => setPlanningEffort(event.target.value)}>{openAiImage26PlanningOptions.map(value => <option key={value} value={value}>{qualityLabels[value]}</option>)}</select></label>}
           {isIdeogram && <label>Precision<select aria-label="Edit precision" value={editPrecision} onChange={(e) => setEditPrecision(e.target.value)}>{ideogramImageEditPrecisionOptions.map((value) => <option key={value} value={value}>{value === "high" ? "High" : "Regular"}</option>)}</select></label>}
         </fieldset>}
         <div className="ies-run-section">
           <small>{modelLabel(result?.model || result?.cost?.model || model)} <span>{resultProvider === "fal.ai" ? "Fal" : resultProvider || providerLabel}</span></small>
           {!reviewing && <button className="ies-primary" type="button" onClick={generate} disabled={busy || !size || !providerAvailable || (mode === "remove" ? !hasSelection : !prompt.trim() && !(mode === "sketch" && hasDrawing))}><Brush size={17} />{busy ? "Generating..." : "Generate Edit"}</button>}
           {!reviewing && showApiCosts && <small className="ies-cost">Variable API cost</small>}
-          {!reviewing && !providerAvailable && <p role="status" className="ies-warning">Enable Fal in Settings to use {model} image editing. Atlas Cloud and Krea are not supported for this model in Draw and Edit.</p>}
+          {!reviewing && !providerAvailable && <p role="status" className="ies-warning">Enable {isNanoBanana3Model(model) ? "Fal or Krea" : "Fal"} in Settings to use {model} image editing.{!isNanoBanana3Model(model) && " Atlas Cloud and Krea are not supported for this model in Draw and Edit."}</p>}
         </div>
         {versions.length > 0 && <label>Versions<select aria-label="Edit version" value={resultIndex} disabled={busy || saving} onChange={(e) => { setResultIndex(Number(e.target.value)); setView("split"); }}><option value="-1">Current draft</option>{versions.map((version, i) => <option key={version.url} value={i}>Edit {i + 1}</option>)}</select></label>}
         {reviewing && <div className="ies-result-actions">
-          <button className="ies-primary" type="button" disabled={saving} onClick={() => accept("copy")}><Plus size={17} />Add Image to Canvas</button>
+          <button className="ies-primary" type="button" disabled={saving} onClick={() => accept("copy")}><Plus size={17} />{acceptLabel}</button>
           {canApply && <button type="button" disabled={saving} onClick={() => accept("apply")}><Check size={17} />Apply to Source</button>}
           <button type="button" disabled={saving} onClick={continueEditing}><Pencil size={17} />Continue Editing</button>
           <a href={result.url} download={result.fileName}><Download size={17} />Download</a>

@@ -39,6 +39,21 @@ test("Kling 4 checks backend capability before a single paid request", async (t)
   assert.deepEqual(JSON.parse(calls[1].options.body), request);
 });
 
+for (const model of ["HappyWan", "HappyWan Prime"]) test(`${model} checks backend support and never retries a failed paid POST`, async t => {
+  const calls = [];
+  let supported = false;
+  t.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    calls.push({ url, options });
+    if (String(url).endsWith("/api/health")) return Response.json({ routes: { happyWan: supported } });
+    throw new Error("Lost response");
+  });
+  await assert.rejects(nodeApi.generateVideo({ model, prompt: "A scene" }), /Restart.*HappyWan.*No generation was submitted/);
+  assert.equal(calls.filter(call => call.options.method === "POST").length, 0);
+  supported = true;
+  await assert.rejects(nodeApi.generateVideo({ model, prompt: "A scene" }), /did not resubmit or cancel/);
+  assert.equal(calls.filter(call => call.options.method === "POST").length, 1);
+});
+
 test("only video generation requests bypass the generic fallback", () => {
   assert.equal(isVideoGenerationRoute("/api/node/generate-video"), true);
   assert.equal(isVideoGenerationRoute("/api/node/generate-image"), false);

@@ -31,7 +31,7 @@ export function useVectorLayers({ node, data, update, workflowContext, api = ide
       try {
         const prepareBackground = open && needsVectorLayerSetup(item, operations);
         const prepareGroups = open && needsVectorGroupSetup(item);
-        const response = await latest.current.api.inspectLayers({ editorVersion: vectorEditorVersion, svgUrl: item.svgUrl, operations, prepareBackground, prepareGroups, backgroundKeys: item.vectorBackgroundKeys || [], lockedKeys: item.vectorLockedKeys || [] }, { signal: controller.signal });
+        const response = await latest.current.api.inspectLayers({ editorVersion: vectorEditorVersion, mixedSvg: item.vectorFormat === "mixed-svg", svgUrl: item.svgUrl, operations, prepareBackground, prepareGroups, backgroundKeys: item.vectorBackgroundKeys || [], lockedKeys: item.vectorLockedKeys || [] }, { signal: controller.signal });
         if (active && latest.current.scope === scope && latest.current.signature === signature) {
           const next = (prepareBackground || prepareGroups) && response.initialOperation ? [...operations, response.initialOperation] : operations;
           if (prepareBackground || prepareGroups) {
@@ -86,7 +86,7 @@ export function useVectorLayers({ node, data, update, workflowContext, api = ide
     const token = { controller: new AbortController(), rootScope };
     saveToken.current = token; setSaving(true); setError("");
     const selectedNames = currentView.layers.filter(layer => isolate.includes(layer.key)).map(layer => layer.name);
-    const body = { editorVersion: vectorEditorVersion, requestId: crypto.randomUUID(), svgUrl: item.svgUrl, sourceHash: currentView.sourceHash, operations, groupsPrepared: item.vectorGroupsPrepared === true,
+    const body = { editorVersion: vectorEditorVersion, mixedSvg: item.vectorFormat === "mixed-svg", requestId: crypto.randomUUID(), svgUrl: item.svgUrl, sourceHash: currentView.sourceHash, operations, groupsPrepared: item.vectorGroupsPrepared === true,
       backgroundKeys: item.vectorBackgroundKeys || [], lockedKeys: item.vectorLockedKeys || [], isolate,
       label: isolate.length ? selectedNames.join(" + ").slice(0, 120) : `${item.label || "Vector"} - Edited`.slice(0, 120),
       nodeId: node.id, nodeTitle: data.title || "Vector Model", ...workflowContextPayload(workflowContext) };

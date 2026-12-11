@@ -35,6 +35,8 @@ import { registerExploreRoutes } from "./routes/explore.js";
 import { createCameraCoverageService, registerCameraCoverageRoutes } from "./camera-coverage.js";
 import { createSingleSubmissionFalClient } from "./fal-single-submission.js";
 import { createKling4Generator } from "./kling4.js";
+import { createHappyWanGenerator } from "./happy-wan.js";
+import { happyWanModels, isHappyWanModel, happyWanEndpoint } from "../src/happyWan.js";
 import { isKling4Model, kling4ModelName, kling4FalEndpoints } from "../src/kling4.js";
 import { createStoryboardFalClient } from "./storyboard-fal.js";
 import { registerStoryboardRoutes } from "./routes/storyboard.js";
@@ -44,8 +46,12 @@ import { registerEditorRoutes } from "./routes/editor.js";
 import { registerOutputRoutes } from "./routes/output.js";
 import { createOutputAssetResolver } from "./output-export.js";
 import { createLayersService } from "./image-layers.js";
+import { createObjectSelectionService, registerObjectSelectionRoutes } from "./object-selection.js";
+import { createObjectMoveService, registerObjectMoveRoutes } from "./object-move.js";
+import { createImageThumbnailCache, writeImageThumbnail } from "./image-thumbnails.js";
 import { createLayersPsdService } from "./image-layers-psd.js";
 import { registerLayersRoutes } from "./routes/imageLayers.js";
+import { registerLocalFontRoutes } from "./routes/localFonts.js";
 import { registerImageEditRoutes } from "./routes/imageEdit.js";
 import { createIdeogramVectorService } from "./ideogram-vector.js";
 import { registerIdeogramVectorRoutes, secureVectorAssetResponse } from "./routes/ideogramVector.js";
@@ -57,8 +63,10 @@ import { createVectorLayerNamer } from "./vector-layer-names.js";
 import { ideogramVectorCost, ideogramVectorRates, vectorGenerationCost } from "../src/ideogramVector.js";
 import { generateFalImageEdit, createIdeogramImageEditClient } from "./image-edit.js";
 import { ideogramImageEditModel } from "../src/ideogramImageEdit.js";
-import { isNanoBanana21Model, nanoBanana21ModelName, nanoBanana21FalTextEndpoint, nanoBanana21FalEditEndpoint, nanoBanana21Ratios, validateNanoBanana21Request, nanoBanana21Cost } from "../src/nanoBanana21.js";
-import { createNanoBanana21Generator } from "./nano-banana-21.js";
+import { migrateNanoBananaModel, migrateNanoBananaPreferences, isNanoBanana3Model, nanoBanana3ModelName, nanoBanana3FalTextEndpoint, nanoBanana3FalEditEndpoint, nanoBanana3AspectRatios, nanoBanana3Ratios, validateNanoBanana3Request, nanoBanana3Cost } from "../src/nanoBanana3.js";
+import { createNanoBanana3Generator } from "./nano-banana-3.js";
+import { generateKreaNanoBanana3Edit } from "./nano-banana-3-krea.js";
+import { createNanoBanana3LayersClient } from "./nano-banana-3-layers.js";
 import { normalizeOpenAiEditMask, openAiImage26Mask, finishOpenAiMaskedEdit } from "./openai-edit-mask.js";
 import { normalizeCharacterWardrobeRequest } from "./character-wardrobe.js";
 import { elevenLabsRates } from "./elevenlabs.js";
@@ -129,7 +137,7 @@ import {
   filmDirectorAudioPolicyPrompt,
   normalizeFilmDirectorAudioMode
 } from "../src/filmDirectorAudio.js";
-import { normalizeFilmDirectorVideoModel } from "../src/filmDirectorVideoModels.js";
+import { normalizeFilmDirectorVideoModel, validateFilmDirectorModelSettings } from "../src/filmDirectorVideoModels.js";
 import {
   filmDirectorShotDescriptionExample,
   filmDirectorShotDetailDirective,
@@ -173,6 +181,7 @@ import {
   normalizeSeedance25Resolution,
   seedance25FalEndpoint,
   seedance25ModelName,
+  seedance25Krea4kHint,
   seedance25ReferenceLimits,
   validateSeedance25Task,
   validateSeedance25EditDuration,
@@ -210,6 +219,7 @@ import { storyboardBoardGridForAspect } from "../src/storyboardBoardLayout.js";
 import { resolveSmartTextFalModel, resolveSmartTextOpenAiModel } from "../src/smartTextModel.js";
 import { normalizeSmartTextRequest } from "../src/smartTextPrompt.js";
 import { processSmartText } from "./smart-text.js";
+import { registerAssistantRoutes } from "./routes/assistant.js";
 import { createSmartTextVideoSampler } from "./smart-text-video.js";
 import {
   storyboardDirectorExpansionInstruction,
@@ -277,7 +287,7 @@ function atlasMediaEnabled() {
   return !process.env.FAL_KEY && !process.env.KREA_API_KEY && Boolean(process.env.ATLAS_API_KEY);
 }
 
-const runtimeThumbnailJobs = new Map();
+const runtimeImageThumbnail = createImageThumbnailCache({ directory: runtimeThumbnailsDir, publicPath: "/outputs/thumbnails/runtime" });
 const execFile = promisify(execFileCallback);
 const updateRepositoryEnvKey = "NEWTNODE_UPDATE_REPOSITORY";
 const apiKeyRuntimeConfig = Object.freeze({
@@ -330,7 +340,7 @@ const nanoImageAspectRatios = ["21:9", "16:9", "9:16", "1:1", "4:3", "3:4", "3:2
 const openAiImageAspectRatios = [...nanoImageAspectRatios, "2:1", "1:2"];
 const storyboardAspectRatioOptions = ["16:9", "21:9", "9:16", "1:1", "3:2", "2:3", "4:3", "3:4", "2:1", "1:2"];
 const imageModelNames = {
-  nanoBanana21: nanoBanana21ModelName,
+  nanoBanana3: nanoBanana3ModelName,
   seedream55: seedream55ModelName,
   nanoBananaPro: "Nano Banana Pro",
   openAiImage2: "OpenAI Image 2",
@@ -338,7 +348,7 @@ const imageModelNames = {
   openAiImage26Flare: openAiImage26Models.flare
 };
 const imageModelOptions = [
-  imageModelNames.nanoBanana21,
+  imageModelNames.nanoBanana3,
   imageModelNames.nanoBananaPro,
   imageModelNames.openAiImage2,
   imageModelNames.openAiImage26Sunburst,
@@ -357,12 +367,13 @@ const videoModelOptions = [
   videoModelNames.seedance,
   videoModelNames.seedance25,
   videoModelNames.kling4,
+  ...happyWanModels,
   videoModelNames.klingO3Pro,
   videoModelNames.klingO34k,
   videoModelNames.minimaxH3
 ];
 const defaultModelPreferences = {
-  image: Object.fromEntries(imageModelOptions.map((model) => [model, isNanoBanana21Model(model) || model === imageModelNames.openAiImage2 || isOpenAiImage26Model(model) || isSeedream55Model(model)])),
+  image: Object.fromEntries(imageModelOptions.map((model) => [model, isNanoBanana3Model(model) || model === imageModelNames.openAiImage2 || isOpenAiImage26Model(model) || isSeedream55Model(model)])),
   video: Object.fromEntries(videoModelOptions.map((model) => [model, true]))
 };
 const falNanoBananaProEndpoint = process.env.FAL_NANO_BANANA_PRO_ENDPOINT || "fal-ai/nano-banana-pro";
@@ -626,12 +637,28 @@ registerOutputRoutes(app, {
 
 const resolveCoverageAsset = createOutputAssetResolver({ uploadsDir, outputsDir, findRegisteredWorkflowPackage });
 const layersService = createLayersService({ directory: path.join(dataDir, "image-layers"), client: atlasClient,
+  falClient: createNanoBanana3LayersClient(), getFalKey: () => process.env.FAL_KEY,
+  falCharge: (requestId, endpoint, key) => providerPricing.falCharge(requestId, endpoint, key),
   getKey: () => process.env.ATLAS_API_KEY, resolveAsset: resolveCoverageAsset,
   createTarget: (body, kind, extension) => createManagedAssetTarget({ body }, kind, extension),
   recordHistory: entry => appendHistory(entry, { deduplicate: true, replaceExisting: true }) });
 const layersPsdService = createLayersPsdService({ resolveAsset: resolveCoverageAsset,
   createTarget: (body, kind, extension) => createManagedAssetTarget({ body }, kind, extension) });
 registerLayersRoutes(app, { service: layersService, psdService: layersPsdService, sendError: sendApiError, limiter: imageGenerationRequestLimiter });
+registerLocalFontRoutes(app);
+const objectSelectionService = createObjectSelectionService({ directory: path.join(dataDir, "object-selection"),
+  getKey: () => process.env.FAL_KEY, resolveAsset: resolveCoverageAsset,
+  createTarget: (body, kind, extension) => createManagedAssetTarget({ body }, kind, extension),
+  charge: (requestId, endpoint, key) => providerPricing.falCharge(requestId, endpoint, key),
+  recordHistory: entry => appendHistory(entry, { deduplicate: true, replaceExisting: true }) });
+registerObjectSelectionRoutes(app, { service: objectSelectionService,
+  sendError: sendApiError, limiter: imageGenerationRequestLimiter });
+registerObjectMoveRoutes(app, { service: createObjectMoveService({ directory: path.join(dataDir, "object-moves"),
+  getKey: () => process.env.FAL_KEY, resolveAsset: resolveCoverageAsset, selectionFor: body => objectSelectionService.selectionFor(body),
+  createTarget: (body, kind, extension) => createManagedAssetTarget({ body }, kind, extension),
+  charge: (requestId, endpoint, key) => providerPricing.falCharge(requestId, endpoint, key),
+  recordHistory: entry => appendHistory(entry, { deduplicate: true, replaceExisting: true }) }),
+  sendError: sendApiError, limiter: imageGenerationRequestLimiter });
 const cameraCoverageService = createCameraCoverageService({
   directory: path.join(dataDir, "camera-coverage"),
   getKey: () => process.env.FAL_KEY,
@@ -719,24 +746,32 @@ registerAudioModelRoutes(app, {
 registerImageEditRoutes(app, {
   limiter: imageGenerationRequestLimiter,
   hasFal: () => Boolean(process.env.FAL_KEY),
-  getProvider: () => process.env.FAL_KEY ? "fal" : atlasMediaEnabled() ? "atlas" : "",
+  getProvider: () => process.env.FAL_KEY ? "fal" : process.env.KREA_API_KEY ? "krea" : atlasMediaEnabled() ? "atlas" : "",
   readSource: async (url) => {
     if (!isLocalAssetUrl(url)) throw httpError(400, "Use an image uploaded or generated in NewtNode.");
     const { filePath } = await resolveLocalAssetPathFromUrl(url);
     if ((await stat(filePath)).size > 32 * 1024 * 1024) throw httpError(400, "Image editing supports source files up to 32 MB.");
     return { buffer: await readFile(filePath) };
   },
-  generate: async ({ provider, model, prompt, quality, editPrecision, resolution, size, images, mask }) => {
+  generate: async ({ provider, model, prompt, quality, editPrecision, resolution, thinkingLevel, size, images, mask }) => {
+    if (provider === "krea" && isNanoBanana3Model(model)) {
+      const kreaApiKey = String(process.env.KREA_API_KEY || "").trim();
+      if (!kreaApiKey) throw httpError(400, "Enable Krea in Settings for Nano Banana 3 image editing.");
+      return generateKreaNanoBanana3Edit({ prompt, resolution, thinkingLevel, images, mask }, {
+        uploadImage: image => uploadAssetBufferToKrea(image, kreaApiKey),
+        run: options => runKreaGeneration({ ...options, apiKey: kreaApiKey }), resultUrl: extractKreaJobResultUrl
+      });
+    }
     if (provider !== "fal") throw httpError(400, "Enable Fal for Draw and Edit.");
     const falKey = String(process.env.FAL_KEY || "").trim();
     if (model === ideogramImageEditModel && !falKey) throw httpError(400, "Enable Fal in Settings for Ideogram 4.5 image editing.");
-    const nano = model === nanoBanana21ModelName;
-    if (nano && !falKey) throw httpError(400, "Enable Fal in Settings for Nano Banana 2.1 image editing.");
-    const client = nano ? createSingleSubmissionFalClient({ credentials: falKey, endpoint: nanoBanana21FalEditEndpoint, model })
+    const nano3 = isNanoBanana3Model(model);
+    if (nano3 && !falKey) throw httpError(400, `Enable Fal in Settings for ${model} image editing.`);
+    const client = nano3 ? createSingleSubmissionFalClient({ credentials: falKey, endpoint: nanoBanana3FalEditEndpoint, model })
       : model === ideogramImageEditModel ? createIdeogramImageEditClient(falKey) : fal;
-    return generateFalImageEdit({ model, prompt, quality, editPrecision, resolution, size, images, mask }, {
+    return generateFalImageEdit({ model, prompt, quality, editPrecision, resolution, thinkingLevel, size, images, mask }, {
       uploadImage: (image, index) => uploadImageInputToFal(image, index, client),
-      subscribe: (endpoint, options, context) => subscribeFal(endpoint, options, context, client, nano || model === ideogramImageEditModel ? falKey : undefined), firstImage: firstFalImageResult
+      subscribe: (endpoint, options, context) => subscribeFal(endpoint, options, context, client, nano3 || model === ideogramImageEditModel ? falKey : undefined), firstImage: firstFalImageResult
     });
   },
   save: async (req, buffer) => {
@@ -910,15 +945,26 @@ function buildHealthPayload() {
       myNewtUnpricedGenerations: true,
       seedanceVideoEditing: true,
       kling4: true,
+      happyWan: true,
       seedanceDrafts: true,
+      seedance25FourK: true,
+      seedanceFalDraft4k: true,
+      assistantConversation: true,
+      assistantLiveLook: true,
+      assistantLiveControls: true,
+      assistantImageSets: true,
+      assistantImageGeneration: true,
       seedanceMultiProviderDrafts: true,
-      nanoBanana21: true,
+      nanoBanana3: true,
+      nanoBanana3Krea: true,
+      nanoBanana3Layers: true,
       seedream55: true,
       myNewtCreativeSkills: true,
       myNewtLearning: true,
       myNewtLearningAnalysis: true,
       myNewtCanvasOrganization: true,
       myNewtFavoriteModels: true,
+      myNewtFavoritePresetCopies: true,
       myNewtRemote: true,
       myNewtRemoteRemembered: true,
       weeklyPricing: true,
@@ -953,13 +999,28 @@ function buildHealthPayload() {
       cameraCoverageFraming: true,
       generate3d: true,
       gptImage26: true,
+      gptImage26Settings: true,
       atlasCloud: true,
       apiCostVisibility: true,
       imageEditing: true,
       imageEditingLayers: true,
-      imageEditingNanoBanana21: true,
+      imageEditingLayerMethods: true,
+      imageLayerMasks: true,
+      imageObjectSelection: true,
+      imageObjectMove: true,
+      imageObjectMoveMultiSelect: true,
+      imageLayerText: true,
+      imageLayerLocalFonts: true,
+      imageLayerAdjustments: true,
+      imageLayerDetailAdjustments: true,
+      imageLayerCanvasBounds: true,
+      imageLayerTransforms: true,
+      imageLayerBlurEdges: true,
+      imageLayerInvert: true,
+      imageLayerBlendModes: true,
       ideogramVector: true,
       gptImage26Vector: true,
+      nanoBanana3Vector: true,
       vectorLayers: true,
       vectorLayerEditor: true,
       vectorLayerTransforms: true,
@@ -975,6 +1036,7 @@ function buildHealthPayload() {
       outputExport: true,
       elevenLabsVoices: true,
       elevenLabsV4: true,
+      elevenLabsDialogue: true,
       exploreLookVariation: true,
       exploreArtDirection: true,
       projectCanvases: true,
@@ -1436,7 +1498,7 @@ function preferredApiKeySource(versions = []) {
 }
 
 function normalizeModelPreferences(value = {}) {
-  const incomingImage = migrateSeedreamPreferences(migrateOpenAiImagePreferences(value?.image && typeof value.image === "object" ? value.image : {}));
+  const incomingImage = migrateNanoBananaPreferences(migrateSeedreamPreferences(migrateOpenAiImagePreferences(value?.image && typeof value.image === "object" ? value.image : {})));
   const incomingVideo = value?.video && typeof value.video === "object" ? value.video : {};
   const image = Object.fromEntries(imageModelOptions.map((model) => [model, Boolean(incomingImage[model] ?? defaultModelPreferences.image[model])]));
   const video = Object.fromEntries(videoModelOptions.map((model) => [model, Boolean(incomingVideo[model] ?? defaultModelPreferences.video[model])]));
@@ -2162,6 +2224,10 @@ app.post("/api/node/extract-video-frame", async (req, res) => {
   }
 });
 
+registerAssistantRoutes(app, { normalizedMediaInputs, runTextLlm, runMediaDescriptionLlm,
+  falTextModel: smartTextFalModel, openAiTextModel: smartTextOpenAiModel, sampleVideos: sampleSmartTextVideos,
+  estimateTextProcessingCost, appendHistory, projectFromBody, nodeFromBody });
+
 app.post("/api/node/process-text", async (req, res) => {
   try {
     const imageInputs = normalizedMediaInputs(req.body.imageInputs, "image");
@@ -2248,6 +2314,7 @@ app.post("/api/node/run-skill-director", async (req, res) => {
     const durationSeconds = normalizeSkillDirectorDurationSeconds(req.body.durationSeconds || req.body.sceneDuration || "15");
     const videoModel = normalizeFilmDirectorVideoModel(req.body.videoModel);
     const resolution = normalizeFilmDirectorResolution(req.body.resolution);
+    validateFilmDirectorModelSettings({ videoModel, durationSeconds, resolution });
     const aspectRatio = normalizeFilmDirectorAspectRatio(req.body.aspectRatio);
     const approach = normalizeFilmDirectorApproach(req.body.approach);
     const audioMode = filmDirectorUsesMusic(approach, audioInputs) ? "full" : normalizeFilmDirectorAudioMode(req.body.audioMode);
@@ -2425,6 +2492,15 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
     }
 
     const selectedModel = resolveImageModel(req.body.model);
+    if (isNanoBanana3Model(selectedModel.displayName)) req.body.model = selectedModel.displayName;
+    if (isNanoBanana3Model(selectedModel.displayName)) {
+      const refs = req.body.imagePromptUrls === undefined ? [] : req.body.imagePromptUrls;
+      validateNanoBanana3Request({ prompt, images: refs, resolution: req.body.resolution,
+        aspectRatio: isAutoImageAspectRatio(req.body.aspectRatio) ? "auto" : req.body.aspectRatio,
+        provider: process.env.FAL_KEY ? "fal" : process.env.KREA_API_KEY ? "krea" : "atlas", background: req.body.background, thinkingLevel: req.body.thinkingLevel });
+      if (req.body.editMaskDataUrl) throw httpError(400, "Use Advanced Edit for Nano Banana 3 selection-mask edits.");
+      if (refs.some(url => !isLocalAssetUrl(url))) throw httpError(400, "Nano Banana 3 references must be connected local images. No references were submitted.");
+    }
     if (isSeedream55Model(selectedModel.displayName)) {
       const refs = req.body.imagePromptUrls === undefined ? [] : req.body.imagePromptUrls;
       validateSeedream55Request({ prompt, images: refs, resolution: req.body.resolution,
@@ -2432,14 +2508,6 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
         provider: atlasMediaEnabled() ? "atlas" : process.env.FAL_KEY ? "fal" : "krea",
         maskUrl: req.body.editMaskDataUrl, background: req.body.background });
       if (refs.some(url => !isLocalAssetUrl(url))) throw httpError(400, "Seedream 5.5 references must be connected local images. No references were submitted.");
-    }
-    if (isNanoBanana21Model(selectedModel.displayName)) {
-      const provider = process.env.FAL_KEY ? "fal" : process.env.KREA_API_KEY ? "krea" : "atlas";
-      const refs = req.body.imagePromptUrls === undefined ? [] : req.body.imagePromptUrls;
-      validateNanoBanana21Request({ prompt, images: refs, resolution: req.body.resolution,
-        aspectRatio: isAutoImageAspectRatio(req.body.aspectRatio) ? "16:9" : req.body.aspectRatio,
-        provider, maskUrl: req.body.editMaskDataUrl, background: req.body.background });
-      if (refs.some(url => !isLocalAssetUrl(url))) throw httpError(400, "Nano Banana 2.1 references must be connected local images. No references were submitted.");
     }
     req.body = normalizeCharacterWardrobeRequest(req.body);
     const imagePromptUrls = Array.isArray(req.body.imagePromptUrls) ? req.body.imagePromptUrls.filter(isLocalAssetUrl) : [];
@@ -2505,6 +2573,7 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
         aspectRatio,
         resolution: req.body.resolution,
         quality: req.body.quality,
+        planningEffort: req.body.planningEffort,
         editMaskDataUrl: req.body.editMaskDataUrl
       });
       const output = await downloadImage(req, openAiImage.remoteImage.url, isOpenAiImage26Model(selectedModel.displayName) ? `openai-image-2.6-${openAiImage26Variant(selectedModel.displayName)}` : "openai-image-2", openAiImage.remoteImage.content_type || openAiImage.remoteImage.mimeType, openAiImage.maskedEdit);
@@ -2534,7 +2603,7 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
           resolution: req.body.resolution || "2K",
           imageSize: openAiImage.size,
           quality: openAiImage.quality,
-          ...(isOpenAiImage26Model(selectedModel.displayName) ? { background: req.body.background || "auto" } : {}),
+          ...(isOpenAiImage26Model(selectedModel.displayName) ? { background: req.body.background || "auto", planningEffort: openAiImage.planningEffort } : {}),
           imagePromptCount: imagePromptUrls.length,
           imagePromptLabels: cleanReferenceLabels,
           maskedEdit: Boolean(req.body.editMaskDataUrl),
@@ -2563,14 +2632,14 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
       });
     }
 
-    if (["fal-nano-banana-21", "fal-seedream-5-5"].includes(selectedModel.provider)) {
+    if (["fal-nano-banana-3", "fal-seedream-5-5"].includes(selectedModel.provider)) {
       if (!process.env.FAL_KEY) {
         return res.status(400).json({ error: "Missing FAL_KEY in .env." });
       }
 
       const seedream = isSeedream55Model(selectedModel.displayName);
-      const nano21 = isNanoBanana21Model(selectedModel.displayName);
-      const createGenerator = seedream ? createSeedream55Generator : createNanoBanana21Generator;
+      const nano3 = isNanoBanana3Model(selectedModel.displayName);
+      const createGenerator = seedream ? createSeedream55Generator : createNanoBanana3Generator;
       const generate = createGenerator({ readLocalAsset, uploadImageInputToFal, promptWithReferenceLabels, subscribeFal, firstFalImageResult });
       const falImage = await generate({
         prompt,
@@ -2579,10 +2648,11 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
         aspectRatio,
         resolution: req.body.resolution,
         editMaskDataUrl: req.body.editMaskDataUrl,
+        thinkingLevel: req.body.thinkingLevel,
         background: req.body.background
       }, process.env.FAL_KEY);
-      const output = await downloadImage(req, falImage.remoteImage.url, seedream ? "seedream-5.5" : "nano-banana-2.1", falImage.remoteImage.content_type || falImage.remoteImage.mimeType);
-      const cost = nano21 ? nanoBanana21Cost({ resolution: falImage.resolution, referenceCount: imagePromptUrls.length }) : seedream55Cost({ resolution: falImage.resolution, aspectRatio, referenceCount: imagePromptUrls.length });
+      const output = await downloadImage(req, falImage.remoteImage.url, seedream ? "seedream-5.5" : "nano-banana-3", falImage.remoteImage.content_type || falImage.remoteImage.mimeType);
+      const cost = nano3 ? nanoBanana3Cost({ resolution: falImage.resolution, referenceCount: imagePromptUrls.length, thinkingLevel: falImage.thinkingLevel }) : seedream55Cost({ resolution: falImage.resolution, aspectRatio, referenceCount: imagePromptUrls.length });
 
       await appendHistory({
         id: falImage.requestId || randomUUID(),
@@ -2602,6 +2672,7 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
           requestedAspectRatio: requestedAspectRatio || aspectRatio,
           resolution: falImage.resolution,
           ...(seedream ? { imageSize: falImage.size, background: req.body.background || "auto" } : {}),
+          ...(nano3 ? { background: req.body.background || "auto" } : {}),
           thinkingLevel: falImage.thinkingLevel,
           imagePromptCount: imagePromptUrls.length,
           imagePromptLabels: cleanReferenceLabels
@@ -2781,7 +2852,7 @@ async function runAtlasImageModel(req, res, { prompt, selectedModel, imagePrompt
     imageInputs.push({ ...asset, label: cleanImagePromptLabel(imagePromptLabels[index]) });
   }
   const result = await atlasMedia.image({ model: selectedModel.displayName, prompt, imageInputs, aspectRatio,
-    resolution: req.body.resolution, quality: req.body.quality, background: req.body.background,
+    resolution: req.body.resolution, quality: req.body.quality, background: req.body.background, planningEffort: req.body.planningEffort,
     editMaskInput: req.body.editMaskDataUrl ? imageDataUrlAsset(req.body.editMaskDataUrl) : null }, key);
   const output = await downloadImage(req, result.remoteImage.url, safePathSegment(selectedModel.displayName), "image/png", result.maskedEdit);
   await appendHistory({ id: result.requestId, createdAt: new Date().toISOString(), mediaType: "image",
@@ -2790,6 +2861,7 @@ async function runAtlasImageModel(req, res, { prompt, selectedModel, imagePrompt
     project: projectFromBody(req.body), node: nodeFromBody(req.body),
     settings: { model: selectedModel.displayName, aspectRatio, requestedAspectRatio, resolution: result.resolution,
       quality: result.quality, background: req.body.background, size: result.size,
+      ...(result.planningEffort ? { planningEffort: result.planningEffort } : {}),
       imagePromptCount: imageInputs.length, imagePromptLabels: cleanReferenceLabels, runtimeProvider: "atlas",
       maskedEdit: Boolean(result.maskedEdit), protectedPixelsRestored: Boolean(result.maskedEdit),
       ...(req.body.characterWardrobeEdit ? { wardrobeEditMode: "full-sheet" } : {}) },
@@ -2830,11 +2902,6 @@ async function runKreaImageModel(
     validateOpenAiImage26KreaRequest({ model: selectedModel.displayName, resolution: req.body.resolution,
       aspectRatio, referenceCount: imagePromptUrls.length, background: req.body.background, editMaskDataUrl: req.body.editMaskDataUrl });
   }
-  if (isNanoBanana21Model(selectedModel.displayName)) {
-    if (isAutoImageAspectRatio(requestedAspectRatio)) aspectRatio = closestAspectRatio(Number(aspectRatio.split(":")[0]) / Number(aspectRatio.split(":")[1]), nanoBanana21Ratios("krea"));
-    validateNanoBanana21Request({ prompt, images: imagePromptUrls, resolution: req.body.resolution, aspectRatio,
-      provider: "krea", maskUrl: req.body.editMaskDataUrl, background: req.body.background });
-  }
   const submittedPrompt = promptWithReferenceLabels(
     prompt,
     imagePromptUrls.map((url, index) => ({
@@ -2842,11 +2909,13 @@ async function runKreaImageModel(
       label: cleanImagePromptLabel(imagePromptLabels[index])
     }))
   );
-  if (isNanoBanana21Model(selectedModel.displayName)) {
-    validateNanoBanana21Request({ prompt: submittedPrompt, images: imagePromptUrls, resolution: req.body.resolution, aspectRatio, provider: "krea" });
+  if (isNanoBanana3Model(selectedModel.displayName)) {
+    if (isAutoImageAspectRatio(requestedAspectRatio)) aspectRatio = closestAspectRatio(Number(aspectRatio.split(":")[0]) / Number(aspectRatio.split(":")[1]), nanoBanana3Ratios("krea"));
+    validateNanoBanana3Request({ prompt: submittedPrompt, images: imagePromptUrls, resolution: req.body.resolution, aspectRatio,
+      provider: "krea", background: req.body.background, thinkingLevel: req.body.thinkingLevel });
     for (const url of imagePromptUrls) {
       const asset = await readLocalAsset(url);
-      if (!asset.mimeType?.startsWith("image/")) throw httpError(400, "Nano Banana 2.1 references must be images.");
+      if (!asset.mimeType?.startsWith("image/")) throw httpError(400, "Nano Banana 3 references must be images.");
     }
   }
   const referenceUrls = await Promise.all(imagePromptUrls.map((url) => uploadLocalOutputToKrea(url, kreaApiKey)));
@@ -2858,7 +2927,8 @@ async function runKreaImageModel(
     aspectRatio,
     resolution,
     quality: req.body.quality,
-    background: req.body.background
+    background: req.body.background,
+    thinkingLevel: req.body.thinkingLevel
   });
   const result = await runKreaGeneration({
     endpoint,
@@ -2886,7 +2956,8 @@ async function runKreaImageModel(
     modelName: selectedModel.displayName,
     resolution,
     aspectRatio,
-    referenceCount: referenceUrls.length
+    referenceCount: referenceUrls.length,
+    thinkingLevel: input.thinking_level
   });
   const mode = referenceUrls.length
     ? `${selectedModel.displayName} generation with references`
@@ -2912,11 +2983,11 @@ async function runKreaImageModel(
       quality: isOpenAiImage26Model(selectedModel.displayName) ? input.quality : selectedModel.displayName === imageModelNames.openAiImage2
         ? normalizeOpenAiImage2Quality(req.body.quality)
         : undefined,
-      ...(isOpenAiImage26Model(selectedModel.displayName) ? { background: input.background || "auto" } : {}),
+      ...(isOpenAiImage26Model(selectedModel.displayName) || isNanoBanana3Model(selectedModel.displayName) ? { background: input.background || "auto" } : {}),
       imagePromptCount: referenceUrls.length,
       imagePromptLabels: cleanReferenceLabels,
       runtimeProvider: "krea",
-      ...(isNanoBanana21Model(selectedModel.displayName) ? { thinkingLevel: input.thinking_level } : {})
+      ...(isNanoBanana3Model(selectedModel.displayName) ? { thinkingLevel: input.thinking_level } : {})
     },
     cost,
     remoteImage,
@@ -3951,15 +4022,19 @@ async function runCompositeUtilityVideo(req, res, { referenceVideoUrls, maskVide
 
 const seedanceDrafts = createSeedanceDraftStore({
   directory: path.join(dataDir, "seedance-drafts"),
-  getKey: provider => provider === "atlas" ? process.env.ATLAS_API_KEY : process.env.FAL_KEY,
+  getKey: provider => ({ atlas: process.env.ATLAS_API_KEY, krea: process.env.KREA_API_KEY, fal: process.env.FAL_KEY })[provider],
   createClient: (credentials, endpoint) => createSingleSubmissionFalClient({ credentials, endpoint, model: "Seedance 2.5 draft completion" }),
   atlasClient: createAtlasClient({ onProgress: job => console.info("Atlas Cloud draft completion", job) }),
+  kreaClient: {
+    submit: options => submitKreaGeneration({ ...options, label: "Seedance 2.5 draft completion" }),
+    waitForResult: ({ requestId, apiKey }) => waitForKreaJob(requestId, "Seedance 2.5 draft completion", apiKey, { waitUntilTerminal: true })
+  },
   download: (req, url, options) => downloadVideo(req, url, "draft-complete", options),
   history: item => appendHistory(item, { deduplicate: true })
 });
 registerSeedanceDraftRoutes(app, { store: seedanceDrafts, sendApiError });
 
-const generateKling4 = createKling4Generator({
+const videoReferenceDependencies = {
   isLocalAssetUrl,
   inspectAsset: async (url, kind) => {
     const { filePath, fileName } = await resolveLocalAssetPath(url);
@@ -3973,8 +4048,11 @@ const generateKling4 = createKling4Generator({
   subscribeFal,
   runKreaGeneration,
   runAtlasGeneration: options => atlasClient.generate(options),
-  quoteAtlasInput: (input, key) => providerPricing.atlasInput(input, key)
-});
+  quoteAtlasInput: (input, key) => providerPricing.atlasInput(input, key),
+  readFalCharge: (requestId, endpoint, key) => providerPricing.falCharge(requestId, endpoint, key)
+};
+const generateKling4 = createKling4Generator(videoReferenceDependencies);
+const generateHappyWan = createHappyWanGenerator(videoReferenceDependencies);
 
 app.post("/api/node/generate-video", (req, res) => handleVideoGeneration(req, res));
 async function handleVideoGeneration(req, res, outpaint = null) {
@@ -4034,6 +4112,9 @@ async function handleVideoGeneration(req, res, outpaint = null) {
 
     if (selectedVideoModel.provider === "fal-kling-4") {
       return await runKling4Video(req, res, { prompt });
+    }
+    if (selectedVideoModel.provider === "happywan") {
+      return await runHappyWanVideo(req, res, { prompt });
     }
 
     if (selectedVideoModel.provider === "fal-kling-o3-pro") {
@@ -4162,7 +4243,7 @@ async function handleVideoGeneration(req, res, outpaint = null) {
       cost = { ...result.cost, aspectRatio: editing ? "source video" : result.sourceAspect ? "source frame" : aspectRatio, routeKind };
     } else if (runtimeProvider === "fal") {
       endpoint = seedance25 ? seedance25FalEndpoint(routeKind) : `bytedance/seedance-2.0/${routeKind}`;
-      const draftClient = draftMode || outpaint ? createSingleSubmissionFalClient({ credentials: outpaint?.apiKey || draftKey, endpoint, model: outpaint ? "Video Outpaint" : "Seedance 2.5 draft" }) : undefined;
+      const draftClient = seedance25 || outpaint ? createSingleSubmissionFalClient({ credentials: outpaint?.apiKey || draftKey, endpoint, model: outpaint ? "Video Outpaint" : "Seedance 2.5" }) : undefined;
       const uploadReference = url => uploadLocalOutputToFal(url, draftClient);
       const input = {
         prompt: submittedPrompt,
@@ -4186,7 +4267,7 @@ async function handleVideoGeneration(req, res, outpaint = null) {
         if (referenceAudioUrls.length) input.audio_urls = await Promise.all(referenceAudioUrls.map(uploadReference));
       }
 
-      const result = await subscribeFal(endpoint, { input, logs: true }, {}, draftClient, outpaint?.apiKey || (draftMode ? draftKey : undefined));
+      const result = await subscribeFal(endpoint, { input, logs: true }, {}, draftClient, outpaint?.apiKey || (seedance25 ? draftKey : undefined));
       requestId = result.requestId;
       resultSeed = result?.data?.seed ?? null;
       remoteVideo = result?.data?.video;
@@ -4235,6 +4316,7 @@ async function handleVideoGeneration(req, res, outpaint = null) {
 
       const kreaResult = await runKreaSeedanceGeneration({ endpoint, input, apiKey: kreaApiKey });
       requestId = kreaResult.requestId;
+      providerDraftId = kreaResult.requestId;
       remoteVideo = kreaResult.remoteVideo;
       providerName = "Krea";
       cost = estimateKreaSeedanceCost({
@@ -4249,14 +4331,10 @@ async function handleVideoGeneration(req, res, outpaint = null) {
 
     if (draftMode) {
       cost = { ...seedanceDraftCost("preview", runtimeProvider), aspectRatio: cost.aspectRatio, routeKind };
-      if (runtimeProvider === "krea") {
-        draftMetadata = { provider: "krea", resolution: "480p", completionSupported: false };
-      } else {
-        draftMetadata = await seedanceDrafts.recordDraft({ draftId: providerDraftId, key: draftKey, provider: runtimeProvider, startedAt: draftStartedAt,
+      draftMetadata = await seedanceDrafts.recordDraft({ draftId: providerDraftId, key: draftKey, provider: runtimeProvider, startedAt: draftStartedAt,
           original: { prompt, submittedPrompt, project: projectFromBody(req.body), node: nodeFromBody(req.body),
             settings: { resolution, duration, aspectRatio, generateAudio, seedanceTask: editing ? "edit" : "reference", runtimeProvider, seedanceDraft: true } } });
-        if (!draftMetadata) draftWarning = `${providerName} returned a preview without a draft ID. It has been saved, but cannot be finished at 1080p.`;
-      }
+      if (!draftMetadata) draftWarning = `${providerName} returned a preview without a draft ID. It has been saved, but cannot be finished.`;
     }
 
     let output = await downloadVideo(req, remoteVideo.url, routeKind, { removeAudio: !generateAudio, dependency: Boolean(outpaint) });
@@ -4328,6 +4406,22 @@ async function handleVideoGeneration(req, res, outpaint = null) {
     console.error(error);
     sendApiError(res, error, "Video generation failed.");
   }
+}
+
+async function runHappyWanVideo(req, res, { prompt }) {
+  const result = await generateHappyWan({ ...req.body, prompt,
+    directorReferences: filterFilmDirectorReferencesForOutput(req.body.filmDirector?.references, req.body.filmDirector?.finalPrompt || prompt)
+  }, { falKey: process.env.FAL_KEY, kreaKey: process.env.KREA_API_KEY, atlasKey: process.env.ATLAS_API_KEY });
+  const output = await downloadVideo(req, result.remoteVideo.url, `happywan-${result.settings.routeKind}`);
+  await appendHistory({ id: result.requestId || randomUUID(), createdAt: new Date().toISOString(), mediaType: "video",
+    provider: result.provider, modelName: req.body.model, endpoint: result.endpoint,
+    mode: `${req.body.model} ${result.settings.routeKind}-to-video${req.body.filmDirector ? " (Director narrative)" : ""}`,
+    prompt, submittedPrompt: result.submittedPrompt, project: projectFromBody(req.body), node: nodeFromBody(req.body),
+    settings: result.settings, cost: result.cost, remoteVideo: result.remoteVideo,
+    localVideo: output.publicPath, outputFileName: output.fileName, outputBytes: output.bytes });
+  return res.json({ requestId: result.requestId, endpoint: result.endpoint, modelName: req.body.model,
+    submittedPrompt: result.submittedPrompt, cost: result.cost,
+    video: { ...result.remoteVideo, localUrl: output.publicPath, fileName: output.fileName } });
 }
 
 async function runKling4Video(req, res, { prompt }) {
@@ -8749,20 +8843,12 @@ async function downloadImage(req, url, kind, mimeTypeHint = "", maskedEdit = nul
 async function createImagePreview(requestLike, source, kind = "image") {
   if (!source?.filePath) return null;
   const sourceBaseName = path.basename(source.fileName || kind, path.extname(source.fileName || ""));
-  const target = await createManagedAssetTarget(requestLike, `${kind}-preview`, ".jpg", workflowPackageThumbnailDirName, {
+  const target = await createManagedAssetTarget(requestLike, `${kind}-preview`, ".webp", workflowPackageThumbnailDirName, {
     fileNameBase: `${sourceBaseName}-preview`
   });
 
   try {
-    await runFfmpeg([
-      "-y",
-      "-i", source.filePath,
-      "-vf", "scale=min(640\\,iw):-2",
-      "-frames:v", "1",
-      "-q:v", "5",
-      "-map_metadata", "-1",
-      target.filePath
-    ], "Image preview", 60000);
+    await writeImageThumbnail(source.filePath, target.filePath);
     return target;
   } catch (error) {
     await rm(target.filePath, { force: true }).catch(() => {});
@@ -8774,7 +8860,7 @@ async function createImagePreview(requestLike, source, kind = "image") {
 async function ensureRuntimeImageThumbnail(value) {
   const publicPath = localPublicPathFromUrl(value);
   const cleanPath = publicPath.split("?")[0].split("#")[0];
-  if (/\/(?:thumbnails)\//i.test(cleanPath) || /-preview(?:-\d+)?\.jpe?g$/i.test(cleanPath)) {
+  if (/\/(?:thumbnails)\//i.test(cleanPath) || /-preview(?:-\d+)?\.(?:jpe?g|webp)$/i.test(cleanPath)) {
     return cleanPath;
   }
   if (!/\.(?:png|jpe?g|webp|gif)$/i.test(cleanPath)) {
@@ -8782,42 +8868,7 @@ async function ensureRuntimeImageThumbnail(value) {
   }
 
   const source = await resolveLocalAssetPath(cleanPath);
-  const sourceStats = await stat(source.filePath);
-  const cacheKey = createHash("sha256")
-    .update(`${cleanPath}:${sourceStats.size}:${sourceStats.mtimeMs}`)
-    .digest("hex")
-    .slice(0, 24);
-  const targetFileName = `${cacheKey}-preview.jpg`;
-  const targetFilePath = path.join(runtimeThumbnailsDir, targetFileName);
-  const targetPublicPath = `/outputs/thumbnails/runtime/${targetFileName}`;
-
-  if (existsSync(targetFilePath)) return targetPublicPath;
-  if (runtimeThumbnailJobs.has(targetFilePath)) return runtimeThumbnailJobs.get(targetFilePath);
-
-  const thumbnailJob = (async () => {
-    const temporaryPath = `${targetFilePath}.${randomUUID()}.tmp.jpg`;
-    try {
-      await runFfmpeg([
-        "-y",
-        "-i", source.filePath,
-        "-vf", "scale=min(640\\,iw):-2",
-        "-frames:v", "1",
-        "-q:v", "5",
-        "-map_metadata", "-1",
-        temporaryPath
-      ], "Runtime image preview", 60000);
-      await rename(temporaryPath, targetFilePath);
-      return targetPublicPath;
-    } catch (error) {
-      await rm(temporaryPath, { force: true }).catch(() => {});
-      throw error;
-    }
-  })().finally(() => {
-    runtimeThumbnailJobs.delete(targetFilePath);
-  });
-
-  runtimeThumbnailJobs.set(targetFilePath, thumbnailJob);
-  return thumbnailJob;
+  return runtimeImageThumbnail(cleanPath, source.filePath);
 }
 
 async function downloadModelFile(req, url, kind, mimeTypeHint = "") {
@@ -10057,7 +10108,7 @@ async function runTextLlm({
       logs: true
     }, { route, model: falModel }, route.startsWith("storyboard-")
       ? createStoryboardFalClient({ credentials: key, endpoint: skillDirectorLlmEndpoint, model: falModel })
-      : route === "smart-text" ? createSingleSubmissionFalClient({ credentials: key, endpoint: skillDirectorLlmEndpoint, model: falModel })
+      : ["smart-text", "assistant-chat"].includes(route) ? createSingleSubmissionFalClient({ credentials: key, endpoint: skillDirectorLlmEndpoint, model: falModel })
       : createFalClient({ credentials: key }));
     const text = extractFalText(data).trim();
     return checkedCreativeLlmResult({
@@ -10085,7 +10136,7 @@ async function runTextLlm({
 }
 
 function checkedCreativeLlmResult(result, data, route) {
-  if (/^(film-director|storyboard|explore|vector|look)-/.test(route) && result.provider === "fal") {
+  if (/^(film-director|storyboard|explore|vector|look|assistant)-/.test(route) && result.provider === "fal") {
     result = { ...result, text: creativeFinalOutputText(result.text) };
   }
   creativeUsageContext.getStore()?.push(result);
@@ -10137,7 +10188,7 @@ async function runMediaDescriptionLlm({
       logs: true
     }, { route, model: falModel }, route.startsWith("storyboard-")
       ? createStoryboardFalClient({ credentials: key, endpoint, model: falModel })
-      : ["smart-text", "look-style-analysis", "look-create-analysis"].includes(route) ? createSingleSubmissionFalClient({ credentials: key, endpoint, model: falModel })
+      : ["smart-text", "assistant-chat", "look-style-analysis", "look-create-analysis"].includes(route) ? createSingleSubmissionFalClient({ credentials: key, endpoint, model: falModel })
       : createFalClient({ credentials: key }));
     return checkedCreativeLlmResult({
       text: extractFalText(data).trim(),
@@ -10932,7 +10983,8 @@ async function runFilmDirectorDraft({
     : [...characterInputs, ...locationInputs, ...elementInputs];
   const referenceLines = skillDirectorSceneReferenceLines({ characterInputs, locationInputs, elementInputs });
   const referenceVideoUrl = ["extend", "camera", "reference"].includes(referenceVideoMode) ? String(videoInputs.at(-1)?.url || "") : "";
-  const referenceVideoSource = filmDirectorReferenceVideoCacheKey(referenceVideoMode, referenceVideoUrl);
+  const analysisMaxDuration = isHappyWanModel(videoModel) ? 45 : 30;
+  const referenceVideoSource = filmDirectorReferenceVideoCacheKey(referenceVideoMode, referenceVideoUrl, analysisMaxDuration);
   const legacyExtendCacheMatches = referenceVideoMode === "extend" && referenceVideoAnalysisSource === referenceVideoUrl;
   const referenceVideoCacheMatches = referenceVideoAnalysisSource === referenceVideoSource || legacyExtendCacheMatches;
   let resolvedReferenceVideoAnalysis = referenceVideoCacheMatches
@@ -10945,7 +10997,7 @@ async function runFilmDirectorDraft({
   const timedBlueprintMode = ["camera", "reference"].includes(referenceVideoMode);
   const timedBlueprintMissing = timedBlueprintMode && resolvedReferenceVideoBlueprint.mode !== referenceVideoMode;
   if (["extend", "camera", "reference"].includes(referenceVideoMode) && referenceVideoUrl && action !== "build" && (!resolvedReferenceVideoAnalysis || timedBlueprintMissing)) {
-    referenceVideoContext = await describeFilmDirectorReferenceVideo(videoInputs.at(-1), referenceVideoMode);
+    referenceVideoContext = await describeFilmDirectorReferenceVideo(videoInputs.at(-1), referenceVideoMode, videoModel);
     resolvedReferenceVideoAnalysis = referenceVideoContext.description;
     resolvedReferenceVideoBlueprint = normalizeFilmDirectorReferenceVideoBlueprint(referenceVideoContext.blueprint);
   }
@@ -10956,7 +11008,7 @@ async function runFilmDirectorDraft({
     ? String(resolvedReferenceVideoBlueprint.shotCount)
     : shotCount;
   const musicContext = usesMusic && audioInputs.length && action !== "build"
-    ? await analyzeDirectorMusic(audioInputs.at(-1), action === "revise" ? 30 : effectiveDurationSeconds)
+    ? await analyzeDirectorMusic(audioInputs.at(-1), action === "revise" ? analysisMaxDuration : effectiveDurationSeconds)
     : "";
 
   if (action === "build") {
@@ -11085,6 +11137,7 @@ async function runFilmDirectorDraft({
       skillDirectorStructuredValue(structuredOutput, ["resolution", "videoResolution", "video_resolution"]),
       resolution
     );
+    validateFilmDirectorModelSettings({ videoModel: revisedVideoModel, durationSeconds: revisedDurationSeconds, resolution: revisedResolution });
     const revisedAspectRatio = normalizeFilmDirectorAspectRatio(
       skillDirectorStructuredValue(structuredOutput, ["aspectRatio", "aspect_ratio", "ratio"]),
       aspectRatio
@@ -11377,7 +11430,7 @@ async function describeFilmDirectorImageInputs(imageInputs) {
   });
 }
 
-async function describeFilmDirectorReferenceVideo(videoInput, mode = "extend") {
+async function describeFilmDirectorReferenceVideo(videoInput, mode = "extend", videoModel = "") {
   if (!videoInput?.url) return { description: "", usages: [], blueprint: normalizeFilmDirectorReferenceVideoBlueprint() };
 
   const source = await resolveLocalAssetPathFromUrl(videoInput.url);
@@ -11390,8 +11443,10 @@ async function describeFilmDirectorReferenceVideo(videoInput, mode = "extend") {
   try {
     if (["camera", "reference"].includes(mode)) {
       const performanceMode = mode === "reference";
-      const analysisDuration = Math.min(duration || 30, 30);
-      const outputDuration = String(Math.max(4, Math.min(30, Math.round(analysisDuration || 15))));
+      const maxDuration = isHappyWanModel(videoModel) ? 45 : 30;
+      const minDuration = isHappyWanModel(videoModel) ? 2 : 4;
+      const analysisDuration = Math.min(duration || maxDuration, maxDuration);
+      const outputDuration = String(Math.max(minDuration, Math.min(maxDuration, Math.round(analysisDuration || 15))));
       const maxShotCount = filmDirectorCutLimit(outputDuration);
       const detectedCuts = await detectFilmDirectorSceneCuts(source.filePath, analysisDuration);
       const cutTimes = selectFilmDirectorCameraCuts(detectedCuts, maxShotCount - 1);
@@ -11700,7 +11755,7 @@ async function describeFilmDirectorReferenceAudio(sourcePath, analysisDir, durat
       "-loglevel", "error",
       "-y",
       "-i", sourcePath,
-      "-t", formatFfmpegSeconds(Math.min(30, Math.max(0.1, Number(duration) || 30))),
+      "-t", formatFfmpegSeconds(Math.min(45, Math.max(0.1, Number(duration) || 30))),
       "-vn",
       "-ac", "1",
       "-ar", "16000",
@@ -11949,10 +12004,10 @@ async function removeLegacyNodeProject(projectId) {
 }
 
 function resolveImageModel(model) {
-  model = migrateSeedreamModel(migrateOpenAiImageModel(model));
-  if (isRetiredNanoBanana2Model(model)) throw httpError(400, "Nano Banana 2 has been retired. Choose Nano Banana 2.1 with Fal or Krea, or Nano Banana Pro.");
+  if (isRetiredNanoBanana2Model(model)) throw httpError(400, "Nano Banana 2 has been retired. Choose Nano Banana 3 with Fal or Krea, or Nano Banana Pro.");
+  model = migrateNanoBananaModel(migrateSeedreamModel(migrateOpenAiImageModel(model)));
+  if (isNanoBanana3Model(model)) return { provider: "fal-nano-banana-3", displayName: nanoBanana3ModelName, id: nanoBanana3FalTextEndpoint };
   if (/ideogram/i.test(String(model || ""))) throw httpError(400, "Ideogram 4.5 is available only in Image Edit. Open an image preview and choose the pencil to edit it, or select another generation model.");
-  if (isNanoBanana21Model(model)) return { provider: "fal-nano-banana-21", displayName: nanoBanana21ModelName, id: nanoBanana21FalTextEndpoint };
   if (isSeedream55Model(model)) return { provider: "fal-seedream-5-5", displayName: seedream55ModelName, id: seedream55FalEndpoint() };
   const normalized = String(model || "").toLowerCase();
   if (normalized.includes("sam") && normalized.includes("image")) {
@@ -12162,6 +12217,9 @@ function resolveVideoModel(model) {
   if (isKling4Model(model)) {
     return { provider: "fal-kling-4", displayName: kling4ModelName, id: kling4FalEndpoints.text, speed: "kling-4" };
   }
+  if (isHappyWanModel(model)) {
+    return { provider: "happywan", displayName: model, id: happyWanEndpoint(model), speed: "happywan" };
+  }
   if (isSeedance25Model(normalized)) {
     return {
       provider: "fal-seedance",
@@ -12248,7 +12306,7 @@ function normalizeImageAspectRatioForProvider(value, provider) {
 }
 
 function imageAspectRatiosForProvider(provider) {
-  if (provider === "fal-nano-banana-21") return nanoBanana21Ratios();
+  if (provider === "fal-nano-banana-3") return nanoBanana3AspectRatios;
   if (provider === "fal-seedream-5-5") return seedream55Ratios(atlasMediaEnabled() ? "atlas" : "fal");
   return ["fal-openai-image-2", "fal-openai-image-26"].includes(provider) ? openAiImageAspectRatios : nanoImageAspectRatios;
 }
@@ -13581,7 +13639,7 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function generateFalOpenAiImage2({ model, background, prompt, imagePromptUrls, imagePromptLabels, aspectRatio, resolution, quality, editMaskDataUrl }) {
+async function generateFalOpenAiImage2({ model, background, prompt, imagePromptUrls, imagePromptLabels, aspectRatio, resolution, quality, planningEffort, editMaskDataUrl }) {
   const imageInputs = [];
 
   for (const [index, imagePromptUrl] of imagePromptUrls.entries()) {
@@ -13594,7 +13652,7 @@ async function generateFalOpenAiImage2({ model, background, prompt, imagePromptU
   }
 
   const editMaskInput = editMaskDataUrl ? imageDataUrlAsset(editMaskDataUrl, "character-wardrobe-mask.png") : null;
-  return generateFalOpenAiImage2FromInputs({ model, background, prompt, imageInputs, aspectRatio, resolution, quality, editMaskInput });
+  return generateFalOpenAiImage2FromInputs({ model, background, prompt, imageInputs, aspectRatio, resolution, quality, planningEffort, editMaskInput });
 }
 
 async function generateOpenAiImage2FromInputs(options) {
@@ -13661,14 +13719,14 @@ async function generateKreaOpenAiImage2FromInputs({
   };
 }
 
-async function generateFalOpenAiImage2FromInputs({ model = imageModelNames.openAiImage2, background, prompt, imageInputs = [], aspectRatio, resolution, quality: requestedQuality, editMaskInput = null }) {
+async function generateFalOpenAiImage2FromInputs({ model = imageModelNames.openAiImage2, background, prompt, imageInputs = [], aspectRatio, resolution, quality: requestedQuality, planningEffort = "high", editMaskInput = null }) {
   const size = normalizeOpenAiImageSize({ aspectRatio, resolution });
   const isImage26 = isOpenAiImage26Model(model);
   if (editMaskInput && !imageInputs.length) throw httpError(400, "An edit mask needs a reference image.");
   if (editMaskInput) editMaskInput = await normalizeOpenAiEditMask(editMaskInput, imageInputs[0]);
   const quality = isImage26 ? normalizeOpenAiImage26Quality(requestedQuality, "fal") : normalizeOpenAiImage2Quality(requestedQuality);
   const submittedPrompt = promptWithReferenceLabels(prompt, imageInputs);
-  if (isImage26) buildOpenAiImage26FalRequest({ model, prompt: submittedPrompt, size, quality, background,
+  if (isImage26) buildOpenAiImage26FalRequest({ model, prompt: submittedPrompt, size, quality, background, planningEffort,
     imageUrls: imageInputs.map(() => "reference"), maskUrl: editMaskInput ? "mask" : undefined });
   let endpoint = imageInputs.length ? "openai/gpt-image-2/edit" : "openai/gpt-image-2";
   let input = {
@@ -13687,7 +13745,7 @@ async function generateFalOpenAiImage2FromInputs({ model = imageModelNames.openA
 
   if (isImage26) {
     ({ endpoint, input } = buildOpenAiImage26FalRequest({ model, prompt: submittedPrompt, size, quality,
-      imageUrls: input.image_urls || [], maskUrl: input.mask_url, background }));
+      imageUrls: input.image_urls || [], maskUrl: input.mask_url, background, planningEffort }));
   }
   const result = await subscribeFal(endpoint, { input, logs: true }, { route: "generate-image", model });
   const remoteImage = firstFalImageResult(result?.data);
@@ -13703,6 +13761,7 @@ async function generateFalOpenAiImage2FromInputs({ model = imageModelNames.openA
     quality,
     submittedPrompt,
     maskedEdit: editMaskInput ? { source: imageInputs[0].buffer, mask: editMaskInput.buffer } : null,
+    ...(isImage26 ? { planningEffort } : {}),
     resultText: result?.data?.revised_prompt || result?.data?.prompt || "",
     provider: "fal.ai"
   };
@@ -14017,6 +14076,11 @@ async function uploadAssetBufferToKrea({ fileName, buffer, mimeType }, apiKey = 
 }
 
 async function runKreaSeedanceGeneration({ endpoint, input, apiKey }) {
+  // Krea retired this field for 2.5. Silent delivery is still enforced locally.
+  if (endpoint === kreaSeedanceEndpoint(seedance25ModelName)) {
+    input = { ...input };
+    delete input.generate_audio;
+  }
   const result = await runKreaGeneration({ endpoint, input, label: "Seedance", apiKey, waitUntilTerminal: true });
   const videoUrl = extractKreaJobResultUrl(result.job);
   if (!videoUrl) {
@@ -14035,6 +14099,13 @@ async function runKreaSeedanceGeneration({ endpoint, input, apiKey }) {
 
 async function runKreaGeneration({ endpoint, input, label = "generation", apiKey = process.env.KREA_API_KEY, waitUntilTerminal = false }) {
   const requestApiKey = String(apiKey || "").trim();
+  const submitted = await submitKreaGeneration({ endpoint, input, label, apiKey: requestApiKey });
+  return { requestId: submitted.requestId,
+    job: await waitForKreaJob(submitted.requestId, label, requestApiKey, { waitUntilTerminal }) };
+}
+
+async function submitKreaGeneration({ endpoint, input, label = "generation", apiKey = process.env.KREA_API_KEY }) {
+  const requestApiKey = String(apiKey || "").trim();
   if (!requestApiKey) {
     throw httpError(400, "Krea is disabled or its API key is missing in Settings.");
   }
@@ -14048,7 +14119,9 @@ async function runKreaGeneration({ endpoint, input, label = "generation", apiKey
   });
   const submittedJob = await responseJson(response);
   if (!response.ok) {
-    throw httpError(response.status, kreaErrorMessage(submittedJob, `Krea could not start the ${label} generation.`), { body: submittedJob });
+    const accessHint = endpoint === kreaSeedanceEndpoint(seedance25ModelName) && input.resolution === "4k" && [400, 403, 422].includes(response.status)
+      ? ` ${seedance25Krea4kHint}` : "";
+    throw httpError(response.status, `${kreaErrorMessage(submittedJob, `Krea could not start the ${label} generation.`)}${accessHint}`, { body: submittedJob });
   }
 
   const jobId = String(submittedJob?.job_id || "").trim();
@@ -14056,10 +14129,7 @@ async function runKreaGeneration({ endpoint, input, label = "generation", apiKey
     throw httpError(502, "Krea accepted the request but returned no job ID.", { body: submittedJob });
   }
 
-  return {
-    requestId: jobId,
-    job: await waitForKreaJob(jobId, label, requestApiKey, { waitUntilTerminal })
-  };
+  return { requestId: jobId };
 }
 
 async function waitForKreaJob(jobId, label = "generation", apiKey = process.env.KREA_API_KEY, { waitUntilTerminal = false } = {}) {

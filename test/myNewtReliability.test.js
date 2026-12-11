@@ -4,7 +4,7 @@ import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { MyNewtService } from "../server/my-newt.js";
-import { reservedTotal } from "../server/my-newt-budget.js";
+import { reservedTotal, reserveMyNewtCost, settleMyNewtCost } from "../server/my-newt-budget.js";
 import { myNewtSnapshot, validateMyNewtPatch, myNewtRunStages } from "../src/myNewt/contract.js";
 import { myNewtGraphContext, myNewtReadDetails, myNewtConversation } from "../src/myNewt/context.js";
 import { myNewtReasoningProfile, myNewtTokenCost, myNewtReasoningAllowance } from "../src/myNewt/intelligence.js";
@@ -191,6 +191,54 @@ test("context compaction keeps paired tool responses and explicitly pages output
   for (let i = 0; i < compact.length; i += 2) assert.equal(compact[i].call_id, compact[i + 1].call_id);
 });
 
+test("generic task words do not import unrelated node data, while attachments and explicit reads still work", () => {
+  const state = snapshot();
+  state.nodes.push({ id: "board", type: "storyboard", data: { title: "Storyboard", storyboardNotes: "UNRELATED_SHOT_DATA" } });
+  state.nodes.push({ id: "style", type: "style", data: { title: "Style", stylePreset: "Storyboard" } });
+  state.edges.push({ from: { nodeId: "image" }, to: { nodeId: "newt" } });
+  state.edges.push({ from: { nodeId: "style" }, to: { nodeId: "image" } });
+  const task = { nodeId: "newt", brief: "Convert these 4 images into storyboard style images." };
+  const scoped = myNewtGraphContext(state, task);
+  assert.deepEqual(scoped.nodes.map(n => n.id).sort(), ["image", "newt", "style"]);
+  assert.ok(scoped.index.some(n => n.id === "board"));
+  assert.doesNotMatch(JSON.stringify(scoped), /UNRELATED_SHOT_DATA/);
+  assert.match(JSON.stringify(myNewtReadDetails(state, { nodeIds: ["board"] })), /UNRELATED_SHOT_DATA/);
+  assert.ok(myNewtGraphContext(state, { ...task, focusIds: ["board"] }).nodes.some(n => n.id === "board"));
+  assert.ok(myNewtGraphContext(state, { ...task, createdIds: ["board"] }).nodes.some(n => n.id === "board"));
+  state.edges.push({ from: { nodeId: "board" }, to: { nodeId: "newt" } });
+  assert.ok(myNewtGraphContext(state, task).nodes.some(n => n.id === "board"));
+});
+
+test("independent canvas updates do not change the task's spend, reservations or budget", async t => {
+  let calls = 0;
+  const { service, start } = await fixture(t, { invoke: async () => { calls++; return response("ask", { message: "Review" }); } });
+  const job = await start({ budget: 5 });
+  const before = { spent: job.spent, reservations: structuredClone(job.reservations), budget: job.settings.budget, calls };
+  const changed = snapshot();
+  changed.nodes.push({ id: "manual-board", type: "storyboard", data: { title: "Storyboard", resultUrl: "/outputs/manual.png", cost: { amountUsd: 50 }, status: "ready" } });
+  await service.sync(job.id, { ...owner, snapshot: changed }); await wait(service);
+  assert.equal(job.spent, before.spent); assert.deepEqual(job.reservations, before.reservations);
+  assert.equal(job.settings.budget, before.budget); assert.equal(calls, before.calls);
+  assert.equal(service.public(job).remaining, before.budget - before.spent);
+});
+
+test("budget reservations belong to one task and explain the unsubmitted next-call allowance", () => {
+  const first = { spent: 2.77, settings: { budget: 5 }, reservations: {} };
+  const other = { spent: 0, settings: { budget: 10 }, reservations: {} };
+  reserveMyNewtCost(other, "manual", 4, "generation"); settleMyNewtCost(other, "manual", 4);
+  assert.equal(first.spent, 2.77);
+  assert.throws(() => reserveMyNewtCost(first, "next", 2.32, "reasoning"), error => {
+    assert.match(error.message, /\$2\.23 remaining/);
+    assert.match(error.message, /\$2\.77 spent/);
+    assert.match(error.message, /\$2\.32/);
+    assert.match(error.message, /not been submitted or charged/);
+    return true;
+  });
+  assert.deepEqual(first.reservations, {});
+  reserveMyNewtCost(first, "smaller", 0.3, "Sol reasoning");
+  assert.equal(reservedTotal(first), 0.3); assert.equal(other.spent, 4);
+});
+
 test("Director unlocked sections remain editable and revisions have a real runner stage", () => {
   const node = { id: "director", type: "skillDirector", data: { skillDirectorLocks: { setup: true, style: false, scene: true } } };
   assert.deepEqual(validateMyNewtPatch(node, { styleDirection: "Soft contrast" }, { allowExisting: true }), { styleDirection: "Soft contrast" });
@@ -199,19 +247,23 @@ test("Director unlocked sections remain editable and revisions have a real runne
   assert.ok(myNewtRunStages.skillDirector.includes("revise")); assert.ok(!myNewtRunStages.skillDirector.includes("scene"));
 });
 
-test("Auto saves on routine work, preserves creative Astra, and Economy never upgrades itself", () => {
+test("Auto uses Sol for creative work, Best opts into Astra, and Economy never upgrades itself", () => {
   const routine = myNewtReasoningProfile({ reasoningMode: "auto" }, { brief: "Connect the image to Preview" });
   const creative = myNewtReasoningProfile({ reasoningMode: "auto" }, { brief: "Create a cinematic storyboard with careful continuity" });
-  assert.equal(routine.model, "gpt-5.6-luna"); assert.equal(creative.model, "gpt-6-astra");
+  assert.equal(routine.model, "gpt-5.6-luna"); assert.equal(creative.model, "gpt-6.2-sol");
+  assert.equal(myNewtReasoningProfile({ reasoningMode: "auto" }, { escalated: true, brief: "Connect the image" }).model, "gpt-6.2-sol");
   assert.equal(myNewtReasoningProfile({ reasoningMode: "economy" }, { escalated: true, brief: "Creative scene" }).model, "gpt-5.6-luna");
   assert.equal(myNewtReasoningProfile({ reasoningMode: "best" }, { brief: "Rename a node" }).model, "gpt-6-astra");
-  assert.ok(myNewtReasoningAllowance(routine, 10000) < myNewtReasoningAllowance(creative, 10000) / 20);
+  assert.ok(myNewtReasoningAllowance(routine, 10000) < myNewtReasoningAllowance(creative, 10000) / 10);
 });
 
 test("reasoning prices use each model's actual input, cache, and output rates", () => {
   const usage = { input_tokens: 1000000, output_tokens: 1000000, input_tokens_details: { cached_tokens: 200000, cache_write_tokens: 100000 } };
   assert.ok(Math.abs(myNewtTokenCost("gpt-5.6-luna", usage) - 1.369) < 1e-9);
   assert.equal(myNewtTokenCost("gpt-6-astra", usage), 58.45);
+  assert.ok(Math.abs(myNewtTokenCost("gpt-6.2-sol", { input_tokens: 100000, output_tokens: 1000,
+    input_tokens_details: { cached_tokens: 20000, cache_write_tokens: 10000 } }) - 0.177) < 1e-9);
+  assert.equal(myNewtTokenCost("gpt-6.2-sol", { input_tokens: 300000, output_tokens: 1000 }), 1.215);
   assert.equal(myNewtTokenCost("unknown", usage), null); assert.equal(myNewtTokenCost("gpt-6-astra", null), null);
 });
 

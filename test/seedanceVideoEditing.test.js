@@ -209,7 +209,7 @@ test("draft rejects unsupported providers and invalid values before uploads or b
   }
 });
 
-for (const mode of ["text", "image", "reference"]) test(`Krea ${mode} draft is preview-only and never creates a completion receipt`, async t => {
+for (const mode of ["text", "image", "reference"]) test(`Krea ${mode} draft records its original job ID for completion`, async t => {
   const h = harness(t, { provider: "krea" });
   const result = await h.run({ seedanceDraft: true, seedanceTask: "reference",
     ...(mode === "image" ? { startFrameUrls: [plate] } : {}),
@@ -217,12 +217,28 @@ for (const mode of ["text", "image", "reference"]) test(`Krea ${mode} draft is p
   assert.equal(result.statusCode, 200, JSON.stringify(result.body));
   const input = h.calls.find(x => x.kind === "generate").input;
   assert.equal(input.draft, true); assert.equal(input.resolution, "480p");
-  assert.equal(result.body.seedanceDraft.completionSupported, false);
+  assert.equal(result.body.seedanceDraft.draftId, "test");
   assert.equal(result.body.seedanceDraft.provider, "krea");
-  assert.equal(h.calls.filter(x => x.kind === "receipt").length, 0);
+  assert.equal(h.calls.filter(x => x.kind === "receipt").length, 1);
   assert.equal(h.calls.find(x => x.kind === "krea-key").key, "test");
   assert.match(h.histories[0].cost.pricingBasis, /Krea/);
 });
+
+for (const provider of ["fal", "atlas", "krea"]) for (const mode of ["text", "image", "reference"]) {
+  test(`${provider} ${mode} generation submits native 4K without lowering resolution`, async t => {
+    const h = harness(t, { provider });
+    const result = await h.run({ resolution: "4K", seedanceTask: "reference", aspectRatio: mode === "image" && provider === "atlas" ? "Auto" : "16:9",
+      ...(mode === "image" ? { startFrameUrls: [plate] } : {}),
+      ...(["text", "image"].includes(mode) ? { prompt: "A cinematic scene", referenceImageUrls: [], referenceVideoUrls: [] } : {}) });
+    assert.equal(result.statusCode, 200, JSON.stringify(result.body));
+    assert.equal(h.calls.filter(x => x.kind === "generate").length, 1);
+    assert.equal(h.calls.find(x => x.kind === "generate").input.resolution, "4k");
+    assert.equal(h.histories[0].settings.resolution, "4k");
+    const expected = mode === "reference" || provider === "krea" ? null : provider === "fal" ? 9.2 : 7.658107;
+    assert.equal(result.body.cost.amountUsd, expected);
+    assert.equal(h.histories[0].cost.amountUsd, expected);
+  });
+}
 
 test("missing draft ID preserves the returned video and warns without a fake finish action", async t => {
   const h = harness(t, { provider: "fal", draftId: null });

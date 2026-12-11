@@ -74,6 +74,24 @@ test("Director count and CUT numbering cannot disagree", () => {
   assert.throws(() => check({ ...plan, cuts: [{ ...plan.cuts[0], number: 2 }] }), /numbers/);
 });
 
+test("Director revision contracts preserve HappyWan's full duration range across providers", () => {
+  const plan = { changeSummary: "Adjusted camera", sceneName: "Scene", videoModel: "HappyWan", durationSeconds: "45",
+    resolution: "1080p", aspectRatio: "16:9", audioMode: "production", approach: "cinematic", activeReferenceTags: [],
+    styleDirection: "Natural light", cameraDirection: "Static", sceneOverview: "A long continuous shot",
+    recommendedShotCount: 1, continuityLedger: "Same room", mustHaveActions: "An arrival",
+    cuts: [{ number: 1, shotFrame: "WS", cameraMovement: "Static", shotType: "Establishing", description: "A continuous arrival." }] };
+  const route = "film-director-revision";
+  for (const provider of ["fal", "openai", "atlas"]) for (const videoModel of ["HappyWan", "HappyWan Prime"]) {
+    for (const durationSeconds of ["2", "3", "30", "31", "45"]) {
+      const value = { ...plan, videoModel, durationSeconds };
+      assert.deepEqual(validateCreativeResponse({}, { route, provider, text: JSON.stringify(value) }), value);
+    }
+    for (const durationSeconds of ["1", "46", "2.5"]) {
+      assert.throws(() => validateCreativeResponse({}, { route, provider, text: JSON.stringify({ ...plan, videoModel, durationSeconds }) }), /Existing work has been preserved/);
+    }
+  }
+});
+
 test("background skills protect revisions, single-take pacing and same-CUT continuity", () => {
   assert.match(directorReasoningSkill, /newest user instructions/);
   assert.match(directorReasoningSkill, /preserve everything else/);

@@ -8,7 +8,7 @@ import { OutputDrawerResizeHandle } from "./OutputDrawerResizeHandle.jsx";
 import { useImagePreviewViewport } from "./useImagePreviewViewport.js";
 
 const LazyModel3DViewer = React.lazy(() => import("./Model3DViewer.jsx").then((module) => ({ default: module.Model3DViewer })));
-const LazyImageEditStudio = React.lazy(() => import("./ImageEditStudio.jsx").then((module) => ({ default: module.ImageEditStudio })));
+const LazyQuickImageEdit = React.lazy(() => import("./QuickImageEdit.jsx").then((module) => ({ default: module.QuickImageEdit })));
 
 export function MediaPreview({ node, onPreviewOpen }) {
   if (!node.data.resultUrl) {
@@ -41,7 +41,7 @@ export function MediaPreview({ node, onPreviewOpen }) {
     const itemIndex = Math.max(0, normalizedResultItems(node.data.resultItems, node.data.resultUrl, "image").findIndex((item) => item.url === node.data.resultUrl));
     return (
       <div
-        className="media-preview"
+        className="media-preview image"
         draggable
         onPointerDown={(event) => event.stopPropagation()}
         onDragStart={startPreviewDrag}
@@ -475,6 +475,9 @@ export function OutputPreviewLightbox({ item, onClose, onApplyImageEdit, onResto
       const key = event.key.toLowerCase();
       if (event.key === "Escape") {
         if (imageViewport.cancelPan()) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+        // Do not let this Escape cancel the native conversation restored by onClose.
+        event.preventDefault();
+        event.stopImmediatePropagation();
         onClose();
         return;
       }
@@ -530,7 +533,7 @@ export function OutputPreviewLightbox({ item, onClose, onApplyImageEdit, onResto
     committedRedoStackRef.current = [];
     toneSliderSnapshotRef.current = null;
     textChangeSnapshotRef.current = null;
-  }, [item?.editContext?.nodeId, item?.editContext?.itemId]);
+  }, [item?.editContext?.nodeId, item?.editContext?.itemId, item?.editContext?.imageId]);
 
   React.useEffect(() => {
     if (!curvesMode || displayItem.type !== "image" || !displayItem.url) {
@@ -917,9 +920,20 @@ export function OutputPreviewLightbox({ item, onClose, onApplyImageEdit, onResto
     }
   }
 
-  if (aiMode) return <div className="output-lightbox-backdrop ies-backdrop" role="presentation" onPointerDown={(event) => event.stopPropagation()}>
+  if (aiMode) return <div className="output-lightbox-backdrop quick-edit-backdrop" role="presentation" onPointerDown={(event) => event.stopPropagation()}>
     <React.Suspense fallback={<div className="image-edit-loading" role="status">Loading image editor...</div>}>
-      <LazyImageEditStudio item={displayItem} workflowContext={workflowContext} falAvailable={falAvailable} provider={imageEditProvider} showApiCosts={showApiCosts} canApply={canEditImage} onAccept={onAcceptAiEdit} onClose={() => setAiMode(false)} />
+      <LazyQuickImageEdit key={JSON.stringify([displayItem.url, displayItem.editContext, workflowContext])} item={displayItem} workflowContext={workflowContext} provider={imageEditProvider ?? (falAvailable ? "fal" : "")} showApiCosts={showApiCosts}
+        canApply={canEditImage || displayItem.editContext?.type === "assistantImage"} onAccept={async (source, result, action) => {
+          await onAcceptAiEdit(source, result, action);
+          if (action === "apply" && source.editContext?.type !== "assistantImage") {
+            const nextItem = { ...source, ...result, editContext: source.editContext };
+            committedUndoStackRef.current = [...committedUndoStackRef.current.slice(-39), source];
+            committedRedoStackRef.current = [];
+            activeItemRef.current = nextItem;
+            setDisplayItem(nextItem);
+          }
+          setAiMode(false);
+        }} onClose={() => setAiMode(false)} />
     </React.Suspense>
   </div>;
 
@@ -934,7 +948,7 @@ export function OutputPreviewLightbox({ item, onClose, onApplyImageEdit, onResto
             {label}
           </span>
           <div className="output-lightbox-header-actions">
-            {displayItem.type === "image" && onAcceptAiEdit && <button type="button" className="output-lightbox-advanced-edit" onClick={() => setAiMode(true)} disabled={editBusy || cropMode || toneMode || curvesMode || textMode} title="Draw, sketch, and edit with AI" aria-label="Advanced Edit"><Pencil size={15} />Advanced Edit</button>}
+            {displayItem.type === "image" && onAcceptAiEdit && <button type="button" className="output-lightbox-advanced-edit" onClick={() => setAiMode(true)} disabled={editBusy || cropMode || toneMode || curvesMode || textMode} title="Edit with a prompt and optional markers" aria-label="Prompt Edit"><Pencil size={15} />Prompt Edit</button>}
             {canEditImage && (
               <div className="output-lightbox-tools" aria-label="Layout image editing tools">
                 <button type="button" className={cropMode ? "active" : ""} onClick={() => {

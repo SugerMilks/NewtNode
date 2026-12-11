@@ -48,6 +48,15 @@ export function myNewtOutputItems(node) {
   });
 }
 
+export function myNewtPlannedModelError(plan, node, actualModel) {
+  if (!["imageModel", "videoModel"].includes(node?.type) || !actualModel) return "";
+  const kind = node.type === "imageModel" ? "image" : "video";
+  const matching = (plan?.deliverables || []).filter(item => item.kind === kind && item.settings?.model
+    && (item.nodeId ? item.nodeId === node.id : item.nodeTitle && item.nodeTitle === node.data?.title));
+  if (!matching.length || matching.every(item => item.settings.model === actualModel)) return "";
+  return `The new node uses ${actualModel}, but its approved deliverable names another model. Update the plan and estimate, or apply the explicitly requested model before running. No generation was submitted.`;
+}
+
 export function verifyMyNewtPlan(snapshot, plan, { baselineUrls = [], message = "" } = {}) {
   const problems = [], outputs = [], baseline = new Set(baselineUrls);
   if (!plan?.approved) return { ok: false, problems: ["The current plan has not been approved."], outputs };

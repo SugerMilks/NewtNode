@@ -1,7 +1,8 @@
 import { openAiImage26Models, isOpenAiImage26Model, migrateOpenAiImagePreferences } from "./openAiImage26.js";
 import { seedream55ModelName, isSeedream55Model, migrateSeedreamPreferences } from "./seedream55.js";
-import { nanoBanana21ModelName, isNanoBanana21Model } from "./nanoBanana21.js";
+import { migrateNanoBananaPreferences, nanoBanana3ModelName, isNanoBanana3Model } from "./nanoBanana3.js";
 import { kling4ModelName } from "./kling4.js";
+import { happyWanModels } from "./happyWan.js";
 export { kling4DurationOptions, kling4ResolutionOptions, kling4AspectRatioOptions } from "./kling4.js";
 import {
   seedance25AspectRatioOptions,
@@ -31,15 +32,15 @@ export const batchOptions = ["1", "2", "3", "4"];
 export const imageBatchOptions = Array.from({ length: 9 }, (_value, index) => String(index + 1));
 export const imageModelAutoAspectRatio = "Auto";
 export const imageModelNames = {
+  nanoBanana3: nanoBanana3ModelName,
   seedream55: seedream55ModelName,
-  nanoBanana21: nanoBanana21ModelName,
   nanoBananaPro: "Nano Banana Pro",
   openAiImage2: "OpenAI Image 2",
   openAiImage26Sunburst: openAiImage26Models.sunburst,
   openAiImage26Flare: openAiImage26Models.flare
 };
 export const imageModelOptions = [
-  imageModelNames.nanoBanana21,
+  imageModelNames.nanoBanana3,
   imageModelNames.nanoBananaPro,
   imageModelNames.openAiImage2,
   imageModelNames.openAiImage26Sunburst,
@@ -48,18 +49,19 @@ export const imageModelOptions = [
 ];
 export const creativeImageDefaultModel = imageModelNames.openAiImage26Sunburst;
 export const storyboardImageDefaultModel = imageModelNames.openAiImage26Flare;
+export const coverageImageDefaultModel = imageModelNames.nanoBanana3;
 export const coverageModelOptions = [
   creativeImageDefaultModel,
+  imageModelNames.nanoBanana3,
   imageModelNames.openAiImage2,
   imageModelNames.nanoBananaPro,
-  imageModelNames.nanoBanana21,
   imageModelNames.seedream55
 ];
 export const storyboardImageModelOptions = [
   storyboardImageDefaultModel,
+  imageModelNames.nanoBanana3,
   creativeImageDefaultModel,
   imageModelNames.openAiImage2,
-  imageModelNames.nanoBanana21,
   imageModelNames.seedream55
 ];
 export const nanoImageAspectRatios = ["21:9", "16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "4:5", "5:4"];
@@ -186,16 +188,17 @@ export const videoModelOptions = [
   videoModelNames.seedance25,
   videoModelNames.seedance,
   videoModelNames.kling4,
+  ...happyWanModels,
   videoModelNames.klingO3Pro,
   videoModelNames.klingO34k,
   videoModelNames.minimaxH3
 ];
 export const defaultModelPreferences = {
-  image: Object.fromEntries(imageModelOptions.map((model) => [model, model === imageModelNames.openAiImage2 || isOpenAiImage26Model(model) || isSeedream55Model(model) || isNanoBanana21Model(model)])),
+  image: Object.fromEntries(imageModelOptions.map((model) => [model, model === imageModelNames.openAiImage2 || isOpenAiImage26Model(model) || isSeedream55Model(model) || isNanoBanana3Model(model)])),
   video: Object.fromEntries(videoModelOptions.map((model) => [model, true]))
 };
 export function normalizeModelPreferences(value = {}) {
-  const incomingImage = migrateSeedreamPreferences(migrateOpenAiImagePreferences(value?.image && typeof value.image === "object" ? value.image : {}));
+  const incomingImage = migrateNanoBananaPreferences(migrateSeedreamPreferences(migrateOpenAiImagePreferences(value?.image && typeof value.image === "object" ? value.image : {})));
   const incomingVideo = value?.video && typeof value.video === "object" ? value.video : {};
   const image = Object.fromEntries(imageModelOptions.map((model) => [model, Boolean(incomingImage[model] ?? defaultModelPreferences.image[model])]));
   const video = Object.fromEntries(videoModelOptions.map((model) => [model, Boolean(incomingVideo[model] ?? defaultModelPreferences.video[model])]));
@@ -321,7 +324,7 @@ export const wanVaceSamplerOptions = ["unipc", "dpm++", "euler"];
 export const wanVaceAccelerationOptions = ["regular", "low", "none"];
 
 export const utilityModelDescriptions = {
-  [utilityImageModelNames.layers]: "Separate a still image into editable transparent layers through Atlas Cloud.",
+  [utilityImageModelNames.layers]: "Separate a still image into editable transparent layers through Atlas Cloud or Fal.",
   [utilityVideoModelNames.reframe]: "Generate a camera pass from a master image, capture shots, and refine or upscale them.",
   [utilityImageModelNames.coverage]: "Generate nine camera angles from a connected image.",
   [utilityImageModelNames.autoAspect]: "Reframes one connected image into multiple selected aspect ratios while preserving its visual identity.",

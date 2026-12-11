@@ -1,4 +1,5 @@
 import { createNodeId, remapImportedGraph, resetCopiedNodeRuntime } from "./workflowState.js";
+import { copiedNodeTitle } from "./nodeRegistry.js";
 
 export const defaultCanvasId = "canvas-1";
 export const defaultCanvasViewport = { x: 0, y: 0, scale: 1 };
@@ -77,7 +78,7 @@ export function nodeIsWorking(node) {
 export function copyCanvasGraph(graph, id, targetId, { includeNewt = false } = {}) {
   const source = canvasGraph(graph, id);
   const copied = remapImportedGraph({ ...source, nodes: source.nodes.filter(node => includeNewt || node.type !== "myNewt") }, {}, createNodeId("canvas-copy"));
-  return { ...copied, nodes: copied.nodes.map(node => ({ ...node, canvasId: targetId, data: resetCopiedNodeRuntime(node.data) })),
+  return { ...copied, nodes: copied.nodes.map(node => ({ ...node, canvasId: targetId, data: resetCopiedNodeRuntime({ ...node.data, title: copiedNodeTitle(node) }) })),
     groups: copied.groups.map(group => ({ ...group, canvasId: targetId })) };
 }
 
@@ -88,7 +89,7 @@ export function transferCanvasNodes(graph, nodeIds, targetId, copy = false) {
   const subset = { nodes: selected, edges: graph.edges.filter(edge => ids.has(edge.from.nodeId) && ids.has(edge.to.nodeId)),
     groups: graph.groups.filter(group => group.nodeIds.length && group.nodeIds.every(id => ids.has(id))) };
   const next = copy ? remapImportedGraph(subset, {}, createNodeId("canvas-copy")) : subset;
-  const moved = next.nodes.map(node => ({ ...node, canvasId: targetId, ...(copy ? { data: resetCopiedNodeRuntime(node.data) } : {}) }));
+  const moved = next.nodes.map(node => ({ ...node, canvasId: targetId, ...(copy ? { data: resetCopiedNodeRuntime({ ...node.data, title: copiedNodeTitle(node) }) } : {}) }));
   return { nodes: [...graph.nodes.filter(node => copy || !ids.has(node.id)), ...moved],
     edges: [...graph.edges.filter(edge => copy || !ids.has(edge.from.nodeId) && !ids.has(edge.to.nodeId)), ...next.edges],
     groups: [...graph.groups.filter(group => copy || !subset.groups.includes(group)).map(group => copy ? group : { ...group, nodeIds: group.nodeIds.filter(id => !ids.has(id)) }),

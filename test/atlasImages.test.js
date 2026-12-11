@@ -7,13 +7,15 @@ const prompt = "Preserve the product and change the lighting.";
 const maskUrl = "https://example.com/mask.png";
 const references = (count) => Array.from({ length: count }, (_, index) => `https://example.com/full-${index}.png`);
 const variants = [imageModelNames.openAiImage26Sunburst, imageModelNames.openAiImage26Flare];
-const openAiModels = [imageModelNames.openAiImage2];
+const openAiModels = [imageModelNames.openAiImage2, ...variants];
 const nanoModels = [imageModelNames.nanoBananaPro];
 
 // Contract snapshots from the public Atlas schemas, not live generation calls or local cache dependencies.
 // https://static.atlascloud.ai/model/schema/<model-id-with-dashes>.json (2026-09-10)
 const contracts = [
   [imageModelNames.openAiImage2, "openai/gpt-image-2", 10],
+  [variants[0], "openai/gpt-image-2.6-sunburst", 16],
+  [variants[1], "openai/gpt-image-2.6-flare", 16],
   [imageModelNames.nanoBananaPro, "google/nano-banana-pro", 10],
 ];
 const settings = (model, overrides = {}) => ({ model, prompt, ...overrides });
@@ -26,10 +28,10 @@ function rejects(options, pattern) {
 }
 
 test("only exact canonical image models are supported, with no substitutions or LLMs", () => {
-  assert.deepEqual(new Set(atlasImageModels), new Set(imageModelOptions.filter((model) => model !== imageModelNames.nanoBanana21 && !variants.includes(model))));
+  assert.deepEqual(new Set(atlasImageModels), new Set(imageModelOptions.filter((model) => ![imageModelNames.nanoBanana3].includes(model))));
   assert.ok(Object.isFrozen(atlasImageModels));
   for (const model of atlasImageModels) assert.equal(supportsAtlasImageModel(model), true);
-  for (const model of ["Ideogram 4.5", imageModelNames.nanoBanana21, undefined, null, {}, 2, "", "toString", "__proto__", "OpenAI Image 2.6", "OpenAI Image 2.6 Sunburst Developer",
+  for (const model of ["Ideogram 4.5", imageModelNames.nanoBanana3, undefined, null, {}, 2, "", "toString", "__proto__", "OpenAI Image 2.6", "OpenAI Image 2.6 Sunburst Developer",
     "openai/gpt-image-2-developer/edit", "OpenAI Image 2 Developer", "google/nano-banana-2/text-to-image-developer",
     "Nano Banana 2 Lite", "Nano Banana Pro Ultra", "Gemini 3.1 Pro", "gemini-3.1-flash", "google/gemini-3-pro",
     "REVE", "REVE 2", "Krea 2 Large", "Krea 2 Turbo", "nano banana 2", " OpenAI Image 2 "]) {
@@ -47,7 +49,7 @@ for (const [model, id, limit] of contracts) {
       assert.equal(result.model, `${id}/${mode}`);
       assert.equal(result.prompt, prompt);
       assert.equal(result.output_format, "png");
-      assert.equal(result.enable_sync_mode, false);
+      assert.equal(result.enable_sync_mode, variants.includes(model) ? undefined : false);
       assert.equal("input" in result, false);
       assert.equal("endpoint" in result, false);
       assert.equal("image_urls" in result, false);
@@ -93,10 +95,17 @@ test("Image 2 defaults are high-quality 2K landscape, PNG and async", () => {
   });
 });
 
-test("unpublished 2.6 variants cannot use Atlas or silently substitute 2.5", () => {
+test("published 2.6 variants preserve every quality, planning and background setting", () => {
   for (const model of variants) for (const images of [[], references(1)]) {
-    assert.equal(supportsAtlasImageModel(model), false);
-    rejects({ model, prompt, images }, /Unsupported Atlas image model/);
+    for (const quality of ["auto", "low", "medium", "high", "xhigh", "max"]) for (const planningEffort of ["low", "medium", "high"]) for (const background of ["auto", "opaque", "transparent"]) {
+      const input = buildAtlasImageRequest({ model, prompt, images, quality, planningEffort, background });
+      assert.equal(input.quality, quality); assert.equal(input.complexity, planningEffort); assert.equal(input.background, background);
+      assert.equal(input.n, 1); assert.equal(input.output_format, "png");
+      assert.equal(input.reasoning_effort, undefined);
+    }
+    rejects({ model, prompt, images, planningEffort: "max" }, /planning effort/);
+    rejects({ model, prompt: "x".repeat(32001), images }, /32000/);
+    assert.equal(buildAtlasImageRequest({ model, prompt, images, size: "auto" }).size, "auto");
   }
 });
 
@@ -119,7 +128,7 @@ test("Image 2 validates its own quality choices and never falls back from 2.5 ti
 
 test("OpenAI custom sizes are preserved, not restricted to the Atlas UI preset enum", () => {
   for (const model of openAiModels) {
-    for (const size of ["256x256", "1536x864", "1280x720", "2048x880", "2880x2880", "3840x2160", "2160x3840"]) {
+    for (const size of ["1536x864", "1280x720", "2048x880", "2880x2880", "3840x2160", "2160x3840"]) {
       assert.equal(buildAtlasImageRequest({ model, prompt, size }).size, size);
     }
     for (const size of [null, "", {}, 1024, "1024X1024", "1024x1024extra", "1024 x 1024", "1024x1000", "0x0",
@@ -128,6 +137,8 @@ test("OpenAI custom sizes are preserved, not restricted to the Atlas UI preset e
     }
     rejects({ model, prompt, size: "1024x1024", resolution: "8K" }, /resolution/);
     rejects({ model, prompt, size: "1024x1024", aspectRatio: "4:1" }, /aspectRatio/);
+    if (variants.includes(model)) rejects({ model, prompt, size: "256x256" }, /size/);
+    else assert.equal(buildAtlasImageRequest({ model, prompt, size: "256x256" }).size, "256x256");
   }
 });
 
@@ -198,13 +209,15 @@ test("shared OpenAI size is ignored for Nano Banana without overriding native se
   }
 });
 
-test("Sunburst Character 4K rejects Atlas before masked uploads", (t) => {
+test("Sunburst Character 4K uses Atlas's alpha-mask field without a Fal mask field", () => {
   const options = { model: imageModelNames.openAiImage26Sunburst, prompt, aspectRatio: "16:9", resolution: "4K",
     size: "3840x2160", quality: "high" };
   const images = ["https://example.com/native-cu-base.png", "https://example.com/native-wardrobe.png"];
-  const submit = t.mock.fn();
-  assert.throws(() => submit(buildAtlasImageRequest({ ...options, images, maskUrl })), /Unsupported Atlas image model/);
-  assert.equal(submit.mock.callCount(), 0);
+  const input = buildAtlasImageRequest({ ...options, images, maskUrl });
+  assert.equal(input.model, "openai/gpt-image-2.6-sunburst/edit");
+  assert.equal(input.mask, maskUrl); assert.equal(input.mask_url, undefined);
+  assert.equal(input.size, "3840x2160"); assert.deepEqual(input.images, images);
+  rejects({ ...options, maskUrl }, /reference image/);
 });
 
 test("invalid preflight settings reject before mocked uploads or submission", (t) => {

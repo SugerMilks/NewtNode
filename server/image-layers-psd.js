@@ -13,9 +13,9 @@ export function normalizePsdExportPath(value) {
   return path.resolve(extension ? value : `${value}.psd`);
 }
 
-export function renderLayersPsd(document, files, output) {
+export function renderLayersPsd(document, files, output, maskFiles = []) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./image-layers-psd-worker.js", import.meta.url), { workerData: { document, files, output } });
+    const worker = new Worker(new URL("./image-layers-psd-worker.js", import.meta.url), { workerData: { document, files, output, maskFiles } });
     let result;
     worker.once("message", message => { result = message; });
     worker.once("error", reject);
@@ -31,11 +31,13 @@ export function createLayersPsdService({ resolveAsset, createTarget, render = re
     try {
       const sources = [];
       for (const layer of document.layers) sources.push(await resolveAsset(layer.url));
-      const protectedSources = [...sources];
+      const masks = [];
+      for (const layer of document.layers) masks.push(layer.maskUrl ? await resolveAsset(layer.maskUrl) : null);
+      const protectedSources = [...sources, ...masks.filter(Boolean)];
       if (document.sourceUrl) protectedSources.push(await resolveAsset(document.sourceUrl));
       const destination = await prepareFileExport(exportFilePath, protectedSources, "layer source file");
       target = await createTarget(body, "layers", ".psd");
-      const bytes = await render(document, sources.map(source => source.filePath), target.filePath);
+      const bytes = await render(document, sources.map(source => source.filePath), target.filePath, masks.map(mask => mask?.filePath || null));
       job.result = { url: target.publicPath, fileName: path.basename(destination.filePath), documentId: document.id,
         mimeType: "image/vnd.adobe.photoshop", bytes, layerCount: document.layers.length, width: document.width, height: document.height };
       try { await saveCopy(target.filePath, destination); job.result.savedFilePath = destination.filePath; }

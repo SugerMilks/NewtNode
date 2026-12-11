@@ -6,7 +6,7 @@ export const openAiVectorComplexities = Object.freeze(["low", "medium", "high"])
 export const openAiVectorBackgrounds = Object.freeze(["auto", "transparent", "opaque"]);
 export const openAiVectorAspectRatios = Object.freeze(["auto", "1:1", "1:3", "1:2", "9:16", "10:16", "2:3", "3:4", "4:5", "5:4", "4:3", "3:2", "16:10", "16:9", "2:1", "3:1"]);
 export const openAiVectorAuthoringModel = "gpt-6-astra";
-export const openAiVectorReferenceNotice = "GPT Image 2.6 SVG is text-only. Use Ideogram for image, Mood Board, font or drawing references, or disconnect/disable those references.";
+export const openAiVectorReferenceNotice = "GPT Image 2.6 SVG is text-only. Use Ideogram or Nano Banana 3 for image, Mood Board, font or drawing references, or disconnect/disable those references.";
 export const isOpenAiVectorModel = model => openAiVectorModels.includes(model);
 const invalid = message => { throw Object.assign(new Error(message), { status: 400 }); };
 

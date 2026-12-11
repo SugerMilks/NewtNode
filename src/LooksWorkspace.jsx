@@ -100,6 +100,7 @@ export default function LooksWorkspace({ onUse, active = true }) {
   const [visit, setVisit] = React.useState(0);
   const searchRef = React.useRef(null), gallery = React.useRef(null), organizeBusy = React.useRef(false);
   const collectionId = source.startsWith("collection-") ? source : "";
+  const selectedCollection = library.collections.find(item => item.id === collectionId);
   const canBrowse = source !== "catalog" || Boolean(status?.ready);
   const discovery = source === "all" && !query.trim() && !category && !starredOnly;
   const feed = useLooksFeed({ q: query, category, starred: starredOnly, ...(!collectionId ? { source } : { collection: collectionId }) }, canBrowse,
@@ -170,6 +171,16 @@ export default function LooksWorkspace({ onUse, active = true }) {
       setChecked([]);
     });
   }
+  async function deleteCollection() {
+    if (organizeBusy.current || !selectedCollection) return;
+    if (!window.confirm(`Delete collection "${selectedCollection.name}"? The looks and image files will be kept.`)) return;
+    await organize(async () => {
+      await looksApi.removeCollection(selectedCollection.id);
+      setLibrary(current => ({ ...current, collections: current.collections.filter(item => item.id !== selectedCollection.id) }));
+      setDestination(current => current === selectedCollection.id ? "" : current);
+      chooseSource("all");
+    });
+  }
   const categories = ["all", "shared", "film-stills"].includes(source) ? feed.categories : source === "catalog" ? status?.categories || [] : source === "custom" ? library.categories : [...new Set([...(status?.categories || []), ...library.categories])].sort();
   return <section className="looks-workspace" aria-label="Looks library">
     <div className="looks-heading"><h1>Looks</h1><span>{!loading && canBrowse ? `${feed.indexed.toLocaleString()} looks` : ""}</span><div className="looks-heading-actions"><button className="look-primary" onClick={() => setCreating(true)}><Plus size={18} />Create Look</button><button className="look-icon" title="Refresh catalog" onClick={() => { setError(""); setRefresh(value => value + 1); }}><RefreshCw size={18} /></button><button className="look-icon" title="Looks folder" aria-expanded={folderOpen} onClick={() => setFolderOpen(value => !value)}><FolderOpen size={19} /></button></div></div>
@@ -180,12 +191,14 @@ export default function LooksWorkspace({ onUse, active = true }) {
     {error && <p className="look-error" role="alert">{error}</p>}
     {feed.error && <div className="looks-load-error" role="alert"><span className="look-error">{feed.error}</span><button onClick={feed.retry}><RefreshCw size={16} />Retry loading</button></div>}
     <div className="looks-filters">
-      <select aria-label="Look library" value={source} onChange={event => chooseSource(event.target.value)}><option value="all">All Looks</option><option value="catalog">Catalog</option><option value="film-stills">Film Stills</option><option value="custom">My Looks ({library.customCount})</option>{sharedDirectory && <option value="shared">Shared User Looks</option>}{library.collections.length > 0 && <optgroup label="Collections">{library.collections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>}</select>
+      <div className="looks-library-controls">
+        <select aria-label="Look library" value={source} disabled={organizing} onChange={event => chooseSource(event.target.value)}><option value="all">All Looks</option><option value="catalog">Catalog</option><option value="film-stills">Film Stills</option><option value="custom">My Looks ({library.customCount})</option>{sharedDirectory && <option value="shared">Shared User Looks</option>}{library.collections.length > 0 && <optgroup label="Collections">{library.collections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>}</select>
+        {selectedCollection && <button title="Delete this collection only; keep its looks and images" disabled={organizing} onClick={deleteCollection}><Trash2 size={16} />Delete collection</button>}
+      </div>
       <label className="looks-search"><Search size={18} /><input ref={searchRef} aria-label="Search looks" placeholder="Search looks" value={query} onChange={e => filter(setQuery, e.target.value)} /></label>
       <select aria-label="Look category" value={category} onChange={e => filter(setCategory, e.target.value)}><option value="">All categories</option>{categories.map(item => <option key={item}>{item}</option>)}</select>
       <button className="looks-favorites" aria-pressed={starredOnly} onClick={() => filter(setStarredOnly, !starredOnly)}><Star size={16} fill={starredOnly ? "currentColor" : "none"} />Favorites</button>
       <button className="look-icon" title="New collection" aria-expanded={newCollection} onClick={() => setNewCollection(value => !value)}><FolderPlus size={19} /></button>
-      {collectionId && <button className="look-icon" title="Delete collection" disabled={organizing} onClick={() => { if (window.confirm("Delete this collection? The looks and image files will be kept.")) organize(async () => { await looksApi.removeCollection(collectionId); chooseSource("all"); }); }}><Trash2 size={18} /></button>}
     </div>
     {newCollection && <form className="looks-collection-form" onSubmit={createCollection}><input aria-label="Collection name" placeholder="Collection name" value={collectionName} maxLength={120} onChange={event => setCollectionName(event.target.value)} disabled={organizing} autoFocus /><button type="submit" disabled={organizing || !collectionName.trim()}><FolderPlus size={16} />{checked.length ? "Create and add selected" : "Create collection"}</button><button type="button" className="look-icon" title="Cancel collection" disabled={organizing} onClick={() => setNewCollection(false)}><X size={16} /></button></form>}
     <div className="looks-selection-bar">

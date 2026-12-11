@@ -80,7 +80,7 @@ test("Seedance enforces every output duration boundary and resolution enum witho
   for (const resolution of ["480p", "720p", "720p-sr", "720p-esr", "1080p", "1080p-sr", "1080p-esr", "1080p-esr & 60fps", "1440p-sr", "1440p-esr", "4k-esr"]) {
     assert.equal(request({ model: "Seedance 2.5", resolution }).resolution, resolution);
   }
-  rejects({ model: "Seedance 2.5", resolution: "4k" }, /resolution/);
+  assert.equal(request({ model: "Seedance 2.5", resolution: "4K" }).resolution, "4k");
   rejects({ resolution: "720p-esr" }, /resolution/);
 });
 

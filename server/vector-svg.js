@@ -1,4 +1,5 @@
 import { parseFragment } from "parse5";
+import { embeddedVectorImage, discardRemoteFontImports } from "./vector-mixed-svg.js";
 
 // A deliberately small, static SVG dialect. Never pass provider XML directly to
 // a browser or rasterizer: reconstruct a new document from these allowlists.
@@ -7,6 +8,9 @@ const svgNamespace = "http://www.w3.org/2000/svg";
 const xlinkNamespace = "http://www.w3.org/1999/xlink";
 const shapes = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text"]);
 const elements = new Set([...shapes, "svg", "g", "defs", "clipPath", "mask", "linearGradient", "radialGradient", "stop", "pattern", "tspan", "title", "desc"]);
+const mixedElements = new Set(["image", "use", "filter", "feGaussianBlur", "feMerge", "feMergeNode"]);
+const mixedAttrs = new Set(["filter", "filterUnits", "in", "result", "stdDeviation", "text-rendering"]);
+const primitiveAttrs = { feGaussianBlur: new Set(["id", "in", "result", "stdDeviation"]), feMerge: new Set(["id", "result"]), feMergeNode: new Set(["in"]) };
 const paintElements = new Set(["linearGradient", "radialGradient", "pattern"]);
 const nonvisualAttrs = new Set(["role", "aria-label", "aria-labelledby", "aria-describedby", "aria-hidden", "focusable"]);
 const numeric = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?";
@@ -46,7 +50,7 @@ function safeColor(value) {
   return false;
 }
 
-export function sanitizeVectorSvg(input, { allowEmpty = false } = {}) {
+export function sanitizeVectorSvg(input, { allowEmpty = false, allowMixed = false } = {}) {
   const bytes = Buffer.isBuffer(input) ? input : typeof input === "string" ? Buffer.from(input) : null;
   if (!bytes?.length || bytes.length > vectorSvgLimits.bytes) throw invalid("the SVG is empty or exceeds 16 MB");
   let source;
@@ -65,8 +69,9 @@ export function sanitizeVectorSvg(input, { allowEmpty = false } = {}) {
   const document = parseFragment(source, { onParseError: () => { throw invalid("the SVG markup is malformed"); } });
   const roots = document.childNodes.filter(node => node.nodeName !== "#comment" && !(node.nodeName === "#text" && !node.value.trim()));
   if (roots.length !== 1 || roots[0].tagName !== "svg") throw invalid("one SVG root is required");
-  let nodeCount = 0, shapeCount = 0, rootValues;
-  const ids = new Map(), references = [], graph = new Map();
+  let nodeCount = 0, shapeCount = 0, rootValues, filterCount = 0, filterUses = 0, removedFonts = false;
+  const rasterBudget = { count: 0, bytes: 0, pixels: 0 }, embeddedImages = [];
+  const ids = new Map(), idNodes = new Map(), references = [], graph = new Map();
   function visit(node, depth = 0, ancestorIds = [], parentTag = "") {
     if (++nodeCount > vectorSvgLimits.nodes || depth > vectorSvgLimits.depth) throw invalid("the SVG is too complex");
     if (node.nodeName === "#comment") return "";
@@ -76,7 +81,18 @@ export function sanitizeVectorSvg(input, { allowEmpty = false } = {}) {
       throw invalid("unexpected text outside a text shape");
     }
     const tag = node.tagName;
-    if (node.namespaceURI !== svgNamespace || !elements.has(tag) || (tag === "svg" && depth !== 0)) throw invalid(`unsupported element ${tag || "unknown"}`);
+    if (allowMixed && tag === "style" && node.namespaceURI === svgNamespace) {
+      discardRemoteFontImports(node); removedFonts = true; return "";
+    }
+    if (node.namespaceURI !== svgNamespace || (!elements.has(tag) && !(allowMixed && mixedElements.has(tag))) || (tag === "svg" && depth !== 0)) throw invalid(`unsupported element ${tag || "unknown"}`);
+    if (allowMixed && ["image", "use"].includes(tag)) shapeCount++;
+    if (tag === "filter") {
+      if (++filterCount > 8 || node.childNodes.filter(child => child.tagName).length > 8) throw invalid("too many filter operations");
+    }
+    if ((tag === "feGaussianBlur" || tag === "feMerge") && parentTag !== "filter") throw invalid("misplaced filter primitive");
+    if (tag === "feMergeNode" && parentTag !== "feMerge") throw invalid("misplaced merge input");
+    if (parentTag === "filter" && !["feGaussianBlur", "feMerge"].includes(tag)) throw invalid("unsupported filter primitive");
+    if (parentTag === "feMerge" && tag !== "feMergeNode") throw invalid("unsupported merge input");
     if (shapes.has(tag)) shapeCount++;
     const values = new Map(), declarations = new Map();
     for (const attribute of node.attrs || []) {
@@ -91,24 +107,26 @@ export function sanitizeVectorSvg(input, { allowEmpty = false } = {}) {
       // Provider accessibility metadata does not affect artwork pixels. Drop only
       // these known attributes; keep validating every element and other attribute.
       if (!prefix && !namespace && nonvisualAttrs.has(name)) continue;
+      if (allowMixed && !prefix && !namespace && name === "pointer-events") continue;
       if (name === "style") {
         for (const declaration of value.split(";")) {
           if (!declaration.trim()) continue;
           const separator = declaration.indexOf(":"), property = declaration.slice(0, separator).trim(), val = declaration.slice(separator + 1).trim();
-          if (separator < 1 || !presentationAttrs.has(property) || !val || declarations.has(property)) throw invalid("unsupported inline styles");
+          if (separator < 1 || (!presentationAttrs.has(property) && !(allowMixed && ["filter", "text-rendering"].includes(property))) || !val || declarations.has(property)) throw invalid("unsupported inline styles");
           declarations.set(property, val);
         }
       } else {
-        if (!attrs.has(name)) throw invalid(`unsupported attribute ${name}`);
+        if (!attrs.has(name) && !(allowMixed && mixedAttrs.has(name))) throw invalid(`unsupported attribute ${name}`);
         values.set(name, value.trim());
       }
     }
     // CSS inline declarations override presentation attributes in ordinary SVG.
     for (const [name, value] of declarations) values.set(name, value);
+    if (primitiveAttrs[tag] && [...values.keys()].some(name => !primitiveAttrs[tag].has(name))) throw invalid("unsupported filter primitive attribute");
     const id = values.get("id");
     if (id) {
       if (!idPattern.test(id) || ids.has(id)) throw invalid("duplicate or unsupported shape IDs");
-      ids.set(id, tag); ancestorIds = [...ancestorIds, id];
+      ids.set(id, tag); idNodes.set(id, node); ancestorIds = [...ancestorIds, id];
     }
     function reference(value, kind) {
       const match = value.match(/^url\(\s*["']?#([A-Za-z_][A-Za-z0-9_.:-]{0,159})["']?\s*\)$/);
@@ -126,12 +144,29 @@ export function sanitizeVectorSvg(input, { allowEmpty = false } = {}) {
       if (!value || /[\\<>\u0000-\u001f]/.test(value)) throw invalid(`unsupported value for ${name}`);
       if (name === "version") { if (depth || !["1.0", "1.1", "2.0"].includes(value)) throw invalid("unsupported SVG version"); }
       else if (numericAttrs.has(name)) numberList(value, true);
+      else if (allowMixed && name === "filter") {
+        if (value !== "none") {
+          if (++filterUses > 32) throw invalid("too many filtered shapes");
+          values.set(name, reference(value, "filter"));
+        }
+      } else if (allowMixed && name === "filterUnits") {
+        if (tag !== "filter" || !["userSpaceOnUse", "objectBoundingBox"].includes(value)) throw invalid("unsupported filter units");
+      } else if (allowMixed && name === "stdDeviation") {
+        numberList(value);
+        if (tag !== "feGaussianBlur" || value.split(/[ ,]+/).length > 2 || value.split(/[ ,]+/).some(part => Number(part) < 0 || Number(part) > 32)) throw invalid("blur exceeds the safety limit");
+      } else if (allowMixed && ["in", "result"].includes(name)) {
+        if (!["feGaussianBlur", "feMergeNode", "feMerge"].includes(tag) || !idPattern.test(value) || ["BackgroundImage", "BackgroundAlpha", "FillPaint", "StrokePaint"].includes(value)) throw invalid("unsupported filter input");
+      } else if (allowMixed && name === "text-rendering") {
+        if (!["auto", "optimizeSpeed", "optimizeLegibility", "geometricPrecision"].includes(value)) throw invalid("unsupported text rendering");
+      }
       else if (["fill", "stroke", "color", "stop-color"].includes(name)) {
         if (/^url/i.test(value)) values.set(name, reference(value, "paint"));
         else if (!safeColor(value)) throw invalid("an unsupported paint value was returned");
       } else if (["clip-path", "mask"].includes(name)) {
         if (value !== "none") values.set(name, reference(value, name));
       } else if (name === "href") {
+        if (allowMixed && tag === "image") { embeddedImages.push(embeddedVectorImage(value, rasterBudget)); continue; }
+        if (allowMixed && tag === "use" && value.startsWith("#") && idPattern.test(value.slice(1))) { reference(`url(${value})`, "use"); continue; }
         if (!["linearGradient", "radialGradient"].includes(tag) || !idPattern.test(value.slice(1)) || !value.startsWith("#")) throw invalid("external or unsupported references are not allowed");
         reference(`url(${value})`, "gradient");
       } else if (name === "viewBox") {
@@ -158,6 +193,18 @@ export function sanitizeVectorSvg(input, { allowEmpty = false } = {}) {
         if (value !== "normal" && !/^(?:fill|stroke|markers)(?:\s+(?:fill|stroke|markers)){0,2}$/.test(value)) throw invalid("unsupported paint order");
       } else if (!enumValues[name]?.includes(value)) throw invalid(`unsupported value for ${name}`);
     }
+    if (allowMixed && tag === "image" && !values.has("href")) throw invalid("an embedded image is missing its pixels");
+    if (tag === "filter") {
+      for (const name of ["x", "y", "width", "height"]) {
+        const value = values.get(name);
+        if (!value) continue;
+        const limit = value.endsWith("%") ? 200 : values.get("filterUnits") === "userSpaceOnUse" ? vectorSvgLimits.edge : 2;
+        if (!new RegExp(`^${numeric}(?:px|%)?$`).test(value) || Math.abs(parseFloat(value)) > limit || (["width", "height"].includes(name) && parseFloat(value) <= 0)) throw invalid("unbounded filter region");
+      }
+      const filterWidth = values.get("width"), filterHeight = values.get("height");
+      if (values.get("filterUnits") === "userSpaceOnUse" && filterWidth && filterHeight && !filterWidth.endsWith("%") && !filterHeight.endsWith("%") && parseFloat(filterWidth) * parseFloat(filterHeight) > vectorSvgLimits.pixels) throw invalid("filter region exceeds the pixel limit");
+      if ((node.childNodes || []).filter(child => child.tagName === "feMerge").some(child => child.childNodes.filter(entry => entry.tagName).length > 8)) throw invalid("too many merge inputs");
+    }
     if (depth === 0) rootValues = values;
     const serialized = [...values].map(([name, value]) => ` ${name}="${escapeXml(value)}"`).join("");
     const children = (node.childNodes || []).map(child => visit(child, depth + 1, ancestorIds, tag)).join("");
@@ -165,10 +212,24 @@ export function sanitizeVectorSvg(input, { allowEmpty = false } = {}) {
   }
   const svg = visit(roots[0]);
   if (!shapeCount && !allowEmpty) throw invalid("no editable shapes were returned");
+  let linkedNodes = 0, linkedBytes = 0, linkedCount = 0;
+  function checkLinkedShape(node) {
+    if (++linkedNodes > 5000) throw invalid("linked artwork is too complex");
+    if (node.tagName && ![...shapes, "g", "tspan", "title", "desc"].includes(node.tagName)) throw invalid("linked artwork must contain only shapes and text");
+    linkedBytes += (node.value || "").length + (node.attrs || []).reduce((sum, attr) => sum + attr.value.length, 0);
+    if (linkedBytes > 2 * 1024 * 1024) throw invalid("linked artwork is too complex");
+    if (node.attrs?.some(attr => attr.name === "filter" || attr.name === "style" && /filter\s*:/.test(attr.value))) filterUses++;
+    for (const child of node.childNodes || []) checkLinkedShape(child);
+  }
   for (const { target, kind } of references) {
     const tag = ids.get(target);
     if (!tag || (kind === "paint" && !paintElements.has(tag)) || (kind === "gradient" && !["linearGradient", "radialGradient"].includes(tag))
-      || (kind === "clip-path" && tag !== "clipPath") || (kind === "mask" && tag !== "mask")) throw invalid("a local shape reference is missing or unsupported");
+      || (kind === "clip-path" && tag !== "clipPath") || (kind === "mask" && tag !== "mask")
+      || (kind === "filter" && tag !== "filter") || (kind === "use" && !shapes.has(tag) && tag !== "g")) throw invalid("a local shape reference is missing or unsupported");
+    if (kind === "use") {
+      if (++linkedCount > 64) throw invalid("too many linked shapes");
+      checkLinkedShape(idNodes.get(target));
+    }
   }
   const visiting = new Set(), checked = new Set();
   function checkCycle(id) {
@@ -186,5 +247,8 @@ export function sanitizeVectorSvg(input, { allowEmpty = false } = {}) {
   const width = dimension(rootValues.get("width")) ?? viewBox?.[2], height = dimension(rootValues.get("height")) ?? viewBox?.[3];
   if (!width || !height || width < 1 || height < 1 || width > vectorSvgLimits.edge || height > vectorSvgLimits.edge || width * height > vectorSvgLimits.pixels
     || (viewBox && (viewBox[2] <= 0 || viewBox[3] <= 0))) throw invalid("bounded positive dimensions or a viewBox are required");
-  return { svg, width, height, viewBox: viewBox || [0, 0, width, height], shapeCount };
+  if (filterUses > 32 || filterUses * width * height > 128000000) throw invalid("filtered artwork exceeds the rendering safety limit");
+  return { svg, width, height, viewBox: viewBox || [0, 0, width, height], shapeCount,
+    ...(allowMixed ? { rasterCount: rasterBudget.count, vectorFormat: rasterBudget.count ? "mixed-svg" : "svg", embeddedImages,
+      warning: removedFonts ? "Remote fonts were replaced with local fonts; lettering may look different from the provider preview." : "" } : {}) };
 }

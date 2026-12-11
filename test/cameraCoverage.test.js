@@ -12,7 +12,7 @@ test("ReFrame has isolated defaults and retains legacy width without a standalon
   const first = cameraCoverageDefaults(), second = cameraCoverageDefaults(); first.coveragePoses[1].azimuth = 99;
   assert.equal(second.coveragePoses[1].azimuth, -40);
   assert.equal(normalizeCameraCoverageData().coveragePreset, "Coverage");
-  assert.equal(first.coverageResolution, "768P"); assert.equal(first.model, "Nano Banana 2.1"); assert.equal(first.coverageAutoRefine, true);
+  assert.equal(first.coverageResolution, "768P"); assert.equal(first.model, "Nano Banana 3"); assert.equal(first.coverageAutoRefine, true);
   assert.equal(normalizeCameraCoverageData({ model: "Nano Banana Pro" }).model, "Nano Banana Pro");
   assert.equal(normalizeCameraCoverageData({ coverageAutoRefine: false }).coverageAutoRefine, false);
   assert.equal(nodeTypeDefinitions.some(n => n.type === "cameraCoverage"), false);

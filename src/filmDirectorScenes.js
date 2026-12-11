@@ -55,10 +55,11 @@ export const filmDirectorCameraInstruction = "Use the provided reference video s
 
 export const filmDirectorReferenceInstruction = "Use the provided reference video as the authoritative temporal performance, blocking, camera, composition, edit, and sound-timing blueprint. Re-stage its shot boundaries, shot order, framing, camera movement, body movement, gestures, expressions, eyelines, interactions, dialogue timing, pauses, and performance cadence with only the characters, wardrobe, props, location, lighting, and visual style described in this prompt. Replace every source-video identity and visual appearance with the connected scene assets and requested look. Do not copy the source video's people, wardrobe, objects, setting, lighting, color treatment, rendering style, branding, or other visual identity. The Style Direction is authoritative: when it requests animation, illustration, stylization, or another non-live-action treatment, that requested look supersedes the live-action language in the general Scene rules while performance and physics remain coherent. When reference audio is available and generated audio is enabled, preserve its speech timing and natural performance cadence without importing music.";
 
-export function filmDirectorReferenceVideoCacheKey(mode = "", url = "") {
+export function filmDirectorReferenceVideoCacheKey(mode = "", url = "", maxDuration = 30) {
   const normalizedMode = filmDirectorReferenceVideoModes.includes(mode) ? mode : "";
   const normalizedUrl = String(url || "").trim();
-  return normalizedMode && normalizedUrl ? `${normalizedMode}:${normalizedUrl}` : "";
+  const durationScope = ["camera", "reference"].includes(normalizedMode) && maxDuration === 45 ? ":45s" : "";
+  return normalizedMode && normalizedUrl ? `${normalizedMode}${durationScope}:${normalizedUrl}` : "";
 }
 
 export function normalizeFilmDirectorReferenceVideoBlueprint(value = {}) {
@@ -67,7 +68,7 @@ export function normalizeFilmDirectorReferenceVideoBlueprint(value = {}) {
   const sourceDurationSeconds = Math.max(0, Number(source.sourceDurationSeconds) || 0);
   const requestedDuration = Number.parseInt(String(source.durationSeconds || ""), 10);
   const durationSeconds = Number.isInteger(requestedDuration)
-    ? String(Math.max(4, Math.min(30, requestedDuration)))
+    ? String(Math.max(2, Math.min(45, requestedDuration)))
     : "";
   const cutTimes = [...new Set((Array.isArray(source.cutTimes) ? source.cutTimes : [])
     .map((time) => Number(time))

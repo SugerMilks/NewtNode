@@ -5,6 +5,7 @@ import { prepareImageEdit, finishImageEdit } from "../server/image-edit.js";
 import { imageEditModels, buildImageEditPrompt } from "../src/imageEdit.js";
 import { applyRasterLayerEdit, rasterLayerEditPoint } from "../src/rasterLayerEdit.js";
 import { rotateLayerPoint } from "../src/rasterLayerGeometry.js";
+import { nodeApi } from "../src/api/newtApi.js";
 
 const rgba = (bytes, width = 16, height = 16) => sharp(Buffer.from(bytes), { raw: { width, height, channels: 4 } }).png().toBuffer();
 const solid = (r, g, b, a) => Array.from({ length: 256 }, () => [r, g, b, a]).flat();
@@ -47,8 +48,42 @@ test("opaque whole-layer Ideogram edits omit the unusable all-edit provider mask
   const prepared = await prepareImageEdit({ source: await rgba(solid(30, 40, 50, 255)), prompt: "Blue", model: imageEditModels[0], preserveAlpha: true });
   assert.equal(prepared.mask, null); assert.ok(prepared.selection);
   assert.doesNotMatch(prepared.submittedPrompt, /provided edit mask/);
-  for (const args of [{ mode: "remove", hasSelection: true }, { mode: "sketch", blank: true, hasDrawing: true }])
+  for (const args of [{ mode: "edit", blank: true }, { mode: "sketch", blank: true, hasDrawing: true }])
     assert.throws(() => buildImageEditPrompt({ ...args, preserveAlpha: true, prompt: "Edit" }), /Layer edits/);
+});
+
+for (const model of imageEditModels) for (const mode of ["sketch", "remove"]) test(`${model}: ${mode} layer edits retain native alpha and protect unselected pixels`, async () => {
+  const marks = solid(255, 0, 0, 0); marks[107] = 255;
+  const prepared = await prepareImageEdit({ source: await rgba(sourceBytes), model, mode, preserveAlpha: true,
+    ...(mode === "remove" ? { selection: await rgba(marks) } : { drawing: await rgba(marks) }) });
+  assert.match(prepared.submittedPrompt, /exact silhouette/);
+  const bytes = await sharp(await finishImageEdit(prepared, await rgba(solid(240, 20, 40, 0)))).raw().toBuffer();
+  for (let p = 0; p < 256; p++) {
+    assert.equal(bytes[p * 4 + 3], p);
+    if (!p || mode === "remove" && p !== 26) assert.deepEqual([...bytes.subarray(p * 4, p * 4 + 4)], sourceBytes.slice(p * 4, p * 4 + 4));
+  }
+});
+
+test("layer removal requires real selection before constructing the automatic alpha mask", async () => {
+  await assert.rejects(prepareImageEdit({ source: await rgba(sourceBytes), mode: "remove", preserveAlpha: true }), /selection|Select/);
+  await assert.rejects(prepareImageEdit({ source: await rgba(sourceBytes), mode: "sketch", preserveAlpha: true }), /Describe/);
+});
+
+test("sketch and removal wait for unified layer-method support before any paid submission", async t => {
+  const previous = globalThis.fetch; t.after(() => { globalThis.fetch = previous; });
+  const calls = []; let enabled = false;
+  globalThis.fetch = async url => {
+    calls.push(String(url));
+    return new Response(JSON.stringify(String(url).endsWith("/api/health") ? { routes: { imageEditingLayers: true, imageEditingLayerMethods: enabled } } : { item: {} }));
+  };
+  for (const mode of ["sketch", "remove"]) {
+    const form = new FormData(); form.set("model", "Ideogram 4.5"); form.set("mode", mode); form.set("preserveAlpha", "true");
+    await assert.rejects(nodeApi.editImage(form), /Restart NewtNode/);
+    assert.ok(calls.every(url => url.endsWith("/api/health")));
+  }
+  enabled = true;
+  const form = new FormData(); form.set("model", "Ideogram 4.5"); form.set("mode", "sketch"); form.set("preserveAlpha", "true");
+  await nodeApi.editImage(form); assert.ok(calls.at(-1).endsWith("/api/node/edit-image"));
 });
 
 test("layer edit replaces only pixels, preserves layout and siblings, rejects stale/locked sources and unsafe results", () => {

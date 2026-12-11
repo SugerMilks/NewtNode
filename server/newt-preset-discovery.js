@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { myNewtSnapshot } from "../src/myNewt/contract.js";
 import { myNewtReadDetails } from "../src/myNewt/context.js";
 import { migrateRetiredGraph } from "../src/retiredNodes.js";
+import { myNewtPresetModelChoices } from "../src/myNewt/favoriteModels.js";
 
 const fields = ["utilityMode", "utilityImageModel", "coverageMethod", "model", "characterSheetModel", "stylePreset", "gradePreset", "shotPreset", "lensPreset", "typePreset", "aspectRatio", "resolution", "batchCount", "skillApproach", "skillVideoModel"];
 const text = (value, max = 120) => String(value || "").slice(0, max);
@@ -18,7 +19,7 @@ export function newtPresetSummary(preset, isSystem = preset.isSystem === true) {
       ...Object.fromEntries(fields.filter(key => ["string", "number", "boolean"].includes(typeof node.data?.[key])).map(key => [key, text(node.data[key])]))
     })),
     hasSavedAssets: nodes.some(node => node.data?.url || node.data?.resultUrl || node.data?.characterPortrait?.url || node.data?.transferImages?.length),
-    note: "Inspect the saved text, assets and connections before use. Adapt only the inserted copy; preserve chosen models and production settings unless explicitly asked to change them."
+    note: "Inspect the saved text, assets and connections before use. Newt's compatible favorites apply to new copies, not the library itself. Explicit model requests win; preserve other production settings and locks."
   };
 }
 
@@ -31,12 +32,18 @@ export function newtPresetIndex(presets, brief = "", offset = 0) {
     retrieval: "Name matches are a navigation hint, not proof of suitability. Read {presetId} to inspect a candidate; read {presetOffset:N} pages this library. Use preset {presetId,bindings,stepId} to insert the inspected revision." };
 }
 
-export function newtPresetDetails(preset, request = {}) {
-  const snapshot = myNewtSnapshot(migrateRetiredGraph(preset.graph));
+export function newtPresetDetails(preset, request = {}, modelContext) {
+  const graph = migrateRetiredGraph(preset.graph);
+  const snapshot = myNewtSnapshot(graph);
+  const modelChoices = ids => {
+    if (!modelContext) return {};
+    const choices = myNewtPresetModelChoices(graph, modelContext.settings, modelContext.catalog, { provider: modelContext.provider, overrides: request.modelOverrides || {} });
+    return { copyModelChoices: Object.fromEntries(Object.entries(choices).map(([key, items]) => [key, items.filter(item => ids.includes(item.nodeId))])) };
+  };
   if (request.nodeIds?.length) {
     if (request.field && request.nodeIds.length !== 1) throw new Error("Read one preset node field at a time.");
     const details = myNewtReadDetails(snapshot, request);
-    return { presetId: preset.id, revision: newtPresetRevision(preset), details: boundedDetails(details) };
+    return { presetId: preset.id, revision: newtPresetRevision(preset), details: boundedDetails(details), ...modelChoices(request.nodeIds) };
   }
   const start = Math.max(0, Math.floor(Number(request.offset) || 0));
   const edgeOffset = Math.max(0, Math.floor(Number(request.edgeOffset) || 0));
@@ -44,6 +51,7 @@ export function newtPresetDetails(preset, request = {}) {
   const nodes = snapshot.nodes.slice(start, start + 6);
   const slots = preset.graph.slots || [];
   return { ...compactSummary(newtPresetSummary(preset)), offset: start, nextOffset: start + 6 < snapshot.nodes.length ? start + 6 : null,
+    ...modelChoices(nodes.map(node => node.id)),
     slots: slots.slice(slotOffset, slotOffset + 12), slotCount: slots.length, nextSlotOffset: slotOffset + 12 < slots.length ? slotOffset + 12 : null,
     nodes: boundedDetails(myNewtReadDetails(snapshot, { nodeIds: nodes.map(node => node.id) })),
     edges: snapshot.edges.slice(edgeOffset, edgeOffset + 30), edgeCount: snapshot.edges.length, nextEdgeOffset: edgeOffset + 30 < snapshot.edges.length ? edgeOffset + 30 : null,

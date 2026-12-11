@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
+import { createServer } from "vite";
+import { createLayersService } from "../server/image-layers.js";
+import { renderLayersPsd } from "../server/image-layers-psd.js";
+import { initializeCanvas, readPsd } from "ag-psd";
+import { undoImageEditor } from "../test/browser/imageEditorControls.mjs";
+import { createLocalFontCatalog } from "../server/local-fonts.js";
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const root = fileURLToPath(new URL("../", import.meta.url));
+const directory = await mkdtemp(path.join(tmpdir(), "newtnode-paint-text-"));
+const fontCatalog = await createLocalFontCatalog()();
+assert.ok(fontCatalog.supported && fontCatalog.fonts.some(font => font.name === "BodoniSvtyTwoITCTT-Book"), "run local-font QA on a Mac with Bodoni 72");
+await writeFile(path.join(directory, "editor-bg.png"), await sharp(await readFile(path.join(root, "public/storyboard/MOOD_BOARD.png"))).resize(800, 450).png().toBuffer());
+await writeFile(path.join(directory, "editor-subject.png"), await sharp({ create: { width: 200, height: 280, channels: 4, background: { r: 30, g: 120, b: 200, alpha: 1 } } }).png().toBuffer());
+let outputId = 0;
+const service = createLayersService({ directory, resolveAsset: async url => ({ filePath: path.join(directory, path.basename(url)) }), createTarget: async (_context, name, extension) => { const fileName = `editor-${++outputId}-${name}${extension}`; return { fileName, filePath: path.join(directory, fileName), publicPath: `/outputs/${fileName}` }; } });
+const server = await createServer({ root, configFile: path.join(root, "test/browser/storyboard.config.js"), server: { host: "127.0.0.1", port: 0, hmr: false }, logLevel: "error" });
+let browser;
+try {
+  await server.listen(); browser = await chromium.launch({ headless: true, channel: "chrome" });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors = [], unexpected = [], uploads = [], saves = [];
+  page.setDefaultTimeout(20000); page.on("pageerror", e => { errors.push(e.message); console.error(e.stack); }); page.on("dialog", d => d.accept());
+  await page.route("**/editor-*.png", async route => route.fulfill({ contentType: "image/png", body: await readFile(path.join(directory, path.basename(new URL(route.request().url()).pathname))) }));
+  let failUpload = false, failFontRefresh = false, fontRequests = 0;
+  await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
+    const pathname = new URL(route.request().url()).pathname, reply = json => route.fulfill({ json });
+    if (pathname === "/api/health") return reply({ routes: { imageLayers: true, imageLayerText: true, imageLayerLocalFonts: true, imageLayersRotation: true, imageLayerMasks: true, imageLayerFolders: true, imageLayerBlendModes: true, imageLayerAdjustments: true } });
+    if (pathname === "/api/system/fonts") {
+      fontRequests++;
+      if (failFontRefresh) return route.fulfill({ status: 503, json: { error: "Test font refresh failure" } });
+      return reply(fontCatalog);
+    }
+    if (pathname === "/api/node/upload-asset") {
+      const form = await new Response(route.request().postDataBuffer(), { headers: { "content-type": route.request().headers()["content-type"] } }).formData();
+      if (failUpload) return route.fulfill({ status: 500, json: { error: "Test paint upload failure" } });
+      const buffer = Buffer.from(await form.get("asset").arrayBuffer()); uploads.push(buffer);
+      const name = `editor-paint-${uploads.length}.png`; await writeFile(path.join(directory, name), buffer); return reply({ asset: { localUrl: `/uploads/${name}` } });
+    }
+    if (pathname === "/api/node/image-layers-save") { const body = route.request().postDataJSON(); saves.push(body); return reply(await service.save(body)); }
+    unexpected.push(pathname); return route.abort();
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/test/browser/image-editor-node.html`);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const state = async () => { await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); return page.getByLabel("Editor state", { exact: true }).textContent().then(JSON.parse); };
+  const count = n => page.waitForFunction(n => JSON.parse(localStorage.getItem("qa-image-editor"))?.imageEditorDocument?.layers.length === n, n);
+  const undo = () => undoImageEditor(page), redo = () => undoImageEditor(page, true);
+  await count(2); await button("Open Editor").click(); await button("Add blank layer").click(); await count(3);
+  const blank = (await state()).imageEditorDocument.layers.at(-1);
+  const row = id => page.locator(`.layers-list-row[data-layer-id="${id}"]`);
+  async function clickPaint(mode, x = .5, y = .5) {
+    const surface = page.getByRole("img", { name: `${mode} image`, exact: true }); await surface.waitFor();
+    await page.waitForFunction(() => document.querySelector('.raster-stamp-preview-host canvas')?.width > 1);
+    const rect = await surface.boundingBox(); await page.mouse.click(rect.x + rect.width * x, rect.y + rect.height * y);
+  }
+  const paintPixel = (x, y) => page.locator(".raster-stamp-preview-host canvas").evaluate((canvas, { x, y }) => [...canvas.getContext("2d").getImageData(x, y, 1, 1).data], { x, y });
+  console.log("Paint bucket, transparent pixels, local undo, failure recovery");
+  await button("Paint Bucket").click(); await page.getByLabel("Fill color hex", { exact: true }).fill("#ef3344"); await clickPaint("Paint Bucket");
+  assert.deepEqual(await paintPixel(400, 200), [239, 51, 68, 255]);
+  await undo(); assert.deepEqual(await paintPixel(400, 200), [0, 0, 0, 0]); await redo(); assert.equal((await paintPixel(400, 200))[3], 255);
+  failUpload = true; await button("Apply Fill").click(); await page.getByRole("alert").filter({ hasText: "Test paint upload failure" }).waitFor(); assert.equal((await state()).imageEditorDocument.layers.at(-1).url, blank.url);
+  failUpload = false; await button("Apply Fill").click(); await page.locator(".raster-paint-panel").waitFor({ state: "detached" });
+  const painted = (await state()).imageEditorDocument.layers.at(-1); assert.notEqual(painted.url, blank.url);
+  await undo(); assert.equal((await state()).imageEditorDocument.layers.at(-1).url, blank.url); await redo();
+  await button("Reset Layer Image").click(); assert.equal((await state()).imageEditorDocument.layers.at(-1).url, blank.url);
+  console.log("Gradient preview, directional pixels, undo, cancel and pan");
+  await button("Gradient").click(); await page.getByLabel("Start color hex", { exact: true }).fill("#ff0000"); await page.getByLabel("End color hex", { exact: true }).fill("#0000ff");
+  await page.waitForFunction(() => document.querySelector('.raster-stamp-preview-host canvas')?.width > 1);
+  const surface = page.getByRole("img", { name: "Gradient image", exact: true }), rect = await surface.boundingBox();
+  const start = { x: rect.x + rect.width * .1, y: rect.y + rect.height * .5 }, end = { x: rect.x + rect.width * .9, y: start.y };
+  await page.mouse.move(start.x, start.y); await page.mouse.down(); await page.mouse.move(end.x, end.y, { steps: 5 }); await page.mouse.up();
+  const left = await paintPixel(100, 225), right = await paintPixel(700, 225); assert.ok(left[0] > 230 && left[2] < 25); assert.ok(right[2] > 230 && right[0] < 25);
+  await undo(); assert.equal((await paintPixel(400, 225))[3], 0); await redo();
+  await page.mouse.move(start.x, start.y); await page.mouse.down(); await page.mouse.move(start.x, start.y - 50); await page.keyboard.press("Escape"); await page.mouse.up(); assert.deepEqual(await paintPixel(100, 225), left);
+  await surface.focus(); await page.keyboard.down("Space"); assert.equal(await surface.evaluate(el => getComputedStyle(el).pointerEvents), "none"); await page.keyboard.up("Space");
+  await page.screenshot({ path: path.join(directory, "gradient-desktop.png") });
+  console.log("Color-to-transparent gradient, reverse, underlying layers and alpha exports");
+  await undo(); await page.getByRole("checkbox", { name: "Color to Transparent", exact: true }).check();
+  assert.equal(await page.getByLabel("End color hex", { exact: true }).count(), 0);
+  const drawGradient = async () => { await page.mouse.move(start.x, start.y); await page.mouse.down(); await page.mouse.move(end.x, end.y, { steps: 5 }); await page.mouse.up(); };
+  await drawGradient();
+  assert.deepEqual(await paintPixel(40, 225), [255, 0, 0, 255]); assert.equal((await paintPixel(760, 225))[3], 0);
+  const faded = await paintPixel(400, 225); assert.deepEqual(faded.slice(0, 3), [255, 0, 0]); assert.ok(Math.abs(faded[3] - 128) <= 2);
+  await undo(); assert.equal((await paintPixel(40, 225))[3], 0); await redo(); assert.deepEqual(await paintPixel(400, 225), faded);
+  await undo(); await button("Reverse gradient").click(); await drawGradient();
+  assert.equal((await paintPixel(40, 225))[3], 0); assert.deepEqual(await paintPixel(760, 225), [255, 0, 0, 255]);
+  await undo(); await button("Reverse gradient").click(); await drawGradient();
+  await page.getByRole("checkbox", { name: "Color to Transparent", exact: true }).uncheck();
+  assert.equal(await page.getByLabel("End color hex", { exact: true }).inputValue(), "#0000ff");
+  await page.getByRole("checkbox", { name: "Color to Transparent", exact: true }).check();
+  await page.screenshot({ path: path.join(directory, "transparent-gradient-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 }); await button("Apply Gradient").scrollIntoViewIfNeeded();
+  assert.equal(await page.getByRole("dialog", { name: "Image Editor", exact: true }).evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
+  await page.screenshot({ path: path.join(directory, "transparent-gradient-mobile.png") }); await page.setViewportSize({ width: 1440, height: 1000 });
+  await button("Apply Gradient").click(); await page.locator(".raster-paint-panel").waitFor({ state: "detached" });
+  const fadeDocument = (await state()).imageEditorDocument, fadeLayer = fadeDocument.layers.at(-1);
+  const fadePixels = await sharp(uploads.at(-1)).ensureAlpha().raw().toBuffer();
+  const sample = (data, x) => [...data.subarray((225 * 800 + x) * 4, (225 * 800 + x) * 4 + 4)];
+  assert.deepEqual(sample(fadePixels, 40), [255, 0, 0, 255]); assert.deepEqual(sample(fadePixels, 400), faded); assert.equal(sample(fadePixels, 760)[3], 0);
+  await undo(); assert.equal((await state()).imageEditorDocument.layers.at(-1).url, blank.url); await redo();
+  assert.equal((await state()).imageEditorDocument.layers.at(-1).url, fadeLayer.url);
+  const savedFade = (await service.save({ document: fadeDocument })).document;
+  const savedBelow = (await service.save({ document: { ...fadeDocument, layers: fadeDocument.layers.slice(0, -1) } })).document;
+  const compositePixels = async document => sharp(await readFile(path.join(directory, path.basename(document.items[0].url)))).ensureAlpha().raw().toBuffer();
+  const merged = await compositePixels(savedFade), below = await compositePixels(savedBelow);
+  assert.deepEqual(sample(merged, 760), sample(below, 760)); assert.deepEqual(sample(merged, 40), [255, 0, 0, 255]);
+  initializeCanvas(() => { throw new Error("PSD check must not require browser canvas"); }, (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }));
+  const psdFile = path.join(directory, "transparent-gradient.psd");
+  await renderLayersPsd(fadeDocument, fadeDocument.layers.map(layer => path.join(directory, path.basename(layer.url))), psdFile);
+  const psd = readPsd(await readFile(psdFile), { useImageData: true, skipThumbnail: true });
+  assert.deepEqual(sample(psd.children.at(-1).imageData.data, 400), faded); assert.equal(sample(psd.children.at(-1).imageData.data, 760)[3], 0);
+  assert.deepEqual(sample(psd.imageData.data, 760), sample(below, 760));
+  console.log("Editable text, installed fonts, styles, persistence and saved composite");
+  await button("Text").click(); await page.getByLabel("Text content", { exact: true }).fill("NewtNode\nColor study"); await button("Bold").click();
+  await page.getByLabel("Text size", { exact: true }).fill("52"); await page.getByLabel("Text color hex", { exact: true }).fill("#ffe633");
+  await button("Add Text Layer").waitFor();
+  try { await page.waitForFunction(() => ![...document.querySelectorAll("button")].find(b => b.textContent === "Add Text Layer")?.disabled); }
+  catch (error) { console.error(await page.locator(".raster-text-panel").innerText()); await page.screenshot({ path: path.join(directory, "text-failed.png") }); console.error(directory); throw error; }
+  assert.equal(await page.getByRole("alert").count(), 0);
+  console.log("Tracking grows text bounds without shrinking glyphs, with fine steps and undo");
+  await page.locator(".raster-text-spacing summary").click();
+  const tracking = page.getByRole("slider", { name: "Tracking", exact: true });
+  const textPreview = page.getByRole("img", { name: "Text preview", exact: true });
+  await textPreview.evaluate(img => img.decode());
+  const textSize = () => textPreview.evaluate(img => ({ width: img.naturalWidth, height: img.naturalHeight, displayWidth: img.getBoundingClientRect().width, displayHeight: img.getBoundingClientRect().height }));
+  const originalTextSize = await textSize();
+  async function changeTracking(value) {
+    await tracking.fill(String(value));
+    await page.waitForFunction(() => ![...document.querySelectorAll("button")].find(b => b.textContent === "Add Text Layer")?.disabled);
+    await textPreview.evaluate(img => img.decode());
+  }
+  await changeTracking(60);
+  const wideTextSize = await textSize();
+  assert.ok(wideTextSize.width > 800, `exercise tracking beyond the document width: ${wideTextSize.width}`);
+  assert.equal(wideTextSize.height, originalTextSize.height);
+  assert.ok(Math.abs(wideTextSize.displayHeight - originalTextSize.displayHeight) < .1, "tracking must not shrink glyph height");
+  assert.ok(Math.abs(wideTextSize.displayWidth / wideTextSize.width - originalTextSize.displayWidth / originalTextSize.width) < .001, "tracking must not shrink glyph width");
+  await undo(); assert.equal(await tracking.inputValue(), "0"); await redo(); assert.equal(await tracking.inputValue(), "60");
+  await changeTracking(3.6); await tracking.press("ArrowRight"); assert.equal(await tracking.inputValue(), "3.7");
+  assert.equal(await tracking.getAttribute("aria-valuetext"), "3.7 pixels");
+  assert.equal(await page.getByLabel("Text size", { exact: true }).inputValue(), "52");
+  await page.screenshot({ path: path.join(directory, "text-desktop.png") });
+  const fonts = await page.getByLabel("Text font", { exact: true }).locator("option").allTextContents(); assert.ok(fonts.includes("Helvetica Neue"));
+  assert.ok(fonts.includes("Bodoni 72 Book"), "include installed faces beyond the former mobile-only list");
+  assert.ok(fonts.length >= fontCatalog.fonts.length, "include all installed faces plus any saved legacy alias");
+  await page.getByLabel("Find font", { exact: true }).fill("bodoni 72 book");
+  assert.ok(await page.getByLabel("Text font", { exact: true }).locator("option").count() < 6);
+  await page.getByLabel("Text font", { exact: true }).selectOption("BodoniSvtyTwoITCTT-Book");
+  await page.getByLabel("Find font", { exact: true }).fill("");
+  await button("Add Text Layer").waitFor({ state: "visible" });
+  await page.waitForFunction(() => !document.querySelector('.raster-tool-apply').disabled);
+  const requestsBefore = fontRequests; failFontRefresh = true; await button("Refresh installed fonts").click();
+  await page.getByRole("alert").filter({ hasText: "Test font refresh failure" }).waitFor();
+  assert.equal(await button("Add Text Layer").isEnabled(), true, "failed discovery must not invalidate rendered text");
+  assert.equal(await page.getByLabel("Text font", { exact: true }).inputValue(), "BodoniSvtyTwoITCTT-Book");
+  failFontRefresh = false; await button("Refresh installed fonts").click();
+  await page.getByRole("alert").filter({ hasText: "Test font refresh failure" }).waitFor({ state: "detached" });
+  assert.equal(fontRequests, requestsBefore + 2);
+  await page.evaluate(() => { const NativeFontFace = window.FontFace; window.FontFace = function(...args) { return args[1].includes("Zapfino") ? { load: () => Promise.reject(new Error("Test missing font")) } : new NativeFontFace(...args); }; });
+  await page.getByLabel("Text font", { exact: true }).selectOption("Zapfino"); await page.getByRole("alert").filter({ hasText: "not available" }).waitFor(); assert.ok(await button("Add Text Layer").isDisabled());
+  await page.getByLabel("Text font", { exact: true }).selectOption("BodoniSvtyTwoITCTT-Book");
+  await button("Add Text Layer").click(); await count(4);
+  const textLayer = (await state()).imageEditorDocument.layers.at(-1); assert.equal(textLayer.text.content, "NewtNode\nColor study"); assert.equal(textLayer.text.bold, true); assert.equal(textLayer.text.color, "#ffe633");
+  assert.equal(textLayer.text.spacing, 3.7); assert.equal(textLayer.width, textLayer.text.width); assert.equal(textLayer.height, textLayer.text.height);
+  assert.equal(textLayer.text.font, "BodoniSvtyTwoITCTT-Book");
+  const raw = await sharp(uploads.at(-1)).ensureAlpha().raw().toBuffer(); assert.ok(raw.some((n, i) => i % 4 === 3 && n > 0)); assert.ok(raw.some((n, i) => i % 4 === 3 && n === 0));
+  await undo(); await count(3); await redo(); await count(4);
+  await button("Text").click(); await page.getByLabel("Text content", { exact: true }).fill("Revised title"); await button("Apply Text").click(); await page.locator(".raster-text-panel").waitFor({ state: "detached" });
+  assert.equal((await state()).imageEditorDocument.layers.at(-1).text.content, "Revised title");
+  await undo(); assert.equal((await state()).imageEditorDocument.layers.at(-1).text.content, "NewtNode\nColor study"); await redo();
+  await button("Close Image Editor").click(); await page.reload(); await button("Open Editor").click(); await count(4);
+  await row(textLayer.id).locator("img").dblclick(); assert.equal(await page.getByLabel("Text content", { exact: true }).inputValue(), "Revised title");
+  assert.equal(await page.getByLabel("Text font", { exact: true }).inputValue(), "BodoniSvtyTwoITCTT-Book");
+  await page.locator(".raster-text-spacing summary").click(); assert.equal(await tracking.inputValue(), "3.7");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: path.join(directory, "text-mobile.png") });
+  const overflow = await page.getByRole("dialog", { name: "Image Editor", exact: true }).evaluate(el => el.scrollWidth > el.clientWidth + 1); assert.equal(overflow, false);
+  await button("Apply Text").scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(directory, "text-mobile-controls.png") });
+  await button("Close text tool").click(); await page.setViewportSize({ width: 1440, height: 1000 }); await button("Update Output").click();
+  await page.waitForFunction(() => Boolean(JSON.parse(localStorage.getItem("qa-image-editor")).resultUrl)); assert.equal(saves.length, 1); assert.equal(saves[0].document.layers.at(-1).text.content, "Revised title");
+  assert.equal((await state()).imageEditorVersions.at(-1).layers.at(-1).text.content, "Revised title");
+  assert.equal(saves[0].document.layers.at(-1).text.spacing, 3.7); assert.equal((await state()).imageEditorVersions.at(-1).layers.at(-1).text.spacing, 3.7);
+  assert.equal(saves[0].document.layers.at(-1).text.font, "BodoniSvtyTwoITCTT-Book");
+  console.log("Painting text rasterizes only on Apply; undo restores editable type");
+  await button("Gradient").click(); await page.waitForFunction(() => document.querySelector('.raster-stamp-preview-host canvas')?.width > 1);
+  const textRect = await surface.boundingBox(); await page.mouse.move(textRect.x + 50, textRect.y + 50); await page.mouse.down(); await page.mouse.move(textRect.x + 300, textRect.y + 100); await page.mouse.up(); await button("Apply Gradient").click(); await page.locator(".raster-paint-panel").waitFor({ state: "detached" });
+  assert.equal((await state()).imageEditorDocument.layers.at(-1).text, undefined); await undo(); assert.equal((await state()).imageEditorDocument.layers.at(-1).text.content, "Revised title");
+  const gradientChecks = await page.evaluate(async () => {
+    const { gradientPixels } = await import("/src/rasterPaintCanvas.js");
+    const image = { width: 10, height: 10, data: new Uint8ClampedArray(400) };
+    const options = { color: "#ff0000", endColor: "#0000ff", radial: true, opacity: .5, lockAlpha: false };
+    const radial = gradientPixels(image, { x: 5, y: 5 }, { x: 10, y: 5 }, options);
+    const locked = gradientPixels(image, { x: 5, y: 5 }, { x: 10, y: 5 }, { ...options, lockAlpha: true });
+    const mask = new Uint8Array(100).fill(128); mask[55] = 0;
+    const masked = gradientPixels(image, { x: 5, y: 5 }, { x: 10, y: 5 }, { ...options, mask });
+    const fadeOptions = { ...options, toTransparent: true, endColor: undefined };
+    const radialFade = gradientPixels(image, { x: 5.5, y: 5.5 }, { x: 10.5, y: 5.5 }, fadeOptions);
+    const reverseFade = gradientPixels(image, { x: 5.5, y: 5.5 }, { x: 10.5, y: 5.5 }, { ...fadeOptions, reverse: true });
+    const lockedFade = gradientPixels(image, { x: 5, y: 5 }, { x: 10, y: 5 }, { ...fadeOptions, lockAlpha: true });
+    const maskedFade = gradientPixels(image, { x: 5, y: 5 }, { x: 10, y: 5 }, { ...fadeOptions, mask });
+    const solid = { ...image, data: new Uint8ClampedArray(image.data) }; for (let i = 0; i < solid.data.length; i += 4) solid.data.set([0, 0, 255, 255], i);
+    const overImage = gradientPixels(solid, { x: 2, y: 5 }, { x: 8, y: 5 }, { ...fadeOptions, radial: false });
+    const sample = (pixels, x, y) => [...pixels.data.slice((y * 10 + x) * 4, (y * 10 + x) * 4 + 4)];
+    return { center: sample(radial, 5, 5), corner: sample(radial, 0, 0), locked: locked.data.every(n => n === 0), maskHidden: sample(masked, 5, 5), maskGrayAlpha: masked.data[3],
+      radialFade: sample(radialFade, 5, 5), clearCorner: sample(radialFade, 0, 0), reverseCenter: sample(reverseFade, 5, 5), reverseCorner: sample(reverseFade, 0, 0),
+      lockedFade: lockedFade.data.every(n => n === 0), maskFadeHidden: sample(maskedFade, 5, 5), maskFadeVisible: sample(maskedFade, 6, 5),
+      sourceIntact: solid.data.every((value, i) => value === [0, 0, 255, 255][i % 4]), underlyingImage: sample(overImage, 9, 5) };
+  });
+  assert.ok(gradientChecks.center[0] > gradientChecks.center[2]); assert.ok(gradientChecks.corner[2] > gradientChecks.corner[0]); assert.equal(gradientChecks.locked, true); assert.deepEqual(gradientChecks.maskHidden, [0, 0, 0, 0]); assert.equal(gradientChecks.maskGrayAlpha, 128, "gray mask must not be baked into pixels twice");
+  // Browser premultiplied-alpha conversion may round a half-opacity channel by two bytes.
+  for (const pixel of [gradientChecks.radialFade, gradientChecks.reverseCorner]) {
+    assert.ok(pixel[0] >= 253); assert.deepEqual(pixel.slice(1), [0, 0, 128]);
+  }
+  assert.equal(gradientChecks.clearCorner[3], 0); assert.equal(gradientChecks.reverseCenter[3], 0);
+  assert.equal(gradientChecks.lockedFade, true); assert.deepEqual(gradientChecks.maskFadeHidden, [0, 0, 0, 0]); assert.ok(gradientChecks.maskFadeVisible[3] > 0);
+  assert.equal(gradientChecks.sourceIntact, true); assert.deepEqual(gradientChecks.underlyingImage, [0, 0, 255, 255]);
+  assert.deepEqual(errors, []); assert.deepEqual(unexpected, []);
+  console.log(`Passed. No provider calls. Screenshots: ${directory}`);
+} finally { await browser?.close(); await server.close(); }

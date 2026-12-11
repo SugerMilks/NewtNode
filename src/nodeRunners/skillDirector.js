@@ -5,6 +5,7 @@ import { filmDirectorShotListDraftsForRequest, filmDirectorShotListSourceSignatu
 import { normalizeFilmDirectorAudioMode } from "../filmDirectorAudio.js";
 import { filmDirectorMusicVideoError, filmDirectorSupportsMusic, filmDirectorUsesMusic, normalizeFilmDirectorApproach } from "../filmDirectorApproaches.js";
 import { workflowContextPayload } from "../workflowContext.js";
+import { validateFilmDirectorModelSettings } from "../filmDirectorVideoModels.js";
 
 export async function runSkillDirectorNode({
   node,
@@ -14,6 +15,8 @@ export async function runSkillDirectorNode({
   sourceLabel
 }) {
   const action = node.data.skillDirectorAction || "build";
+  validateFilmDirectorModelSettings({ videoModel: node.data.skillVideoModel,
+    durationSeconds: node.data.skillDurationSeconds || node.data.durationSeconds || "15", resolution: node.data.skillResolution || "720p" });
   const audioInputs = filmDirectorSupportsMusic(node.data.skillApproach) ? connectedMediaInputItems(incoming.musicIn, "audio", sourceLabel, {}).slice(-1) : [];
   const musicError = filmDirectorMusicVideoError({ approach: node.data.skillApproach, audioInputs, videoModel: node.data.skillVideoModel });
   if (musicError) throw new Error(musicError);

@@ -19,25 +19,16 @@ try {
   const errors = [], apiCalls = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route(/^https?:\/\/[^/]+\/api\//, route => { apiCalls.push(route.request().url()); return route.abort(); });
-  const url = `http://127.0.0.1:${server.httpServer.address().port}/test/browser/image-edit.html`;
+  const url = `http://127.0.0.1:${server.httpServer.address().port}/test/browser/image-edit.html?studio`;
   const screenshots = await mkdtemp(path.join(tmpdir(), "newtnode-image-edit-models-"));
   const open = async (portrait = false, provider = "fal") => {
     await page.goto(url);
     await page.getByLabel("Available edit provider").selectOption(provider);
     await page.getByRole("button", { name: portrait ? "Open portrait" : "Open landscape", exact: true }).click();
-    const advanced = page.getByRole("button", { name: "Advanced Edit", exact: true });
-    assert.equal(await advanced.textContent(), "Advanced Edit");
-    for (const property of ["color", "backgroundColor", "borderTopColor"]) {
-      const channels = await advanced.evaluate((element, key) => getComputedStyle(element)[key].match(/[\d.]+/g).slice(0, 3).map(Number), property);
-      assert.ok(channels.every(value => value === channels[0]), "Advanced Edit uses neutral gray styling");
-    }
-    const buttonBounds = await advanced.boundingBox(), toolsBounds = await page.getByLabel("Layout image editing tools").boundingBox();
-    assert.ok(buttonBounds.width > 110 && buttonBounds.x >= 0 && buttonBounds.x + buttonBounds.width <= page.viewportSize().width);
-    if (page.viewportSize().width > 760) assert.ok(toolsBounds.x - buttonBounds.x - buttonBounds.width >= 12, "advanced editing is spaced apart from basic tools");
-    await page.screenshot({ path: path.join(screenshots, `advanced-edit-entry-${page.viewportSize().width > 760 ? "desktop" : "mobile"}.png`) });
-    await advanced.click();
     await page.getByLabel("Drawing canvas", { exact: true }).waitFor();
-    assert.equal(await page.getByLabel("Edit model", { exact: true }).inputValue(), "Ideogram 4.5");
+    assert.equal(await page.getByLabel("Edit model", { exact: true }).inputValue(), "Nano Banana 3");
+    assert.equal(await page.getByLabel("Brush size", { exact: true }).inputValue(), "0.5");
+    assert.equal(await page.getByLabel("Brush size", { exact: true }).evaluate(input => input.validity.stepMismatch), false);
   };
   const paint = async () => {
     const rect = await page.locator(".ies-surface").boundingBox();
@@ -47,6 +38,10 @@ try {
     await page.mouse.up();
   };
   await open();
+  assert.equal(await page.getByLabel("Edit resolution", { exact: true }).inputValue(), "2K");
+  assert.equal(await page.getByLabel("Edit quality", { exact: true }).count(), 0);
+  await page.screenshot({ path: path.join(screenshots, "nano-banana-default.png") });
+  await page.getByLabel("Edit model", { exact: true }).selectOption("Ideogram 4.5");
   const methodBounds = await page.getByLabel("Edit method", { exact: true }).boundingBox();
   const methodElement = await page.getByLabel("Edit method", { exact: true }).elementHandle();
   const checkMethod = async () => {
@@ -57,7 +52,7 @@ try {
   };
   assert.equal(await page.getByLabel("Edit quality", { exact: true }).inputValue(), "high");
   assert.equal(await page.getByLabel("Edit precision", { exact: true }).inputValue(), "regular");
-  await page.screenshot({ path: path.join(screenshots, "ideogram-default.png") });
+  await page.screenshot({ path: path.join(screenshots, "ideogram-selected.png") });
   await paint();
   await page.getByLabel("Selection layer", { exact: true }).click();
   await paint();
@@ -66,12 +61,14 @@ try {
   await page.getByLabel("Circle", { exact: true }).click();
   await page.getByLabel("Edit method", { exact: true }).selectOption("sketch");
   await checkMethod();
+  assert.equal(await page.getByLabel("Brush size", { exact: true }).inputValue(), "6");
   for (const name of ["Editing layer", "Selection layer", "Arrow", "Circle", "Rectangle", "Selection canvas"]) assert.equal(await page.getByLabel(name, { exact: true }).count(), 0, name);
   assert.equal(await page.getByLabel("Draw", { exact: true }).getAttribute("aria-pressed"), "true");
   assert.ok(await page.getByLabel("Custom drawing color", { exact: true }).isVisible());
   await page.screenshot({ path: path.join(screenshots, "sketch-tools-desktop.png") });
   await page.getByLabel("Edit method", { exact: true }).selectOption("remove");
   await checkMethod();
+  assert.equal(await page.getByLabel("Brush size", { exact: true }).inputValue(), "6");
   for (const name of ["Editing layer", "Drawing layer", "Selection layer", "Arrow", "Text note", "Drawing color", "Custom drawing color", "Drawing opacity"]) assert.equal(await page.getByLabel(name, { exact: true }).count(), 0, name);
   for (const name of ["Draw", "Circle", "Rectangle", "Erase marks", "Brush size"]) assert.ok(await page.getByLabel(name, { exact: true }).isVisible(), name);
   assert.equal(await page.locator(".ies-swatch").count(), 0);
@@ -79,6 +76,12 @@ try {
   await page.screenshot({ path: path.join(screenshots, "remove-tools-desktop.png") });
   await page.getByLabel("Edit method", { exact: true }).selectOption("edit");
   await checkMethod();
+  assert.equal(await page.getByLabel("Brush size", { exact: true }).inputValue(), "0.5");
+  await page.getByLabel("Brush size", { exact: true }).fill("2.5");
+  for (const method of ["sketch", "remove", "edit"]) {
+    await page.getByLabel("Edit method", { exact: true }).selectOption(method);
+    assert.equal(await page.getByLabel("Brush size", { exact: true }).inputValue(), "2.5");
+  }
   for (const name of ["Drawing layer", "Selection layer"]) assert.ok(await page.getByLabel(name, { exact: true }).isVisible(), name);
   await page.getByLabel("Drawing layer", { exact: true }).click();
   await page.getByLabel("Arrow", { exact: true }).click();
@@ -88,7 +91,7 @@ try {
   await page.getByLabel("Edit method", { exact: true }).selectOption("edit");
   assert.ok(await page.getByLabel("Arrow", { exact: true }).isVisible());
   await page.getByLabel("Edit prompt", { exact: true }).fill("Warm the marked area while keeping the rest unchanged.");
-  await page.getByLabel("Edit model", { exact: true }).selectOption("Nano Banana 2.1");
+  await page.getByLabel("Edit model", { exact: true }).selectOption("Nano Banana 3");
   assert.equal(await page.getByLabel("Drawing canvas", { exact: true }).evaluate(canvas => canvas.toDataURL()), pixels);
   assert.equal(await page.getByLabel("Edit resolution", { exact: true }).inputValue(), "2K");
   assert.equal(await page.getByLabel("Edit quality", { exact: true }).count(), 0);
@@ -100,7 +103,7 @@ try {
   await checkMethod();
   assert.deepEqual(await page.getByRole("toolbar", { name: "Drawing tools" }).getByRole("button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label"))), ["Pan"], "review omits inactive drawing tools");
   const report = JSON.parse(await page.getByLabel("QA report").textContent());
-  assert.equal(report.model, "Nano Banana 2.1"); assert.equal(report.resolution, "4K");
+  assert.equal(report.model, "Nano Banana 3"); assert.equal(report.resolution, "4K");
   assert.equal(report.quality, null); assert.equal(report.editPrecision, null);
   for (const layer of ["drawing", "selection"]) {
     assert.ok(report.layers[layer].pixels > 0);
@@ -176,8 +179,11 @@ try {
   await open(true);
   await page.getByLabel("Edit model", { exact: true }).selectOption("OpenAI Image 2.6 Sunburst");
   await page.getByLabel("Edit quality", { exact: true }).selectOption("high");
-  assert.deepEqual(await page.getByLabel("Edit quality", { exact: true }).locator("option").evaluateAll(options => options.map(option => option.value)), ["low", "medium", "high"]);
-  await page.getByLabel("Edit model", { exact: true }).selectOption("Nano Banana 2.1");
+  assert.deepEqual(await page.getByLabel("Edit quality", { exact: true }).locator("option").evaluateAll(options => options.map(option => option.value)), ["auto", "low", "medium", "high", "xhigh", "max"]);
+  await page.getByLabel("Edit quality", { exact: true }).selectOption("max");
+  await page.getByLabel("Edit planning effort", { exact: true }).selectOption("low");
+  await page.screenshot({ path: path.join(screenshots, "sunburst-maximum-planning.png") });
+  await page.getByLabel("Edit model", { exact: true }).selectOption("Nano Banana 3");
   await page.getByLabel("Edit method", { exact: true }).selectOption("sketch");
   await page.getByLabel("Blank canvas", { exact: true }).check();
   await paint();
@@ -199,7 +205,7 @@ try {
   await page.screenshot({ path: path.join(screenshots, "comparison-divider-mobile.png") });
   await touch.detach();
   await open(true);
-  await page.getByLabel("Edit model", { exact: true }).selectOption("Nano Banana 2.1");
+  await page.getByLabel("Edit model", { exact: true }).selectOption("Nano Banana 3");
   await page.getByLabel("Edit resolution", { exact: true }).scrollIntoViewIfNeeded();
   const modelBox = await page.getByLabel("Edit resolution", { exact: true }).boundingBox();
   assert.ok(modelBox.x >= 0 && modelBox.x + modelBox.width <= 390);
@@ -216,12 +222,13 @@ try {
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(false, "atlas");
+  await page.getByLabel("Edit model", { exact: true }).selectOption("Ideogram 4.5");
   await page.getByLabel("Edit prompt", { exact: true }).fill("Warm the scene");
   assert.ok(await page.getByRole("button", { name: "Generate Edit", exact: true }).isDisabled());
   await page.getByLabel("Edit model", { exact: true }).selectOption("OpenAI Image 2.6 Sunburst");
   assert.ok(await page.getByRole("button", { name: "Generate Edit", exact: true }).isDisabled());
-  await page.getByLabel("Edit model", { exact: true }).selectOption("Nano Banana 2.1");
+  await page.getByLabel("Edit model", { exact: true }).selectOption("Nano Banana 3");
   assert.ok(await page.getByRole("button", { name: "Generate Edit", exact: true }).isDisabled());
   assert.deepEqual(errors, []); assert.deepEqual(apiCalls, []);
-  console.log(JSON.stringify({ ok: true, screenshots, paidCalls: 0, checks: ["Ideogram default", "method-specific tools on desktop and mobile", "hidden sketch selection excluded from generation and restored on switching back", "preserved drawing and selection", "Nano Banana resolution and mock generation", "blank sketch", "copy result", "provider guards", "mobile controls", "direct comparison dragging, zoom and pan", "comparison keyboard and Escape", "mobile touch comparison"] }, null, 2));
+  console.log(JSON.stringify({ ok: true, screenshots, paidCalls: 0, checks: ["Nano Banana 3 default and Ideogram selection", "method-specific tools on desktop and mobile", "hidden sketch selection excluded from generation and restored on switching back", "preserved drawing and selection", "Nano Banana resolution and mock generation", "blank sketch", "copy result", "provider guards", "mobile controls", "direct comparison dragging, zoom and pan", "comparison keyboard and Escape", "mobile touch comparison"] }, null, 2));
 } finally { await browser?.close(); await server.close(); }

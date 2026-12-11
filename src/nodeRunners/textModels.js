@@ -1,6 +1,7 @@
 import { nodeApi } from "../api/newtApi.js";
 import { workflowContextPayload } from "../workflowContext.js";
 import { normalizeSmartTextRequest } from "../smartTextPrompt.js";
+import { assistantTextInputs } from "../assistantGraph.js";
 
 export async function runTextNodeProcessing({
   node,
@@ -14,7 +15,7 @@ export async function runTextNodeProcessing({
   if ((incoming.imageIn?.length || 0) > imageInputs.length) throw new Error("A connected image is not ready. Generate or upload it before running Smart Text.");
   if ((incoming.videoIn?.length || 0) > videoInputs.length) throw new Error("A connected video is not ready. Generate, upload or export it before running Smart Text.");
   const { response, data } = await nodeApi.processText({
-    ...normalizeSmartTextRequest({ text: node.data.text, imageInputs, videoInputs, generationContext, action,
+    ...normalizeSmartTextRequest({ text: node.data.text, imageInputs, videoInputs, textInputs: assistantTextInputs(incoming.textIn), generationContext, action,
       currentPrompt: node.data.resultText, revisionNote: node.data.smartTextRevision }),
     ...workflowContextPayload(workflowContext),
     nodeId: node.id,

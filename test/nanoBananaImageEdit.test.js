@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
-import { nanoBanana21ModelName as model, nanoBanana21FalEditEndpoint as endpoint, buildNanoBanana21Input } from "../src/nanoBanana21.js";
+import { nanoBanana3ModelName as model, nanoBanana3FalEditEndpoint as endpoint, buildNanoBanana3Input } from "../src/nanoBanana3.js";
 import { imageEditSize } from "../src/imageEdit.js";
 import { prepareImageEdit, finishImageEdit, generateFalImageEdit } from "../server/image-edit.js";
 import { registerImageEditRoutes } from "../server/routes/imageEdit.js";
@@ -24,22 +24,21 @@ test("Nano Banana edit sizing supports source aspect without changing normal gen
   for (const [width, height] of [[701, 519], [8000, 1000], [1000, 8000]]) assert.deepEqual(imageEditSize(width, height, model), { width, height });
   assert.throws(() => imageEditSize(9000, 1000, model), /1:8/);
   assert.throws(() => imageEditSize(6001, 4000, model), /24 megapixels/);
-  assert.equal(buildNanoBanana21Input({ prompt: "Edit source", images: ["source"], aspectRatio: "auto" }).aspect_ratio, "auto");
-  assert.throws(() => buildNanoBanana21Input({ prompt: "Edit source", images: [], aspectRatio: "auto" }), /aspect ratio/);
-  assert.throws(() => buildNanoBanana21Input({ prompt: "Edit source", images: ["source"], aspectRatio: "auto", provider: "krea" }), /aspect ratio/);
+  assert.equal(buildNanoBanana3Input({ prompt: "Edit source", images: ["source"], aspectRatio: "auto" }).aspect_ratio, "auto");
+  assert.equal(buildNanoBanana3Input({ prompt: "Edit source", images: [], aspectRatio: "auto" }).aspect_ratio, "auto");
+  assert.equal(buildNanoBanana3Input({ prompt: "Edit source", images: ["source"], aspectRatio: "auto", provider: "krea" }).aspect_ratio, undefined);
 });
 
-test("Nano Banana selection is a separate visual guide; protected RGBA and soft edges survive local compositing", async () => {
+test("Nano Banana 3 uses a native mask; protected RGBA and soft edges survive local compositing", async () => {
   const data = await fixture();
   for (const drawing of [undefined, await solid("#ff000080")]) {
     const prepared = await prepareImageEdit({ ...data, drawing, model, prompt: "Change the selection" });
-    assert.equal(prepared.mask, null);
-    assert.equal(prepared.images.length, drawing ? 3 : 2);
+    assert.ok(prepared.mask);
+    assert.equal(prepared.images.length, drawing ? 2 : 1);
     assert.deepEqual(await rgba(prepared.images[0]), await rgba(data.source));
-    assert.match(prepared.submittedPrompt, new RegExp(`Image ${drawing ? 3 : 2} is a black-and-white selection guide`));
-    assert.match(prepared.submittedPrompt, /White indicates the area to edit; black indicates protected/);
-    assert.doesNotMatch(prepared.submittedPrompt, /provided edit mask|transparent area/);
-    const guide = await rgba(prepared.images.at(-1));
+    assert.match(prepared.submittedPrompt, /white area of the provided edit mask/);
+    assert.doesNotMatch(prepared.submittedPrompt, /selection guide|transparent area/);
+    const guide = await rgba(prepared.mask);
     assert.deepEqual([...guide.subarray(0, 4)], [0, 0, 0, 255]);
     assert.deepEqual([...guide.subarray(12, 16)], [255, 255, 255, 255]);
     const before = await rgba(data.source), result = await finishImageEdit(prepared, data.generated), after = await rgba(result);
@@ -51,7 +50,7 @@ test("Nano Banana selection is a separate visual guide; protected RGBA and soft 
   }
 });
 
-test("Nano Banana supports unmasked edits, guided edits, blank sketches and removal without an API mask", async () => {
+test("Nano Banana supports unmasked edits, guided edits, blank sketches and masked removal", async () => {
   const data = await fixture();
   const ordinary = await prepareImageEdit({ source: data.source, model, prompt: "Warm the lighting" });
   assert.equal(ordinary.images.length, 1);
@@ -62,12 +61,13 @@ test("Nano Banana supports unmasked edits, guided edits, blank sketches and remo
   assert.equal(sketch.images.length, 1);
   assert.deepEqual([...(await rgba(sketch.images[0])).subarray(0, 4)], [255, 255, 255, 255]);
   const remove = await prepareImageEdit({ ...data, model, mode: "remove" });
-  assert.equal(remove.images.length, 2);
+  assert.equal(remove.images.length, 1);
+  assert.ok(remove.mask);
   assert.match(remove.submittedPrompt, /Remove the selected content/);
   await assert.rejects(prepareImageEdit({ source: data.source, model, mode: "remove" }), /Select the area/);
 });
 
-test("Fal receives ordered images, auto aspect, high thinking and selected resolution, never unsupported quality or mask", async () => {
+test("Fal receives ordered images, auto aspect, default thinking and a native selection mask", async () => {
   const data = await fixture(), prepared = await prepareImageEdit({ ...data, model, prompt: "Warm the selection" });
   for (const resolution of ["1K", "2K", "4K"]) {
     const uploads = [], submissions = [];
@@ -77,12 +77,12 @@ test("Fal receives ordered images, auto aspect, high thinking and selected resol
       firstImage: data => data.images[0]
     });
     assert.equal(result.endpoint, endpoint);
-    assert.deepEqual(uploads.map(image => image.buffer), prepared.images);
+    assert.deepEqual(uploads.map(image => image.buffer), [...prepared.images, prepared.mask]);
     assert.equal(submissions.length, 1);
-    assert.deepEqual(submissions[0].input, { prompt: prepared.submittedPrompt, image_urls: ["https://fixture.invalid/1.png", "https://fixture.invalid/2.png"],
-      resolution, aspect_ratio: "auto", thinking_level: "high", num_images: 1, output_format: "png", limit_generations: true });
+    assert.deepEqual(submissions[0].input, { prompt: prepared.submittedPrompt, image_urls: ["https://fixture.invalid/1.png"], mask_url: "https://fixture.invalid/2.png",
+      resolution, aspect_ratio: "auto", thinking_level: "medium", num_images: 1, output_format: "png", limit_generations: true, sync_mode: false, background: "auto" });
   }
-  for (const invalid of [{ images: [] }, { resolution: "8K" }, { mask: data.selection }, { prompt: "x".repeat(50001) }]) {
+  for (const invalid of [{ images: [] }, { resolution: "16K" }, { prompt: "x".repeat(50001) }]) {
     await assert.rejects(generateFalImageEdit({ model, prompt: "Edit this", images: [data.source], ...invalid }, {
       uploadImage: () => assert.fail("Invalid request uploaded"), subscribe: () => assert.fail("Invalid request submitted")
     }));
@@ -112,25 +112,26 @@ async function editor(overrides = {}) {
 
 test("Nano Banana route deduplicates edits and records native output, selection, resolution and honest cost", async () => {
   const state = await editor(), requestId = randomUUID();
-  const response = await state.post({ requestId }, { selection: state.selection });
+  const response = await state.post({ requestId, model: "Nano Banana 2.1" }, { selection: state.selection });
   assert.equal(response.status, 200);
-  assert.deepEqual(await state.post({ requestId }, { selection: state.selection }), response);
+  assert.deepEqual(await state.post({ requestId, model: "Nano Banana 2.1" }, { selection: state.selection }), response);
   assert.equal(state.calls.length, 1); assert.equal(state.saves.length, 1);
   assert.equal(state.calls[0].resolution, "4K"); assert.equal(state.calls[0].quality, undefined);
-  assert.equal(state.calls[0].mask, null); assert.equal(state.calls[0].images.length, 2);
+  assert.ok(state.calls[0].mask); assert.equal(state.calls[0].images.length, 1);
+  assert.equal(state.calls[0].model, model);
   assert.equal(response.body.item.cost.amountUsd, null); assert.equal(response.body.item.cost.model, model);
   assert.equal(response.body.item.cost.endpoint, endpoint);
   assert.equal(response.body.item.width, 4); assert.equal(response.body.item.height, 2);
   assert.equal(state.saves[0].req.body.workflowPackagePath, "/fixture/project");
   assert.equal(state.histories[0].settings.maskedEdit, true);
   assert.equal(state.histories[0].settings.resolution, "4K");
-  assert.equal(state.histories[0].settings.thinkingLevel, "high");
+  assert.equal(state.histories[0].settings.thinkingLevel, "medium");
   assert.equal(state.histories[0].settings.quality, undefined);
   assert.equal((await state.post({ requestId, resolution: "1K" }, { selection: state.selection })).status, 409);
 });
 
 test("unsupported provider and invalid Nano Banana resolution fail before reading media", async () => {
-  for (const provider of ["krea", "atlas", ""]) {
+  for (const provider of ["atlas", ""]) {
     const state = await editor({ getProvider: () => provider });
     assert.equal((await state.post()).status, 400);
     assert.deepEqual(state.reads, []); assert.deepEqual(state.calls, []);
@@ -159,14 +160,15 @@ test("Nano Banana failures are cached and its captured Fal client cannot repeat 
 test("editor client checks the new capability before a paid POST and never replays an interrupted edit", async t => {
   let supported = false, posts = 0;
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    if (String(url).endsWith("/api/health")) return new Response(JSON.stringify({ routes: { imageEditingNanoBanana21: supported } }));
+    if (String(url).endsWith("/api/health")) return new Response(JSON.stringify({ routes: { nanoBanana3: supported, nanoBanana3Krea: supported } }));
     assert.equal(options.method, "POST"); posts++;
     throw new Error("Fixture lost response");
   });
-  const form = new FormData(); form.append("model", model);
+  const form = new FormData(); form.append("model", "Nano Banana 2.1");
   await assert.rejects(nodeApi.editImage(form), /Restart NewtNode/);
   assert.equal(posts, 0);
   supported = true;
   await assert.rejects(nodeApi.editImage(form), /not retried/);
   assert.equal(posts, 1);
+  assert.equal(form.get("model"), model);
 });

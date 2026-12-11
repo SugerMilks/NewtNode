@@ -19,7 +19,8 @@ let browser;
 try {
   await server.listen(); browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || "chrome" });
   const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } }), errors = [], unexpected = [], submitted = [], saved = [], exports = [], pickers = [];
-  let cancelPicker = true, loseExportResponse = false;
+  let cancelPicker = true, loseExportResponse = false, separationFailed = true;
+  const separationPolls = [];
   const exportPolls = new Map();
   page.on("pageerror", error => { errors.push(error.message); console.error(error.stack); });
   page.on("console", message => { if (message.type() === "error") console.error(message.text()); });
@@ -30,7 +31,7 @@ try {
     if (!url.pathname.startsWith("/api/")) return route.continue();
     const body = route.request().postDataJSON();
     const reply = data => route.fulfill({ contentType: "application/json", body: JSON.stringify(data) });
-    if (url.pathname === "/api/health") return reply({ routes: { imageLayers: true, imageLayersPsd: true, imageLayersRotation: true } });
+    if (url.pathname === "/api/health") return reply({ routes: { imageLayers: true, imageLayersPsd: true, imageLayersRotation: true, nanoBanana3Layers: true } });
     if (url.pathname === "/api/system/select-save-path") { pickers.push(body); return reply(cancelPicker ? { canceled: true } : { path: "/tmp/Artwork.psd" }); }
     if (url.pathname === "/api/node/image-layers-psd") {
       exports.push(body);
@@ -43,16 +44,26 @@ try {
       return reply(polls === 1 ? { requestId: id, status: "running" } : { requestId: id, status: "completed", result: { documentId: request.document.id, url: "/outputs/qa-artwork.psd", fileName: "Artwork.psd", savedFilePath: "/tmp/Artwork.psd" } });
     }
     if (url.pathname === "/api/node/image-layers") { submitted.push(body); return reply({ requestId: body.requestId, status: "running" }); }
-    if (url.pathname.startsWith("/api/node/image-layers/")) return reply({ status: "completed", document });
+    if (url.pathname.startsWith("/api/node/image-layers/")) {
+      separationPolls.push(url.search);
+      if (url.searchParams.get("resume") === "true") separationFailed = false;
+      return reply(separationFailed ? { status: "uncertain", error: "Completed layers could not be saved. Check the existing request." } : { status: "completed", document });
+    }
     if (url.pathname === "/api/node/image-layers-save") { saved.push(body); return reply({ document: { ...body.document, id: "edited", items: document.items } }); }
     unexpected.push(url.pathname); return route.abort();
   });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/test/browser/imageLayers.html`);
   await page.getByRole("button", { name: "Save / Reopen", exact: true }).waitFor({ timeout: 10000 });
   await page.locator("select").filter({ has: page.locator("option", { hasText: /^Layers$/ }) }).selectOption("Layers");
+  assert.equal(await page.getByLabel("Layers model", { exact: true }).inputValue(), "Nano Banana 3");
   await page.getByRole("button", { name: /^Separate Layers/ }).click();
+  await page.getByText("Completed layers could not be saved. Check the existing request.", { exact: true }).waitFor();
+  await page.waitForTimeout(2100);
+  assert.deepEqual(separationPolls, [""], "failed saves stop polling without silently retrying");
+  await page.getByRole("button", { name: "Check request", exact: true }).click();
   await page.getByRole("button", { name: "Edit Layers", exact: true }).waitFor();
-  assert.equal(submitted.length, 1); assert.equal(submitted[0].limit, 8);
+  assert.deepEqual(separationPolls, ["", "?resume=true"]);
+  assert.equal(submitted.length, 1); assert.equal(submitted[0].limit, 4); assert.equal(submitted[0].model, "Nano Banana 3"); assert.equal(submitted[0].resolution, "2k");
   const screenshotDir = await mkdtemp(path.join(tmpdir(), "newtnode-layers-browser-"));
   await page.screenshot({ path: path.join(screenshotDir, "node.png"), fullPage: true });
   const state = () => page.getByLabel("State", { exact: true }).textContent().then(JSON.parse);
@@ -71,20 +82,21 @@ try {
   const dialog = page.getByRole("dialog", { name: "Edit Layers" }); await dialog.waitFor();
   const adjustments = dialog.getByRole("button", { name: "Layer adjustments", exact: true });
   assert.equal(await adjustments.getAttribute("aria-expanded"), "false");
-  assert.equal(await page.getByLabel("Layer x", { exact: true }).isVisible(), false);
+  assert.equal(await page.getByLabel("Layer brightness", { exact: true }).isVisible(), false);
   await adjustments.click();
   await page.locator(".layers-properties-reveal").evaluate(async element => { for (const animation of element.getAnimations({ subtree: true })) await animation.finished; });
-  assert.ok(await page.getByLabel("Layer x", { exact: true }).isVisible());
+  assert.ok(await page.getByLabel("Layer brightness", { exact: true }).isVisible());
+  const geometry = key => page.locator('.layers-object[aria-label="Subject"]').evaluate((el, key) => parseFloat(el.style[{ x: "left", y: "top", width: "width", height: "height" }[key]]) / (parseFloat(el.closest(".layers-artboard").style.width) / 800), key);
   await page.getByRole("button", { name: "Hide Background", exact: true }).click();
   assert.equal(await page.locator(".layers-object").count(), 1);
   const rect = await page.locator(".layers-object").boundingBox();
   await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2); await page.mouse.down(); await page.mouse.move(rect.x + rect.width / 2 + 40, rect.y + rect.height / 2 + 20, { steps: 5 }); await page.mouse.up();
-  const x = page.getByLabel("Layer x", { exact: true }); assert.ok(Number(await x.inputValue()) > 300);
-  await dialog.focus(); await page.keyboard.press("Control+z"); assert.equal(await x.inputValue(), "300");
-  await page.keyboard.press("Control+Shift+z"); assert.ok(Number(await x.inputValue()) > 300);
+  assert.ok(await geometry("x") > 300);
+  await dialog.focus(); await page.keyboard.press("Control+z"); assert.ok(Math.abs(await geometry("x") - 300) < .01);
+  await page.keyboard.press("Control+Shift+z"); assert.ok(await geometry("x") > 300);
   const handle = await page.getByRole("button", { name: "Resize Subject", exact: true }).boundingBox();
   await page.mouse.move(handle.x + 6, handle.y + 6); await page.mouse.down(); await page.mouse.move(handle.x + 40, handle.y + 45, { steps: 5 }); await page.mouse.up();
-  assert.ok(Number(await page.getByLabel("Layer width", { exact: true }).inputValue()) > 200);
+  assert.ok(await geometry("width") > 200);
   await page.screenshot({ path: path.join(screenshotDir, "desktop.png") });
   await page.getByLabel("Name Subject", { exact: true }).fill("Foreground");
   const beforeExport = await outputs();

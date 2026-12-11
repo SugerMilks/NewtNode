@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { buildAudioRequest, estimateAudioCost } from "../../src/audioModel.js";
+import { resolveAudioSpeakers } from "../../src/audioSpeakers.js";
 import { createElevenLabsClient, elevenLabsRates } from "../elevenlabs.js";
 
 export function registerAudioModelRoutes(app, { getKey, readAudio, saveAudio, recordHistory, client = createElevenLabsClient(), getRates = elevenLabsRates }) {
@@ -24,30 +25,36 @@ export function registerAudioModelRoutes(app, { getKey, readAudio, saveAudio, re
     active += 1;
     let generated;
     try {
-      const data = req.body || {};
-      buildAudioRequest(data);
+      let data = req.body || {};
+      const voices = ["tts", "sts", "dialogue"].includes(data.audioMode) ? await voicesForKey(key) : [];
+      const resolved = resolveAudioSpeakers(data, voices);
+      data = resolved.data;
+      const spec = buildAudioRequest(data);
       let sourceAudio, durationSeconds;
       if (data.audioMode === "sts") {
         sourceAudio = await readAudio(data.sourceAudioUrl);
         durationSeconds = sourceAudio.durationSeconds;
       }
       let voice;
-      if (["tts", "sts"].includes(data.audioMode)) {
-        const voices = await voicesForKey(key);
-        voice = voices.find((item) => item.id === data.voiceId);
-        if (!voice) throw new Error("This voice is not available on the enabled ElevenLabs key. Refresh the voice list and choose a voice from that account.");
-        const state = voice.fineTuning?.[buildAudioRequest(data).modelId];
+      const voiceIds = data.audioMode === "dialogue" ? [...new Set(spec.body.inputs.map(input => input.voice_id))] : ["tts", "sts"].includes(data.audioMode) ? [data.voiceId] : [];
+      const usedVoices = voiceIds.map(id => voices.find(item => item.id === id));
+      for (const usedVoice of usedVoices) {
+        if (!usedVoice) throw new Error("This voice is not available on the enabled ElevenLabs key. Refresh the voice list and choose a voice from that account.");
+        const state = usedVoice.fineTuning?.[spec.modelId];
         if (state && state !== "fine_tuned") throw new Error("This voice is not ready for the selected model. Choose another voice or finish its setup in ElevenLabs.");
       }
+      if (data.audioMode !== "dialogue") voice = usedVoices[0];
+      const customVoiceRate = usedVoices.some(item => item.customRate === true);
       const rates = getRates();
-      generated = await client.generate({ data: { ...data, customVoiceRate: voice?.customRate === true }, key, sourceAudio, durationSeconds, rates });
+      generated = await client.generate({ data: { ...data, customVoiceRate }, key, sourceAudio, durationSeconds, rates });
       const output = await saveAudio(req, generated.buffer);
-      const cost = estimateAudioCost(data, { rates, durationSeconds: data.audioMode === "sts" ? durationSeconds : output.durationSeconds, customVoiceRate: voice?.customRate === true });
+      const cost = estimateAudioCost(data, { rates, durationSeconds: data.audioMode === "sts" ? durationSeconds : output.durationSeconds, customVoiceRate });
       const history = {
         id: randomUUID(), createdAt: new Date().toISOString(), mediaType: "audio", provider: "ElevenLabs",
         modelName: generated.modelId, endpoint: generated.endpoint, requestId: generated.requestId,
         mode: data.audioMode, prompt: data.audioMode === "sts" ? "" : data.prompt,
-        settings: { ...buildAudioRequest(data).body, outputFormat: data.outputFormat, voiceId: voice?.id, voiceName: voice?.name,
+        settings: { ...spec.body, outputFormat: data.outputFormat, voiceId: voice?.id, voiceName: voice?.name,
+          ...(resolved.speakers.length ? { speakers: resolved.speakers.map(({ name, voice }) => ({ name, voiceId: voice.id, voiceName: voice.name })) } : {}),
           sourceAudioUrl: data.audioMode === "sts" ? data.sourceAudioUrl : undefined, durationSeconds: output.durationSeconds,
           billedCharacters: generated.billedCharacters },
         project: { id: data.projectId || "node-workspace", name: data.projectName || data.workflowName || "Node workspace" },

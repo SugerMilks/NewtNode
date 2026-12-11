@@ -6,6 +6,7 @@ import { writeJsonAtomic } from "./json-store.js";
 import { sanitizeVectorSvg } from "./vector-svg.js";
 import { validateVectorRequest, vectorGenerationCost, ideogramVectorModel } from "../src/ideogramVector.js";
 import { isOpenAiVectorModel, openAiVectorEndpoint, openAiVectorProviderInput } from "../src/openAiVector.js";
+import { isNanoBananaVectorModel, nanoBananaVectorEndpoint, nanoBananaVectorProviderInput } from "../src/nanoBananaVector.js";
 
 export const ideogramVectorEndpoints = {
   generate: "ideogram/vector/text-to-vector",
@@ -38,8 +39,14 @@ export async function validateVectorImage(image, { mode = "generate" } = {}) {
   return { ...image, mimeType: `image/${metadata.format}`, fileName: image.fileName || `vector-reference.${metadata.format === "jpeg" ? "jpg" : metadata.format}` };
 }
 
-export async function renderVectorPreview(svgInput) {
-  const sanitized = sanitizeVectorSvg(svgInput);
+export async function renderVectorPreview(svgInput, options = {}) {
+  const { embeddedImages = [], ...sanitized } = sanitizeVectorSvg(svgInput, options);
+  for (const image of embeddedImages) {
+    const decoder = sharp(image, { limitInputPixels: 64000000, failOn: "error" });
+    const metadata = await decoder.metadata();
+    if ((metadata.pages || 1) > 1) throw fail("Animated embedded images are not supported in SVG artwork.", 422);
+    await decoder.resize(1, 1).raw().toBuffer();
+  }
   const { data: png, info } = await sharp(Buffer.from(sanitized.svg), { limitInputPixels: 64000000, density: 72, failOn: "error" })
     .resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true }).png().toBuffer({ resolveWithObject: true });
   return { ...sanitized, png, width: info.width, height: info.height, vectorWidth: sanitized.width, vectorHeight: sanitized.height };
@@ -91,13 +98,15 @@ export function createIdeogramVectorService({ directory, getKey, clientFor, read
   async function finish(job) {
     const model = job.request.model || ideogramVectorModel;
     if (!job.item) {
-      const artwork = await render(await readGenerated(job.remote.url));
+      const artwork = await render(await readGenerated(job.remote.url), { allowMixed: isNanoBananaVectorModel(model) });
+      if (artwork.warning) job.warning = artwork.warning;
       const output = await save(job.context, artwork);
       job.item = { ...output, type: "image", mimeType: "image/png", model, provider: "fal.ai", cost: job.cost,
         label: job.context.nodeTitle || model, sourceUrl: output.url,
         width: artwork.width, height: artwork.height, vectorWidth: artwork.vectorWidth, vectorHeight: artwork.vectorHeight,
         shapeCount: artwork.shapeCount, vectorMode: job.request.mode, vectorSettings: job.request,
-        ...(job.request.mode === "generate" ? { vectorQuality: job.request.quality } : { vectorizeMode: job.request.vectorizeMode, referenceSourceUrl: job.request.images[0].url }),
+        ...(isNanoBananaVectorModel(model) ? { vectorFormat: artwork.vectorFormat, rasterCount: artwork.rasterCount } : {}),
+        ...(job.request.mode === "generate" ? job.request.quality ? { vectorQuality: job.request.quality } : {} : { vectorizeMode: job.request.vectorizeMode, referenceSourceUrl: job.request.images[0].url }),
         ...(Number.isInteger(job.seed) ? { seed: job.seed } : {}) };
       await write(job);
     }
@@ -113,7 +122,7 @@ export function createIdeogramVectorService({ directory, getKey, clientFor, read
           localImage: job.item.url, localSvg: job.item.svgUrl, localThumbnail: job.item.thumbnailUrl,
           outputFileName: job.item.fileName, outputBytes: job.item.bytes, cost: job.cost });
         job.historyRecorded = true;
-      } catch { job.warning = "SVG and PNG saved, but this run could not be added to History."; }
+      } catch { job.warning = [job.warning, "SVG and PNG saved, but this run could not be added to History."].filter(Boolean).join(" "); }
     }
     job.status = "completed"; job.error = "";
     await write(job);
@@ -149,9 +158,10 @@ export function createIdeogramVectorService({ directory, getKey, clientFor, read
 
   function captureResult(job, result) {
     const data = result?.data || result;
-    const images = data?.images;
+    const images = isNanoBananaVectorModel(job.request.model) ? [data?.svg] : data?.images;
     if (!Array.isArray(images) || images.length !== 1 || typeof images[0]?.url !== "string" || !images[0].url)
       throw fail("Fal returned no single SVG result. Check Fal History before starting another vector.", 502);
+    if (isNanoBananaVectorModel(job.request.model) && images[0].content_type && images[0].content_type.split(";")[0].trim() !== "image/svg+xml") throw fail("Fal returned a non-SVG asset. The preview image will not be substituted for editable artwork.", 502);
     job.remote = { url: images[0].url };
     if (!isOpenAiVectorModel(job.request.model) && Number.isInteger(data.seed)) job.seed = data.seed;
     if (result.requestId || result.request_id) job.providerRequestId = result.requestId || result.request_id;
@@ -175,7 +185,8 @@ export function createIdeogramVectorService({ directory, getKey, clientFor, read
     try {
       const model = request.model || ideogramVectorModel;
       const openAi = isOpenAiVectorModel(model);
-      const endpoint = openAi ? openAiVectorEndpoint(model) : ideogramVectorEndpoints[request.mode];
+      const nano = isNanoBananaVectorModel(model);
+      const endpoint = nano ? nanoBananaVectorEndpoint : openAi ? openAiVectorEndpoint(model) : ideogramVectorEndpoints[request.mode];
       const client = clientFor(key, endpoint, model);
       // Every reference is validated before the first file can leave this computer.
       const images = await Promise.all(request.images.map(async image => validateVectorImage(await readSource(image.url, request.mode), request)));
@@ -187,7 +198,7 @@ export function createIdeogramVectorService({ directory, getKey, clientFor, read
       await write(job);
       let enqueueWrite = Promise.resolve();
       try {
-        const result = await subscribe(endpoint, { input: openAi ? openAiVectorProviderInput(request) : ideogramVectorProviderInput(request, imageUrls), logs: true,
+        const result = await subscribe(endpoint, { input: nano ? nanoBananaVectorProviderInput(request, imageUrls) : openAi ? openAiVectorProviderInput(request) : ideogramVectorProviderInput(request, imageUrls), logs: true,
           onEnqueue: providerRequestId => {
             if (typeof providerRequestId === "string" && providerRequestId) {
               job.providerRequestId = providerRequestId;

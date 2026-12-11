@@ -84,6 +84,8 @@ async function raster(fileName, width = 64, height = 32, format = "png") {
 test("all supported image models preserve exact routes, ordered native references and result metadata", async (t) => {
   const contracts = [
     ["OpenAI Image 2", "openai/gpt-image-2"],
+    ["OpenAI Image 2.6 Sunburst", "openai/gpt-image-2.6-sunburst"],
+    ["OpenAI Image 2.6 Flare", "openai/gpt-image-2.6-flare"],
     ["Nano Banana Pro", "google/nano-banana-pro"],
   ];
   for (const [model, id] of contracts) for (const count of [0, 1, 2]) {
@@ -96,7 +98,7 @@ test("all supported image models preserve exact routes, ordered native reference
     assert.equal(body.model, `${id}/${mode}`);
     assert.equal(body.prompt, result.submittedPrompt);
     assert.equal(body.output_format, "png");
-    assert.equal(body.enable_sync_mode, false);
+    assert.equal(body.enable_sync_mode, model.includes("2.6") ? undefined : false);
     assert.deepEqual(body.images ?? (body.image ? [body.image] : []), images.map((image) => url(image.fileName)));
     for (const [index, call] of h.client.upload.mock.calls.entries()) assert.equal(call.arguments[0], images[index]);
     assert.equal(h.readLocalAsset.mock.callCount(), 0);
@@ -113,36 +115,49 @@ test("all supported image models preserve exact routes, ordered native reference
   }
 });
 
-test("unpublished Sunburst/Flare routes stop before any reference or mask upload", async (t) => {
+test("Sunburst/Flare retain maximum quality, planning, alpha masks and protected source pixels", async (t) => {
   const base = await raster("cu-base.png");
   const wardrobe = await raster("wardrobe.png", 32, 64);
   const mask = await raster("mask.png");
   for (const model of ["OpenAI Image 2.6 Sunburst", "OpenAI Image 2.6 Flare"]) {
-    for (const quality of ["high", "xhigh", "max"]) {
+    for (const quality of ["auto", "high", "xhigh", "max"]) {
       const h = setup(t);
-      await assert.rejects(h.media.image({ model, prompt, imageInputs: [base, wardrobe], editMaskInput: mask,
-        resolution: "4K", aspectRatio: "16:9", quality, background: "transparent" }, key), /Unsupported Atlas image model/);
-      noTransfers(h);
+      const result = await h.media.image({ model, prompt, imageInputs: [base, wardrobe], editMaskInput: mask,
+        resolution: "4K", aspectRatio: "16:9", quality, planningEffort: "low", background: "transparent" }, key);
+      const input = submitted(h);
+      assert.equal(input.quality, quality); assert.equal(input.complexity, "low");
+      assert.equal(result.planningEffort, "low"); assert.equal(input.background, "transparent");
+      assert.deepEqual(input.images, [url(base.fileName), url(wardrobe.fileName)]);
+      assert.equal(input.mask, url("edit-mask.png")); assert.equal(input.mask_url, undefined);
+      const uploadedMask = h.client.upload.mock.calls[2].arguments[0];
+      assert.equal(result.maskedEdit.source, base.buffer);
+      assert.equal(result.maskedEdit.mask, uploadedMask.buffer);
+      const alpha = await sharp(uploadedMask.buffer).extractChannel(3).raw().toBuffer();
+      assert.ok(alpha.every(value => value === 128), "Atlas receives alpha, not Fal's opaque grayscale mask");
+      assert.equal(result.cost.endpoint, input.model); assert.equal(result.cost.amountUsd, null);
     }
   }
 });
 
-test("invalid mask geometry, non-PNG masks and corrupt bytes fail before any upload", async (t) => {
+test("invalid mask geometry and corrupt bytes fail before any upload", async (t) => {
   const base = await raster("base.png");
   const invalidMasks = [
     await raster("wide.png", 65, 32), await raster("tall.png", 64, 33),
-    await raster("wrong-format.png", 64, 32, "jpeg"), asset("corrupt.png")
+    asset("corrupt.png")
   ];
   for (const editMaskInput of invalidMasks) {
     const h = setup(t);
     await assert.rejects(h.media.image({ model: "OpenAI Image 2.6 Sunburst", prompt, imageInputs: [base], editMaskInput }, key),
-      /Unsupported Atlas image model/i);
+      /dimensions|unsupported image format/i);
     noTransfers(h);
   }
   const h = setup(t);
   await assert.rejects(h.media.image({ model: "OpenAI Image 2.6 Sunburst", prompt,
-    imageInputs: [asset("corrupt-base.png")], editMaskInput: await raster("mask.png") }, key), /Unsupported Atlas image model/i);
+    imageInputs: [asset("corrupt-base.png")], editMaskInput: await raster("mask.png") }, key), /unsupported image format/i);
   noTransfers(h);
+  const noBase = setup(t);
+  await assert.rejects(noBase.media.image({ model: "OpenAI Image 2.6 Flare", prompt, editMaskInput: await raster("mask.png") }, key), /reference image/);
+  noTransfers(noBase);
 });
 
 test("explicit OpenAI size is preserved and invalid explicit size is never defaulted", async (t) => {
@@ -291,7 +306,7 @@ test("video preflight rejects every per-type cap, H3 total cap and invalid route
   invalid.push(
     { model: "MiniMax H3", images: localRefs(9), videos: localRefs(3, "mp4"), audios: localRefs(1, "wav") },
     { model: "MiniMax H3", resolution: "480P" }, { model: "Seedance 2.5", duration: 31 },
-    { model: "Seedance 2.0", duration: 16 }, { model: "Seedance 2.5", resolution: "4K" },
+    { model: "Seedance 2.0", duration: 16 }, { model: "Seedance 2.5", resolution: "8K" },
     { model: "Seedance 2.0", audios: localRefs(1, "wav") }, { model: "MiniMax H3", audios: localRefs(1, "wav") },
     { model: "Seedance 2.5", prompt: "[Image2] moves", images: localRefs(1) },
     { model: "Kling O3 Pro", startImage: "/uploads/start.png" }, { model: "Kling O3 4K" }

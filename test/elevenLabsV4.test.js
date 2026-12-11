@@ -15,7 +15,7 @@ import { registerAudioModelRoutes } from "../server/routes/audioModel.js";
 
 const settings = (patch = {}) => ({ ...audioModelDefaults, ttsModel: "eleven_v4", voiceId: "voice1", prompt: "[whispering] We made it.\n[laughing] Finally!", ...patch });
 
-test("v4 is TTS-only, preserves saved choices and does not change creation defaults", () => {
+test("v4 speech choices preserve saved settings and do not change creation defaults", () => {
   assert.equal(audioModels.tts.find(model => model.id === "eleven_v4").maxCharacters, 10000);
   for (const mode of ["sts", "sfx", "music"]) assert(!audioModels[mode].some(model => model.id === "eleven_v4"));
   assert.equal(audioModelDefaults.ttsModel, "eleven_multilingual_v2");

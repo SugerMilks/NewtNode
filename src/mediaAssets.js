@@ -15,7 +15,7 @@ export function isLocalThumbnailUrl(value) {
   if (typeof value !== "string") return false;
   const clean = value.split("?")[0].split("#")[0];
   return /(?:^|\/)thumbnails\//i.test(clean)
-    || /-preview(?:-\d+)?\.jpe?g$/i.test(clean);
+    || /-preview(?:-\d+)?\.(?:jpe?g|webp)$/i.test(clean);
 }
 
 export function isLocalDraggableMediaUrl(value) {
@@ -43,8 +43,6 @@ export function previewImageUrl(itemOrUrl, thumbnailUrl = "") {
       || item?.thumbnailPublicPath
       || ""
   ).trim();
-  if (explicitThumbnail) return explicitThumbnail;
-
   const sourceUrl = String(
     item?.url
       || item?.localUrl
@@ -52,14 +50,15 @@ export function previewImageUrl(itemOrUrl, thumbnailUrl = "") {
       || itemOrUrl
       || ""
   ).trim();
-  if (!sourceUrl || isLocalThumbnailUrl(sourceUrl)) return sourceUrl;
-
   const cleanPath = sourceUrl.split("?")[0].split("#")[0];
-  const isLocalImage = outputMediaTypeForUrl(cleanPath, "") === "image"
+  const isLocalImage = !isLocalThumbnailUrl(sourceUrl) && outputMediaTypeForUrl(cleanPath, "") === "image"
     && (
       isLocalDraggableMediaUrl(cleanPath)
       || cleanPath.startsWith("/storyboard/")
     );
+  const flattenedThumbnail = isLocalImage && /\.(?:png|webp|gif)$/i.test(cleanPath)
+    && /\.jpe?g(?:[?#]|$)/i.test(explicitThumbnail);
+  if (explicitThumbnail && !flattenedThumbnail) return explicitThumbnail;
   if (!isLocalImage) return sourceUrl;
 
   return `/api/media-thumbnail?url=${encodeURIComponent(sourceUrl)}`;

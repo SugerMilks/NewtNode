@@ -152,7 +152,7 @@ export function EditorNodeBody({ node, config, sources = [], workflowContext = {
         if (state.status !== "complete" || !state.result?.url) {
           setError(state.error || "Export did not complete."); onUpdate(node.id, { editorExportJob: null, status: "error", error: state.error || "Export did not complete." }); return;
         }
-        const data = latest.current.node.data, result = { ...state.result, label: job.frame == null ? `${data.title || "Editor"} export` : `Still ${editorTimecode(job.frame, job.fps)}` };
+        const data = latest.current.node.data, result = { ...state.result, label: job.frame == null ? `${data.title || "Video Editor"} export` : `Still ${editorTimecode(job.frame, job.fps)}` };
         if (job.frame == null) {
           setSavedExportPath(state.savedFilePath || "");
           const items = appendResultItems(data.resultItems || [], [result], "video");
@@ -190,11 +190,11 @@ export function EditorNodeBody({ node, config, sources = [], workflowContext = {
       let exportFilePath;
       if (frame == null) {
         setChoosingExport(true);
-        exportFilePath = await chooseExportPath({ title: node.data.title || "Editor", workflowContext: latest.current.workflowContext });
+        exportFilePath = await chooseExportPath({ title: node.data.title || "Video Editor", workflowContext: latest.current.workflowContext });
         if (!mounted.current || !exportFilePath) return;
         setSavedExportPath("");
       }
-      const result = await api.render({ ...latest.current.workflowContext, nodeId: node.id, nodeTitle: node.data.title || "Editor", requestId, timeline: state, frame, ...(exportFilePath ? { exportFilePath } : {}) });
+      const result = await api.render({ ...latest.current.workflowContext, nodeId: node.id, nodeTitle: node.data.title || "Video Editor", requestId, timeline: state, frame, ...(exportFilePath ? { exportFilePath } : {}) });
       if (!mounted.current) return;
       onUpdate(node.id, { editorExportJob: { id: result.id, frame, fps: state.fps, timeline: state }, status: "running", error: "" });
     } catch (failure) { if (mounted.current) setError(failure.message); }
@@ -544,7 +544,7 @@ export function EditorNodeBody({ node, config, sources = [], workflowContext = {
     finally { importingRef.current = false; if (mounted.current) { setImporting(false); setRetry(v => v + 1); } }
   }
   const portProps = { node, onConnectStart, onDisconnectInput, connectedPortKeys };
-  return <div ref={root} className="node-body editor-node-body" tabIndex={0} data-editor-timeline="true" aria-label="Editor timeline"
+  return <div ref={root} className="node-body editor-node-body" tabIndex={0} data-editor-timeline="true" aria-label="Video Editor timeline"
     onPointerDown={handleBodyPointerDown} onKeyDown={keyDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={cancelTransitionResize}
     onCopy={event => copyClips(event)} onCut={event => copyClips(event, true)} onPaste={pasteClips}
     onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
@@ -698,6 +698,6 @@ export function EditorNodeBody({ node, config, sources = [], workflowContext = {
         </>;
       })()}
     </div>}
-    <button className="preview-resize-handle editor-resize-handle" aria-label="Resize Editor width" title="Resize Editor width" onPointerDown={beginResize} />
+    <button className="preview-resize-handle editor-resize-handle" aria-label="Resize Video Editor width" title="Resize Video Editor width" onPointerDown={beginResize} />
   </div>;
 }

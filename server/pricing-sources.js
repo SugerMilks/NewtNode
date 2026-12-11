@@ -6,12 +6,13 @@ export const OPENAI_PRICING_URL = "https://developers.openai.com/api/docs/pricin
 export const GOOGLE_PRICING_URL = "https://ai.google.dev/gemini-api/docs/pricing";
 
 export const kreaPricingModels = [
-  ["/generate/image/google/nano-banana-2.1", ["resolution"]],
   ["/generate/image/google/nano-banana-pro", ["resolution"]],
   ["/generate/video/bytedance/seedance-2", ["resolution", "hasVideoReference", "duration"]],
   ["/generate/video/bytedance/seedance-2-5", ["resolution", "hasVideoReference", "duration"]],
   ["/generate/video/kling/kling-3.0", ["mode", "generateAudio", "duration"]],
   ["/generate/video/kling/kling-4", ["duration", "resolution"]],
+  ["/generate/video/alibaba/happywan", ["duration", "resolution"]],
+  ["/generate/video/alibaba/happywan-prime", ["duration", "resolution"]],
   ["/generate/video/minimax/hailuo-3", ["billableSeconds", "referenceImageCount"]],
   ["/generate/image/openai/gpt-image-2", null],
   ["/generate/image/openai/gpt-image-2.6-sunburst", null],
@@ -52,7 +53,8 @@ export function parseKreaPricing(schema) {
         points: pricing.price_points?.map((point) => ({ amount: point.amount, dimensions: point.dimensions })) };
       if (entry.points?.some((point) => Object.keys(point.dimensions || {}).sort().join() !== [...dimensions].sort().join())) throw new Error("Pricing dimensions changed; review required.");
       for (const point of entry.points || []) for (const [key, value] of Object.entries(point.dimensions)) {
-        if (["duration", "billableSeconds", "referenceImageCount"].includes(key) && (!Number.isInteger(value) || value < 0 || value > 30)) throw new Error("Numeric billing dimensions changed; review required.");
+        const maxValue = key === "duration" && /^\/generate\/video\/alibaba\/happywan(?:-prime)?$/.test(endpoint) ? 45 : 30;
+        if (["duration", "billableSeconds", "referenceImageCount"].includes(key) && (!Number.isInteger(value) || value < 0 || value > maxValue)) throw new Error("Numeric billing dimensions changed; review required.");
         if (["hasVideoReference", "generateAudio"].includes(key) && typeof value !== "boolean") throw new Error("Audio/reference billing dimensions changed; review required.");
         if (["resolution", "resolutionTier", "mode"].includes(key) && (typeof value !== "string" || value.length > 40)) throw new Error("Invalid pricing dimension.");
       }
@@ -68,7 +70,7 @@ export function parseOpenAiPricing(markdown) {
   const table = tokens[heading + 1]?.type === "table" ? tokens[heading + 1] : tokens.slice(heading + 1).find((token) => token.type !== "space");
   const headers = ["Model", ...["Short", "Long"].flatMap((context) => ["input", "cached input", "cache writes", "output"].map((metric) => `${context} context ${metric}`))];
   if (table?.type !== "table" || JSON.stringify(table.header.map((cell) => cell.text)) !== JSON.stringify(headers)) throw new Error("OpenAI pricing columns changed; review required.");
-  const results = ["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-6-sol", "gpt-6-astra"].map((model) => {
+  const results = ["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-6-sol", "gpt-6.2-sol", "gpt-6-astra"].map((model) => {
     const rows = table.rows.filter((row) => row[0].text === model);
     const result = { id: `openai:${model}`, label: model, source: OPENAI_PRICING_URL };
     if (rows.length !== 1) return { ...result, issue: "Model missing from Standard price table." };

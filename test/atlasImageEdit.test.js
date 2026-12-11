@@ -256,7 +256,20 @@ test("Studio keeps falAvailable compatibility but explicit provider availability
   assert.equal(enabled(state.render({ falAvailable: false, provider: "atlas" })), false);
 });
 
-test("NodeEditor Studio wiring preserves Fal > Krea > Atlas precedence and requires a real enabled key", () => {
+test("Studio enables Nano Banana 3 on Krea without enabling other masked-edit models", t => {
+  const state = studio(t, { provider: "krea" });
+  const select = model => elements(state.render()).find(element => element.props["aria-label"] === "Edit model").props.onChange({ target: { value: model } });
+  const enabled = tree => !elements(tree).find(element => element.type === "button" && element.props.className === "ies-primary").props.disabled;
+  for (const model of ["Nano Banana 3", "Ideogram 4.5", "OpenAI Image 2.6 Sunburst"]) {
+    select(model);
+    assert.equal(enabled(state.render()), model === "Nano Banana 3");
+  }
+  select("Nano Banana 3");
+  assert.equal(enabled(state.render({ provider: "atlas" })), false);
+  assert.equal(enabled(state.render({ provider: "fal" })), true);
+});
+
+test("NodeEditor Prompt Edit wiring preserves Fal > Krea > Atlas precedence and requires a real enabled key", () => {
   const source = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
   const refresh = source.match(/\.then\(\(settings\) => \{([\s\S]*?setImageEditProvider[\s\S]*?)\n      \}\)/)?.[1];
   assert.ok(refresh);
@@ -264,8 +277,9 @@ test("NodeEditor Studio wiring preserves Fal > Krea > Atlas precedence and requi
   const cases = [
     [{}, ""],
     [{ falKeyConfigured: true, kreaApiKeyConfigured: true, atlasApiKeyConfigured: true }, "fal"],
-    [{ falKeyConfigured: true, kreaApiKeyConfigured: true, atlasApiKeyConfigured: true, providerPreferences: { fal: false } }, ""],
-    [{ kreaApiKeyConfigured: true, atlasApiKeyConfigured: true }, ""],
+    [{ falKeyConfigured: true, kreaApiKeyConfigured: true, atlasApiKeyConfigured: true, providerPreferences: { fal: false } }, "krea"],
+    [{ kreaApiKeyConfigured: true, atlasApiKeyConfigured: true }, "krea"],
+    [{ providerPreferences: { fal: false, krea: true } }, ""],
     [{ kreaApiKeyConfigured: true, atlasApiKeyConfigured: true, providerPreferences: { krea: false } }, "atlas"],
     [{ atlasApiKeyConfigured: true }, "atlas"],
     [{ falKeyConfigured: true, atlasApiKeyConfigured: true, providerPreferences: { fal: false, atlas: false } }, ""],
@@ -277,8 +291,8 @@ test("NodeEditor Studio wiring preserves Fal > Krea > Atlas precedence and requi
     assert.equal(selected, expected);
     assert.equal(globalProvider, generationProviderFromSettings(settings));
   }
-  select({}, true, generationProviderFromSettings, () => assert.fail("Cancelled refresh changed provider"), () => assert.fail("Cancelled refresh changed Studio"));
+  select({}, true, generationProviderFromSettings, () => assert.fail("Cancelled refresh changed provider"), () => assert.fail("Cancelled refresh changed Prompt Edit"));
   assert.match(source, /imageEditProvider=\{imageEditProvider\}/);
   const media = readFileSync(new URL("../src/components/MediaViews.jsx", import.meta.url), "utf8");
-  assert.match(media, /<LazyImageEditStudio[^>]*falAvailable=\{falAvailable\} provider=\{imageEditProvider\}/);
+  assert.match(media, /<LazyQuickImageEdit\b[^>]*provider=\{imageEditProvider \?\? \(falAvailable \? "fal" : ""\)\}/);
 });

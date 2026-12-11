@@ -1,0 +1,7 @@
+Choose Audio Model mode: Text to Speech for one voice, Text to Dialogue for conversations, Speech to Speech for recordings, or Sound Effects/Music. Use the current catalog, not tutorial rankings. Start with defaults and sparse supported performance cues; preserve approved spoken words.
+
+For dialogue, use a Text node per turn. Node names can match available account voices, not create them. Check assignments/turn order; resolve missing/ambiguous matches manually. Different voices need Text to Dialogue, not Multilingual Text to Speech alone. Tutorial personal voices may be unavailable.
+
+Character Voice Reference Only OFF uses the recording as dialogue; ON uses its likeness with words from the video/Director prompt. Use a clear, permitted single-speaker sample and named speakers. Do not repeat sample words or noise in reference-only mode. Selected audio travels through the Character output, without a separate audio wire. Verify active sheet/voice, supported Seedance reference-to-video, Generate Audio enabled and no Start/End Frames. Time actual lines, not sample length. Similarity/lip sync are not guaranteed.
+
+Newt cannot configure/run Audio Model, upload/select Character voices or toggle Voice Reference Only. Prepare supported text/connections and hand off those controls. Check actual playback for words, speakers, timing and clipping; captions/frames cannot prove sound quality. Preserve approved recordings; budget regeneration separately.

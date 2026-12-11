@@ -8,7 +8,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { openAiImage26Models } from "../src/openAiImage26.js";
 import { ideogramImageEditModel, ideogramImageEditQualityOptions } from "../src/ideogramImageEdit.js";
-import { nanoBanana21ModelName, nanoBanana21ResolutionOptions } from "../src/nanoBanana21.js";
+import { nanoBanana3ModelName, nanoBanana3EditResolutions } from "../src/nanoBanana3.js";
 
 // Exercise controls and multipart construction with fake hooks/canvases. No provider calls.
 const source = readFileSync(new URL("../src/components/ImageEditStudio.jsx", import.meta.url), "utf8");
@@ -27,6 +27,24 @@ function elements(node) {
 const find = (tree, label) => elements(tree).find((element) => element.props["aria-label"] === label || element.props.label === label);
 const options = (select) => React.Children.toArray(select.props.children).map((option) => option.props.value);
 const generateButton = (tree) => elements(tree).find((element) => element.type === "button" && element.props.className === "ies-primary");
+
+test("Edit Image starts with a 0.5 brush, keeps other method defaults, and retains user size changes", t => {
+  const state = studio(t);
+  const tree = state.render();
+  assert.equal(find(tree, "Brush size").props.value, 0.5);
+  assert.equal(find(tree, "Brush size").props.step, "0.1");
+  assert.ok(elements(tree).some(element => element.type === "output" && element.props.children === "0.5"));
+  for (const method of ["sketch", "remove", "edit"]) {
+    state.change("Edit method", method);
+    assert.equal(find(state.render(), "Brush size").props.value, method === "edit" ? 0.5 : 6);
+  }
+  state.change("Brush size", "2.5");
+  for (const method of ["sketch", "remove", "edit"]) {
+    state.change("Edit method", method);
+    assert.equal(find(state.render(), "Brush size").props.value, 2.5);
+  }
+  assert.equal(state.requests.length, 0);
+});
 
 function studio(t, initialProps = {}) {
   const states = [], refs = [], requests = [];
@@ -74,18 +92,19 @@ function studio(t, initialProps = {}) {
   return { render, change, resize, paint, requests, generate: () => generateButton(render()).props.onClick() };
 }
 
-test("Image Edit defaults to Ideogram, High quality and Regular precision, with Nano Banana and Sunburst available", (t) => {
+test("Image Edit defaults to Nano Banana 3 at 2K, with Ideogram and Sunburst still available", (t) => {
   const state = studio(t);
   const tree = state.render();
-  assert.equal(find(tree, "Edit model").props.value, ideogramImageEditModel);
-  assert.deepEqual(options(find(tree, "Edit model")), [ideogramImageEditModel, nanoBanana21ModelName, openAiImage26Models.sunburst]);
-  assert.equal(find(tree, "Edit quality").props.value, "high");
-  assert.deepEqual(options(find(tree, "Edit quality")), ideogramImageEditQualityOptions);
-  assert.equal(find(tree, "Edit precision").props.value, "regular");
-  assert.equal(find(tree, "Edit prompt").props.maxLength, 10000);
+  assert.equal(find(tree, "Edit model").props.value, nanoBanana3ModelName);
+  assert.deepEqual(options(find(tree, "Edit model")), [ideogramImageEditModel, nanoBanana3ModelName, openAiImage26Models.sunburst]);
+  assert.equal(find(tree, "Edit resolution").props.value, "2K");
+  assert.deepEqual(options(find(tree, "Edit resolution")), nanoBanana3EditResolutions);
+  assert.equal(find(tree, "Edit quality"), undefined);
+  assert.equal(find(tree, "Edit precision"), undefined);
+  assert.equal(find(tree, "Edit prompt").props.maxLength, 16000);
   const sketchMethod = React.Children.toArray(find(tree, "Edit method").props.children).find(option => option.props.value === "sketch");
   assert.equal(sketchMethod.props.children, "Generate from Sketch");
-  assert.match(renderToStaticMarkup(tree), /Ideogram 4.5 <span>Fal<\/span>/);
+  assert.match(renderToStaticMarkup(tree), /Nano Banana 3 <span>Fal<\/span>/);
 });
 
 test("one shared Method control stays in the title bar for every method and result review", async t => {
@@ -135,9 +154,12 @@ test("model switching updates controls without discarding the prompt, drawing or
 test("both models submit explicit model and quality, while precision is Ideogram-only", async (t) => {
   const state = studio(t);
   state.change("Edit model", openAiImage26Models.sunburst);
+  state.change("Edit quality", "max");
+  state.change("Edit planning effort", "low");
   await state.generate();
   assert.equal(state.requests[0].get("model"), openAiImage26Models.sunburst);
-  assert.equal(state.requests[0].get("quality"), "high");
+  assert.equal(state.requests[0].get("quality"), "max");
+  assert.equal(state.requests[0].get("planningEffort"), "low");
   assert.equal(state.requests[0].get("editPrecision"), null);
   state.change("Edit version", "-1");
   state.paint();
@@ -149,6 +171,7 @@ test("both models submit explicit model and quality, while precision is Ideogram
   assert.equal(form.get("model"), ideogramImageEditModel);
   assert.equal(form.get("quality"), "medium");
   assert.equal(form.get("editPrecision"), "high");
+  assert.equal(form.get("planningEffort"), null);
   assert.equal(form.get("sourceUrl"), "/uploads/source.png");
   assert.equal(form.get("projectId"), "test-project");
   assert.equal(form.get("nodeId"), "source");
@@ -197,17 +220,17 @@ test("Nano Banana uses resolution controls and retains drawing, selections and p
   state.paint();
   find(state.render(), "Selection layer").props.onClick();
   state.paint();
-  state.change("Edit model", nanoBanana21ModelName);
+  state.change("Edit model", nanoBanana3ModelName);
   const tree = state.render();
   assert.equal(find(tree, "Edit resolution").props.value, "2K");
-  assert.deepEqual(options(find(tree, "Edit resolution")), nanoBanana21ResolutionOptions);
+  assert.deepEqual(options(find(tree, "Edit resolution")), nanoBanana3EditResolutions);
   assert.equal(find(tree, "Edit quality"), undefined);
   assert.equal(find(tree, "Edit precision"), undefined);
   assert.equal(find(tree, "Undo stroke").props.disabled, false);
   state.change("Edit resolution", "4K");
   await state.generate();
   const form = state.requests[0];
-  assert.equal(form.get("model"), nanoBanana21ModelName);
+  assert.equal(form.get("model"), nanoBanana3ModelName);
   assert.equal(form.get("resolution"), "4K");
   assert.equal(form.get("quality"), null);
   assert.equal(form.get("editPrecision"), null);
@@ -218,19 +241,20 @@ test("Nano Banana uses resolution controls and retains drawing, selections and p
   state.change("Edit model", ideogramImageEditModel);
   assert.equal(find(state.render(), "Edit quality").props.value, "high");
   assert.equal(find(state.render(), "Undo stroke").props.disabled, false);
-  state.change("Edit model", nanoBanana21ModelName);
+  state.change("Edit model", nanoBanana3ModelName);
   assert.equal(find(state.render(), "Edit resolution").props.value, "4K");
 });
 
-test("Nano Banana editing requires Fal without silent provider or model fallback", async (t) => {
+test("Nano Banana editing requires Fal or Krea without silent provider or model fallback", async (t) => {
   const state = studio(t);
-  state.change("Edit model", nanoBanana21ModelName);
-  for (const provider of ["atlas", "krea", ""]) {
+  state.change("Edit model", nanoBanana3ModelName);
+  for (const provider of ["atlas", ""]) {
     assert.equal(generateButton(state.render({ provider })).props.disabled, true);
     await state.generate();
   }
   assert.equal(state.requests.length, 0);
   assert.equal(generateButton(state.render({ provider: "fal" })).props.disabled, false);
+  assert.equal(generateButton(state.render({ provider: "krea" })).props.disabled, false);
 });
 
 test("Generate from Sketch hides selection, arrow and shape tools and switches back to a usable drawing tool", t => {

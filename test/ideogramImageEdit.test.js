@@ -6,10 +6,30 @@ import sharp from "sharp";
 import { ideogramImageEditModel as model, ideogramImageEditEndpoint, buildIdeogramImageEditFalRequest, ideogramImageEditCost,
   ideogramImageEditQualityOptions, ideogramImageEditPrecisionOptions } from "../src/ideogramImageEdit.js";
 import { openAiImage26Models } from "../src/openAiImage26.js";
-import { nanoBanana21ModelName, nanoBanana21FalEditEndpoint } from "../src/nanoBanana21.js";
+import { nanoBanana3ModelName, nanoBanana3FalEditEndpoint } from "../src/nanoBanana3.js";
 import { imageEditSize, buildImageEditPrompt } from "../src/imageEdit.js";
 import { prepareImageEdit, finishImageEdit, generateFalImageEdit, createIdeogramImageEditClient } from "../server/image-edit.js";
 import { registerImageEditRoutes } from "../server/routes/imageEdit.js";
+import { generateKreaNanoBanana3Edit } from "../server/nano-banana-3-krea.js";
+
+test("server wiring captures one Krea key for Nano Banana 3 uploads and submission", async () => {
+  const source = readFileSync(new URL("../server/index.js", import.meta.url), "utf8");
+  const start = source.indexOf("  generate: async", source.indexOf("registerImageEditRoutes(app"));
+  const body = source.slice(start + "  generate: ".length, source.indexOf(",\n  save:", start));
+  const process = { env: { KREA_API_KEY: "fixture-initial-key" } }, keys = [];
+  const dependencies = { process, generateKreaNanoBanana3Edit, isNanoBanana3Model: value => value === "Nano Banana 3",
+    httpError: (status, message) => Object.assign(new Error(message), { status }),
+    uploadAssetBufferToKrea: async (image, key) => { keys.push(key); process.env.KREA_API_KEY = "fixture-changed-key"; return `https://fixture.invalid/${image.fileName}`; },
+    runKreaGeneration: async request => { keys.push(request.apiKey); return { requestId: "fixture", job: {} }; },
+    extractKreaJobResultUrl: () => "https://fixture.invalid/result.png"
+  };
+  const generate = new Function(...Object.keys(dependencies), `return (${body});`)(...Object.values(dependencies));
+  await generate({ provider: "krea", model: "Nano Banana 3", prompt: "Change", images: [Buffer.from("source")], mask: Buffer.from("mask") });
+  assert.deepEqual(keys, Array(3).fill("fixture-initial-key"));
+  process.env.KREA_API_KEY = "";
+  await assert.rejects(generate({ provider: "krea", model: "Nano Banana 3", prompt: "Change", images: [Buffer.from("source")] }), /Enable Krea/);
+  assert.equal(keys.length, 3);
+});
 
 const solid = (width, height, background) => sharp({ create: { width, height, channels: 4, background } }).png().toBuffer();
 const rgba = (buffer) => sharp(buffer).ensureAlpha().raw().toBuffer();
@@ -149,7 +169,8 @@ test("Fal transport rejects invalid Ideogram requests before any upload and pres
   const state = transport();
   await generateFalImageEdit({ model: openAiImage26Models.sunburst, prompt: "Change", quality: "max", size: "1024x1024", images: [Buffer.from("source")], mask: Buffer.from("mask") }, state.dependencies);
   assert.equal(state.submissions[0].endpoint, "openai/gpt-image-2.6/sunburst/edit");
-  assert.equal(state.submissions[0].options.input.quality, "high");
+  assert.equal(state.submissions[0].options.input.quality, "max");
+  assert.equal(state.submissions[0].options.input.reasoning_effort, "high");
   assert.deepEqual(state.submissions[0].options.input.image_size, { width: 1024, height: 1024 });
   assert.deepEqual(state.submissions[0].options.input.image_urls, ["https://fixture.invalid/0.png"]);
 });
@@ -196,6 +217,38 @@ test("Ideogram route retains source geometry, workflow persistence, unknown cost
   assert.deepEqual(after.subarray(0, 24), before.subarray(0, 24));
 });
 
+test("Krea Nano Banana 3 editor preserves selection alpha, history, and duplicate request protection", async () => {
+  const uploads = [], submissions = [];
+  const state = await editor({ getProvider: () => "krea", generate: request => generateKreaNanoBanana3Edit(request, {
+    uploadImage: async image => { uploads.push(image); return `https://fixture.invalid/${image.fileName}`; },
+    run: async request => { submissions.push(request); return { requestId: "fixture", job: {} }; }, resultUrl: () => "https://fixture.invalid/result.png"
+  }) });
+  const selection = await selectionFromAlpha([0,0,0,0,0,0,0,255,128,0,0,0], 6, 2);
+  const request = { model: "Nano Banana 3", requestId: randomUUID(), preserveAlpha: "true", thinkingLevel: "high", resolution: "4K" };
+  const result = await state.post(request, { selection });
+  assert.equal(result.status, 200, result.body?.error);
+  await state.post(request, { selection });
+  assert.equal(submissions.length, 1); assert.equal(uploads.length, 2); assert.equal(state.saves.length, 1);
+  assert.equal(submissions[0].input.thinking_level, "high"); assert.equal(submissions[0].input.resolution, "4K");
+  assert.equal(state.histories[0].provider, "Krea"); assert.equal(state.histories[0].cost.amountUsd, null);
+  assert.match(state.histories[0].endpoint, /nano-banana-3/); assert.match(state.histories[0].cost.pricingSource, /krea/);
+  const before = await rgba(state.source), after = await rgba(state.saves[0].buffer);
+  assert.deepEqual(after.subarray(0, 28), before.subarray(0, 28));
+  for (let i = 3; i < after.length; i += 4) assert.equal(after[i], before[i]);
+  assert.equal(result.body.item.preserveAlpha, true);
+  const bad = await state.post({ ...request, requestId: randomUUID(), resolution: "8K" });
+  assert.equal(bad.status, 400); assert.equal(submissions.length, 1);
+});
+
+test("Krea edit History never borrows Fal pricing when the adapter omits cost", async () => {
+  const state = await editor({ getProvider: () => "krea", generate: async () => ({ provider: "Krea", endpoint: "/generate/image/google/nano-banana-3", remoteImage: { url: "fixture-result" } }) });
+  const result = await state.post({ model: "Nano Banana 3", resolution: "1K", thinkingLevel: "minimal" });
+  assert.equal(result.status, 200, result.body?.error);
+  const cost = state.histories[0].cost;
+  assert.equal(cost.amountUsd, null); assert.match(cost.pricingSource, /krea/); assert.doesNotMatch(cost.pricingBasis, /Fal/);
+  assert.equal(cost.resolution, "1K"); assert.equal(cost.thinkingLevel, "minimal");
+});
+
 test("Ideogram route rejects unsupported provider and invalid fields before reading or uploading assets", async () => {
   for (const provider of ["", "atlas", "krea", undefined]) {
     const state = await editor({ getProvider: () => provider });
@@ -232,17 +285,18 @@ test("Ideogram failures stay cached and saved output survives a History failure"
 });
 
 
-for (const editModel of [model, nanoBanana21ModelName]) test(`server wiring captures one ${editModel} key for uploads, submission and charge lookup`, async () => {
+for (const editModel of [model, nanoBanana3ModelName]) test(`server wiring captures one ${editModel} key for uploads, submission and charge lookup`, async () => {
   const source = readFileSync(new URL("../server/index.js", import.meta.url), "utf8");
   const start = source.indexOf("  generate: async (", source.indexOf("registerImageEditRoutes(app, {"));
   const body = source.slice(start + "  generate: ".length, source.indexOf(",\n  save:", start));
   const process = { env: { FAL_KEY: "fixture-initial-key" } };
   const client = { fixture: true }, observed = [];
-  const dependencies = { process, ideogramImageEditModel: model, nanoBanana21ModelName, nanoBanana21FalEditEndpoint, fal: {}, atlasMedia: {}, generateFalImageEdit,
+  const dependencies = { process, ideogramImageEditModel: model, nanoBanana3FalEditEndpoint, fal: {}, atlasMedia: {}, generateFalImageEdit,
+    isNanoBanana3Model: value => value === nanoBanana3ModelName,
     httpError: (status, message) => Object.assign(new Error(message), { status }),
     createIdeogramImageEditClient: (key) => { observed.push(["client", key]); return client; },
     createSingleSubmissionFalClient: ({ credentials, endpoint, model: selected }) => {
-      assert.equal(endpoint, nanoBanana21FalEditEndpoint); assert.equal(selected, nanoBanana21ModelName);
+      assert.equal(endpoint, nanoBanana3FalEditEndpoint); assert.equal(selected, editModel);
       observed.push(["client", credentials]); return client;
     },
     uploadImageInputToFal: async (_image, _index, uploadClient) => { observed.push(["upload", uploadClient]); process.env.FAL_KEY = "fixture-changed-key"; return "https://fixture.invalid/source.png"; },

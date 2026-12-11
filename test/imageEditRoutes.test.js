@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import sharp from "sharp";
 import { registerImageEditRoutes } from "../server/routes/imageEdit.js";
+import { applyLayerAdjustments } from "../server/image-layer-adjustments.js";
+import { raster } from "../server/image-layers.js";
 
 async function withEditor(run, overrides = {}) {
   const source = await sharp({ create: { width: 64, height: 96, channels: 4, background: "#123456" } }).png().toBuffer();
@@ -48,6 +50,19 @@ test("duplicate edit submissions share one paid generation and reject changed pa
   assert.equal(calls.length, 1); assert.equal(saves.length, 1);
   assert.equal((await post({ requestId, prompt: "Different request" })).status, 409);
   assert.equal(calls.length, 1);
+}));
+
+test("Sunburst edits and layer edits retain all quality tiers and planning settings in History", () => withEditor(async ({ post, calls, histories }) => {
+  for (const quality of ["auto", "low", "medium", "high", "xhigh", "max"]) for (const preserveAlpha of ["false", "true"]) {
+    const response = await post({ quality, planningEffort: "low", preserveAlpha });
+    assert.equal(response.status, 200);
+    assert.equal(calls.at(-1).quality, quality); assert.equal(calls.at(-1).planningEffort, "low");
+    assert.equal(histories.at(-1).settings.quality, quality); assert.equal(histories.at(-1).settings.planningEffort, "low");
+    assert.equal(histories.at(-1).cost.amountUsd, null);
+  }
+  const count = calls.length;
+  assert.equal((await post({ planningEffort: "max" })).status, 400);
+  assert.equal(calls.length, count);
 }));
 
 test("invalid prompts, quality, layers and missing masks never reach the provider", () => withEditor(async ({ post, source, calls }) => {
@@ -103,4 +118,38 @@ test("invalid layer edit modes and transparency flags never generate", () => wit
   for (const changes of [{ preserveAlpha: "yes" }, { preserveAlpha: "true", mode: "remove" }, { preserveAlpha: "true", blank: "true" }])
     assert.equal((await post(changes)).status, 400);
   assert.equal(calls.length, 0);
+}));
+
+test("layer edits submit the adjusted appearance once, retain its receipt and reject invalid appearance before generation", () => withEditor(async ({ post, source, calls, histories }) => {
+  const appearance = { width: 128, height: 192, adjustments: { hue: 30, levels: 20, brightness: 10 } };
+  const requestId = randomUUID(), request = { requestId, preserveAlpha: "true", sourceAppearance: JSON.stringify(appearance) };
+  const response = await post(request); assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).item.sourceAppearance, appearance);
+  assert.deepEqual(histories[0].settings.sourceAppearance, appearance);
+  const expected = await applyLayerAdjustments(await raster(source), appearance);
+  assert.deepEqual(await sharp(calls[0].images[0]).raw().toBuffer(), await sharp(expected.buffer).raw().toBuffer());
+  assert.equal((await post(request)).status, 200); assert.equal(calls.length, 1);
+  assert.equal((await post({ ...request, sourceAppearance: JSON.stringify({ ...appearance, adjustments: { brightness: 11 } }) })).status, 409);
+  for (const changes of [
+    { preserveAlpha: "false", sourceAppearance: JSON.stringify(appearance) },
+    { sourceAppearance: "{" }, { sourceAppearance: "null" },
+    { sourceAppearance: JSON.stringify({ ...appearance, adjustments: { blur: 31 } }) },
+    { sourceAppearance: JSON.stringify({ ...appearance, width: 9000 }) }
+  ]) assert.equal((await post({ preserveAlpha: "true", ...changes })).status, 400);
+  assert.equal(calls.length, 1);
+}));
+
+test("unified layer methods retain method metadata, alpha and deduplication", () => withEditor(async ({ post, source, calls, histories }) => {
+  for (const mode of ["sketch", "remove"]) {
+    const requestId = randomUUID(), changes = { mode, prompt: "", preserveAlpha: "true", requestId };
+    const marks = { [mode === "sketch" ? "drawing" : "selection"]: source };
+    const response = await post(changes, marks); assert.equal(response.status, 200);
+    const { item } = await response.json();
+    assert.equal(item.preserveAlpha, true); assert.equal(item.alphaUrl, item.url); assert.equal(item.editMethod, mode);
+    assert.equal(item.width, 64); assert.equal(item.height, 96);
+    assert.equal(histories.at(-1).settings.editMethod, mode);
+    assert.equal((await post(changes, marks)).status, 200);
+    assert.equal((await post({ ...changes, mode: "edit", prompt: "Different" }, marks)).status, 409);
+  }
+  assert.equal(calls.length, 2);
 }));

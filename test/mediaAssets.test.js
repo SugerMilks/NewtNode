@@ -54,15 +54,37 @@ test("local canvas images use the runtime thumbnail endpoint", () => {
   );
 });
 
-test("existing thumbnails and remote images are preserved", () => {
+test("older JPEG previews of alpha-capable local images are refreshed without changing saved data", () => {
+  for (const extension of ["png", "webp", "gif"]) {
+    const item = { url: `/outputs/Test/full-resolution.${extension}`, thumbnailUrl: "/outputs/Test/thumbnails/full-resolution-preview.jpg" };
+    assert.equal(previewImageUrl(item), `/api/media-thumbnail?url=${encodeURIComponent(item.url)}`);
+    assert.equal(item.thumbnailUrl, "/outputs/Test/thumbnails/full-resolution-preview.jpg");
+  }
+  assert.equal(previewImageUrl("/workflow-assets/project/inputs/image.png", "/workflow-assets/project/thumbnails/old.jpg?v=2"),
+    "/api/media-thumbnail?url=%2Fworkflow-assets%2Fproject%2Finputs%2Fimage.png");
+});
+
+test("alpha-capable thumbnails, opaque JPEG thumbnails and remote images are preserved", () => {
   assert.equal(
     previewImageUrl({
       url: "/outputs/Test/full-resolution.png",
-      thumbnailUrl: "/outputs/Test/thumbnails/full-resolution-preview.jpg"
+      thumbnailUrl: "/outputs/Test/thumbnails/full-resolution-preview.webp"
     }),
-    "/outputs/Test/thumbnails/full-resolution-preview.jpg"
+    "/outputs/Test/thumbnails/full-resolution-preview.webp"
   );
+  assert.equal(previewImageUrl("/uploads/photo.jpg", "/uploads/photo-preview.jpg"), "/uploads/photo-preview.jpg");
+  assert.equal(previewImageUrl("https://example.com/image.png", "https://example.com/thumb.jpg"), "https://example.com/thumb.jpg");
+  assert.equal(previewImageUrl({ thumbnailUrl: "/outputs/thumbnails/only.jpg" }), "/outputs/thumbnails/only.jpg");
   assert.equal(previewImageUrl("https://example.com/image.png"), "https://example.com/image.png");
+});
+
+test("WebP thumbnails cannot replace the original alpha image in drag or download data", () => {
+  const preview = "/outputs/Test/image-preview.webp";
+  assert.equal(isLocalThumbnailUrl(`${preview}?v=1`), true);
+  assert.equal(isLocalDraggableMediaUrl(preview), false);
+  assert.equal(fullResolutionOutputItem({ type: "image", url: preview }), null);
+  assert.equal(fullResolutionImageUrl({ url: preview }), "");
+  assert.equal(fullResolutionOutputItem({ type: "image", url: preview, fullResolutionUrl: "/uploads/original.png" }).url, "/uploads/original.png");
 });
 
 test("Preview image sources always resolve to full-resolution media", () => {

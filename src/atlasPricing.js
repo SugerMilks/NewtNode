@@ -9,14 +9,16 @@ const imageRatios = ["1:1", "3:2", "2:3", "3:4", "4:3", "4:5", "5:4", "9:16", "1
 const imageModels = {
   [seedream55ModelName]: seedream55AtlasBase,
   "Nano Banana Pro": "google/nano-banana-pro",
-  "OpenAI Image 2": "openai/gpt-image-2"
+  "OpenAI Image 2": "openai/gpt-image-2",
+  "OpenAI Image 2.6 Sunburst": "openai/gpt-image-2.6-sunburst",
+  "OpenAI Image 2.6 Flare": "openai/gpt-image-2.6-flare"
 };
 const videoModels = { "Seedance 2.0": "bytedance/seedance-2.0", "Seedance 2.5": "bytedance/seedance-2.5", "MiniMax H3": "minimax/h3" };
 const routeAliases = { t2i: "text-to-image", i2i: "edit", t2v: "text-to-video", i2v: "image-to-video", r2v: "reference-to-video" };
 
 // Published standard-column estimates, not fixed quotes or final token charges.
 // Only these native-resolution tiers without reference video were verified.
-export const atlasSeedanceEstimateRates = Object.freeze({ "480p": 0.17464005, "720p": 0.37557, "1080p": 0.739205699895 });
+export const atlasSeedanceEstimateRates = Object.freeze({ "480p": 0.17464005, "720p": 0.37557, "1080p": 0.92953575, "4k": 1.53162140625 });
 export const atlasSeedanceEstimateEndpoints = ["text-to-video", "image-to-video", "reference-to-video"].map(route => `bytedance/seedance-2.5/${route}`);
 export function atlasSeedanceEstimateEntry(rates = atlasSeedanceEstimateRates) {
   return { currency: "USD", unit: "request", source: ATLAS_PRICING_URL, priceKind: "standard-estimate", rulesVersion: 1,
@@ -24,8 +26,8 @@ export function atlasSeedanceEstimateEntry(rates = atlasSeedanceEstimateRates) {
       amount: round(rate * (i + 4)), dimensions: { resolution, duration: i + 4, hasVideoReference: false }
     }))) };
 }
-const bundledSeedanceEstimates = { version: 1, revision: "atlas-seedance-estimates-2026-09-11", entries: Object.fromEntries(
-  atlasSeedanceEstimateEndpoints.map(endpoint => [`atlas:${endpoint}`, { ...atlasSeedanceEstimateEntry(), checkedAt: "2026-09-11" }])) };
+const bundledSeedanceEstimates = { version: 1, revision: "atlas-seedance-estimates-2026-11-23", entries: Object.fromEntries(
+  atlasSeedanceEstimateEndpoints.map(endpoint => [`atlas:${endpoint}`, { ...atlasSeedanceEstimateEntry(), checkedAt: "2026-11-23" }])) };
 
 // Only these standard routes have sufficiently explicit, non-token billing rules.
 export const atlasPricingSpecs = Object.fromEntries([
@@ -41,7 +43,7 @@ export const atlasPricingSpecs = Object.fromEntries([
 export const atlasPricingEndpoints = [
   ...["text-to-image", "edit"].map(route => `${seedream55AtlasBase}/${route}`),
   ...Object.keys(atlasPricingSpecs),
-  ...["2", "2.5-sunburst", "2.5-flare"].flatMap((version) => ["text-to-image", "edit"].map((route) => `openai/gpt-image-${version}/${route}`)),
+  ...["2", "2.5-sunburst", "2.5-flare", "2.6-sunburst", "2.6-flare"].flatMap((version) => ["text-to-image", "edit"].map((route) => `openai/gpt-image-${version}/${route}`)),
   ...["2.0", "2.5"].flatMap((version) => ["text-to-video", "image-to-video", "reference-to-video"].map((route) => `bytedance/seedance-${version}/${route}`))
 ];
 

@@ -21,7 +21,7 @@ export function completeEditorStillCapture(nodes, editorId, jobId, result, optio
   const occupied = options.occupied || nodes.filter(node => node.canvasId === editor.canvasId).map(node => estimatedNodeRect(node));
   const position = nonOverlappingPosition({ width: 380, height: 400 }, { x: rect.right + 80, y: editor.y }, occupied);
   const imageNode = { id: createNodeId("image"), type: "image", canvasId: editor.canvasId, ...position, data: {
-    ...options.imageData, title: `${editor.data.title || "Editor"} - ${still.label || "Still"}`,
+    ...options.imageData, title: `${editor.data.title || "Video Editor"} - ${still.label || "Still"}`,
     fileName: still.fileName, storedFileName: "", mimeType: still.mimeType, mediaType: "image", resultType: "image",
     resultUrl: still.url, thumbnailUrl: still.thumbnailUrl || "", resultItems: [still], selectedResultIndex: 0,
     status: "complete", error: ""

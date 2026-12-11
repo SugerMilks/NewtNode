@@ -16,7 +16,8 @@ import { filmDirectorApproachDirective, filmDirectorApproachOptions, normalizeFi
 import { filmDirectorAudioModeOptions, normalizeFilmDirectorAudioMode } from "./filmDirectorAudio.js";
 import {
   filmDirectorVideoModelOptions,
-  normalizeFilmDirectorVideoModel
+  normalizeFilmDirectorVideoModel,
+  validateFilmDirectorModelSettings
 } from "./filmDirectorVideoModels.js";
 
 export const filmDirectorRevisionHistoryLimit = 25;
@@ -102,10 +103,11 @@ export function buildFilmDirectorRevisionPrompt({
     filmDirectorStyleDirectionDirective(approach),
     `The approach is ${normalizeFilmDirectorApproach(approach)}. Preserve it unless the user explicitly requests a different approach. approach must be one of ${filmDirectorApproachOptions.map((option) => option.value).join(", ")}. If explicitly changed, update dependent style, camera and CUT language to match the new approach, replacing the previous approach's conflicting guidance while preserving story and assets.`,
     `Alternative approach guidance, only when explicitly requested:\n${filmDirectorApproachOptions.filter((option) => option.value !== normalizeFilmDirectorApproach(approach)).map((option) => option.value === "cinematic" ? filmDirectorStyleDirectionDirective() : filmDirectorApproachDirective(option.value)).join("\n")}`,
-    "Music Video requires an available connected music file and an audio-reference-capable video model (Seedance 2.0, Seedance 2.5 or MiniMax H3). Montage may optionally use a connected music file with the same supported models. Never claim to hear a track from its name or invent lyrics. When Music Video is explicitly requested or Montage has an active connected track, set audioMode to full; the connected soundtrack supersedes Production Sound and Silent. For other approaches ignore connected music. Otherwise preserve the selected audio policy.",
+    "Music Video requires an available connected music file and an audio-reference-capable video model (Seedance 2.0, Seedance 2.5, MiniMax H3, HappyWan or HappyWan Prime). Montage may optionally use a connected music file with the same supported models. Never claim to hear a track from its name or invent lyrics. When Music Video is explicitly requested or Montage has an active connected track, set audioMode to full; the connected soundtrack supersedes Production Sound and Silent. For other approaches ignore connected music. Otherwise preserve the selected audio policy.",
     "Scene name, video model, duration, resolution, aspect ratio, and audio mode may change only when the user explicitly requests them. If duration changes, rebalance pacing and CUT count for the new duration.",
     `videoModel must be one of ${filmDirectorVideoModelOptions.join(", ")}. Otherwise preserve the current video model.`,
     `durationSeconds must be one of ${filmDirectorDurationPromptList()}. Otherwise preserve the current duration.`,
+    "Only HappyWan and HappyWan Prime support the extended 2-45 second duration range. Other models retain the 4-30 second planning range. HappyWan resolutions are 480p, 720p and 1080p only; never request 4K for these models.",
     `resolution must be one of ${filmDirectorResolutionOptions.join(", ")}. Otherwise preserve the current resolution.`,
     `aspectRatio must be one of ${filmDirectorAspectRatioPromptList()}. Otherwise preserve the current aspect ratio.`,
     `audioMode must be one of ${filmDirectorAudioModeOptions.map((option) => option.value).join(", ")}. Otherwise preserve the current audio mode.`,
@@ -187,6 +189,7 @@ export function filmDirectorRevisionStatePatch(current = {}, result = {}) {
   const nextDuration = normalizeFilmDirectorDuration(result.durationSeconds, currentDuration);
   const nextVideoModel = normalizeFilmDirectorVideoModel(result.videoModel, current.skillVideoModel || "");
   const nextResolution = normalizeFilmDirectorResolution(result.resolution, current.skillResolution || "720p");
+  validateFilmDirectorModelSettings({ videoModel: nextVideoModel, durationSeconds: nextDuration, resolution: nextResolution });
   const nextAspectRatio = normalizeFilmDirectorAspectRatio(result.aspectRatio, current.skillAspectRatio || "16:9");
   const nextAudioMode = normalizeFilmDirectorAudioMode(result.audioMode, current.skillDirectorAudioMode || "production");
   const nextApproach = normalizeFilmDirectorApproach(result.approach, normalizeFilmDirectorApproach(current.skillApproach));

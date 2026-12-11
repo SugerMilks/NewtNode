@@ -6,7 +6,7 @@ export function secureVectorAssetResponse(req, res, next) {
   let pathname = req.path;
   try { pathname = decodeURIComponent(pathname); } catch { /* Static serving will reject malformed paths. */ }
   if (/\.svg$/i.test(pathname)) {
-    res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'none'; sandbox");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'none'; sandbox");
     res.setHeader("X-Content-Type-Options", "nosniff");
   }
   next();

@@ -1,7 +1,8 @@
 import { isSeedance25Model, seedance25ReferenceLimits } from "./seedance25.js";
+import { isHappyWanModel } from "./happyWan.js";
 
 export const characterDialoguePrompt = "Use the provided dialogue audio file for the character and make sure the dialogue is seamlessly and realistically integrated into the scene with professional mixing techniques.";
-export const characterVoiceReferenceHelp = "The selected audio travels with the Character output to Director and supported video models; no separate audio connection is needed. Off: use the recording as dialogue. On: Seedance uses the recording as a guide to this character's voice, while the video or Director prompt supplies the words. Use a clear, single-speaker sample you have permission to use. Voice similarity is not guaranteed.";
+export const characterVoiceReferenceHelp = "The selected audio travels with the Character output to Director and supported video models; no separate audio connection is needed. Off: use the recording as dialogue. On: Seedance or HappyWan uses the recording as a guide to this character's voice, while the video or Director prompt supplies the words. Use a clear, single-speaker sample you have permission to use. Voice similarity is not guaranteed.";
 
 export function characterVoicePromptForSource(source, audioIndex, imageTag = "") {
   if (!Number.isInteger(audioIndex) || audioIndex < 1) return "";
@@ -41,14 +42,14 @@ export function directCharacterVoiceReferencePrompts(incoming, audioUrls) {
 export function validateCharacterVoiceReferences({ inputs = [], model, audioUrls, generateAudio, startFrames, endFrames, usesMusic }) {
   // Music Video intentionally owns all audio; preserve that existing policy.
   if (!inputs.length || usesMusic) return;
-  if (!/^Seedance 2(?:\.0|\.5)?(?: Fast)?$/i.test(String(model || "").trim())) {
-    throw new Error("Character Voice Reference Only requires Seedance 2 or 2.5. Choose Seedance or turn off Voice Reference Only on the connected Character node.");
+  if (!isHappyWanModel(model) && !/^Seedance 2(?:\.0|\.5)?(?: Fast)?$/i.test(String(model || "").trim())) {
+    throw new Error("Character Voice Reference Only requires Seedance 2 or 2.5, or HappyWan. Choose a supported model or turn off Voice Reference Only on the connected Character node.");
   }
   if (!generateAudio) throw new Error("Turn on Generate Audio (or enable audio in Director) to use Character Voice Reference Only.");
   if (startFrames.length || endFrames.length) {
     throw new Error("Character voice references need reference-to-video. Move Start/End Frame images to Reference Images so the voice is not ignored.");
   }
-  const limit = isSeedance25Model(model) ? seedance25ReferenceLimits.audio : 3;
+  const limit = isHappyWanModel(model) ? 10 : isSeedance25Model(model) ? seedance25ReferenceLimits.audio : 3;
   if (inputs.some(({ url }) => !audioUrls.includes(url)) || audioUrls.length > limit) {
     throw new Error(`Character voice references must be included in Reference Audio, with no more than ${limit} total audio files. No generation has been submitted.`);
   }

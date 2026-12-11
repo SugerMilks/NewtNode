@@ -37,6 +37,20 @@ test("Atlas account estimates scale batches, cache, coalesce and expire without 
   assert.equal((await f.service.quote(options)).amountUsd, null); assert.equal(f.calls.length, 3);
 });
 
+test("HappyWan Atlas quotes are allowed only for the six verified generation endpoints", async t => {
+  const f = fixture(t);
+  for (const variant of ["happywan", "happywan-prime"]) for (const route of ["text", "image", "reference"]) {
+    const input = { model: `alibaba/${variant}/${route}-to-video`, prompt: "Price estimate", duration: 45, resolution: "1080p" };
+    assert.equal((await f.service.atlasInput(input, "key")).amountUsd, 0.11);
+    assert.deepEqual(JSON.parse(f.calls.at(-1).init.body), input);
+  }
+  assert.equal(await f.service.atlasInput({ model: "alibaba/happywan/video-edit" }, "key"), null);
+  assert.equal(f.calls.length, 6);
+  const quote = await f.service.quote({ kind: "video", provider: "atlas", model: "HappyWan Prime", duration: "45 seconds", resolution: "1080p", batchCount: 2 });
+  assert.equal(quote.amountUsd, 0.22);
+  assert.equal(JSON.parse(f.calls.at(-1).init.body).model, "alibaba/happywan-prime/text-to-video");
+});
+
 test("display estimates never fabricate reference uploads or fixed token-image prices", async t => {
   const f = fixture(t);
   for (const options of [

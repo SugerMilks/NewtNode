@@ -25,6 +25,15 @@ test("export destinations accept MP4 names but reject relative and other file ty
   for (const invalid of [null, "", "../file.mp4", `${base}.txt`, `${base}\n.mp4`]) assert.throws(() => normalizeEditorExportPath(invalid));
 });
 
+test("unnamed sequence exports default to Video Editor", async () => {
+  for (const options of [{}, { title: "" }, { title: "   " }]) {
+    await chooseEditorExportPath(options, async request => {
+      assert.equal(request.defaultName, "Video Editor.mp4");
+      return { response: { ok: true }, data: { canceled: true } };
+    });
+  }
+});
+
 test("chosen exports are atomic, preserve managed media, and protect sources and changed destinations", async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "editor-save-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

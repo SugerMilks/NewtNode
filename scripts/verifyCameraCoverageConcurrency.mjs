@@ -87,7 +87,7 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
   await button("Finish latest refinement").click();
   await page.waitForFunction(() => JSON.parse(document.querySelector('output[aria-label="State"]').textContent).coverageShotJobs.length === 2);
   await assertSpinners(2);
-  assert.equal((await state()).coverageShots.at(-2).versions.at(-1).model, "Nano Banana 2.1", "capture keeps its snapshotted refinement model");
+  assert.equal((await state()).coverageShots.at(-2).versions.at(-1).model, "Nano Banana 3", "capture keeps its snapshotted refinement model");
   await page.getByRole("checkbox", { name: "Hold jobs", exact: true }).uncheck();
   await check(upscaleJob);
   await assertSpinners(1);

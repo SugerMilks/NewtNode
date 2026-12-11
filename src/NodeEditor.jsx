@@ -19,6 +19,10 @@ import { cameraCoverageDefaults, normalizeCameraCoverageData, selectCoverageVers
   reframeToolSelectionPatch, reframeUtilityTransition } from "./cameraCoverage.js";
 import { vectorDefaults, normalizeVectorData } from "./ideogramVector.js";
 import { isLayersNode, normalizeLayersData } from "./imageLayers.js";
+import { imageEditorDefaults, normalizeImageEditorData, imageEditorOutput, remapImageEditorBindings } from "./imageEditor.js";
+import { imageEditorImageNode } from "./imageEditorExport.js";
+import { useImageEditorThumbnailDrag, hasImageEditorThumbnailDrag, isImageEditorCanvasDropTarget } from "./useImageEditorThumbnailDrag.js";
+const ImageEditorNodeBody = React.lazy(() => import("./components/ImageEditorNodeBody.jsx").then(module => ({ default: module.ImageEditorNodeBody })));
 const ImageLayersNodeBody = React.lazy(() => import("./components/ImageLayersNodeBody.jsx").then(module => ({ default: module.ImageLayersNodeBody })));
 import { isOpenAiVectorModel, openAiVectorReferenceNotice } from "./openAiVector.js";
 const VectorNodeBody = React.lazy(() => import("./components/VectorNodeBody.jsx").then(module => ({ default: module.VectorNodeBody })));
@@ -33,6 +37,7 @@ import { normalizeOutputData, connectedOutputSources } from "./outputNode.js";
 const OutputNodeBody = React.lazy(() => import("./components/OutputNodeBody.jsx").then(module => ({ default: module.OutputNodeBody })));
 import { AudioModelNodeBody } from "./components/AudioModelNodeBody.jsx";
 import { audioInputEnabled, audioModelDefaults, normalizeAudioModelData } from "./audioModel.js";
+import { connectedAudioSpeechInputs } from "./audioSpeakers.js";
 import { runAudioModelGeneration } from "./nodeRunners/audioModels.js";
 import { applyCurveToImageData, applyImageAdjustmentsToCanvas } from "./imageAdjustments.js";
 import { MyNewtNodeBody } from "./components/MyNewtNodeBody.jsx";
@@ -44,7 +49,7 @@ import { NewtLearningControls } from "./components/NewtLearningControls.jsx";
 import "./components/newtLearning.css";
 const NewtLearningDialog = React.lazy(() => import("./components/NewtLearningDialog.jsx"));
 import { buildMyNewtLocalWorkflow } from "./myNewt/localActions.js";
-import { myNewtFavoriteCreationPatch } from "./myNewt/favoriteModels.js";
+import { myNewtFavoriteCreationPatch, applyMyNewtPresetModelChoices } from "./myNewt/favoriteModels.js";
 import { buildMyNewtDuplicateGraph } from "./myNewt/localCopies.js";
 import { useNewtPresets } from "./myNewt/useNewtPresets.js";
 import { bindNewtPresetInputs, buildNewtPresetGraph, instantiateNewtPreset, newtPresetOffset } from "./myNewt/presets.js";
@@ -57,6 +62,7 @@ import { pauseEditorPlayback, editorPlayback } from "./editorPlayback.js";
 import { keepSingleMyNewt, myNewtDefaults, myNewtFields, myNewtRunStages, validateMyNewtPatch } from "./myNewt/contract.js";
 import {
   Aperture,
+  MessageSquareText,
   Box,
   Camera,
   ChevronDown,
@@ -125,7 +131,7 @@ import {
   useNewtNodeImageFallback,
   useNewtNodeVideoFallback
 } from "./components/MediaViews.jsx";
-import { MediaAssetNodeBody, PlainTextNodeBody, SkillDirectorNodeBody, TextModelNodeBody } from "./components/NodeBodies.jsx";
+import { MediaAssetNodeBody, PlainTextNodeBody, SkillDirectorNodeBody } from "./components/NodeBodies.jsx";
 import { NodeRow, OutputPortRow, PortHandle } from "./components/NodePorts.jsx";
 import { StyleCollage } from "./components/StyleCollage.jsx";
 import LibraryLookPreview from "./components/LibraryLookPreview.jsx";
@@ -218,7 +224,7 @@ import { nonHumanCharacterBasePrompt, nonHumanCharacterIdentityPrompt, nonHumanC
 import { characterDialoguePrompt, characterVoicePromptForSource, characterVoiceReferenceHelp, characterVoiceReferenceInputs, directCharacterVoiceReferencePrompts } from "./characterVoice.js";
 import { characterAutoWardrobeId, characterAutoWardrobePrompt, characterWardrobesForGeneration, isAutoCharacterWardrobe } from "./characterAutoWardrobe.js";
 import { normalizeOpenAiImage2Quality, openAiImage2Quality, openAiImage2QualityOptions } from "./openAiImage2.js";
-import { isOpenAiImage26Model, openAiImage26Variant, normalizeOpenAiImage26Quality, normalizeOpenAiImage26Background, openAiImage26Qualities, openAiImage26BackgroundOptions, openAiImage26KreaAspectRatios, openAiImage26KreaResolutionOptions, openAiImage26KreaSelection, migrateOpenAiImageModel, migrateOpenAiImageSettings } from "./openAiImage26.js";
+import { isOpenAiImage26Model, openAiImage26Variant, normalizeOpenAiImage26Quality, normalizeOpenAiImage26Background, openAiImage26Qualities, openAiImage26PlanningOptions, normalizeOpenAiImage26Planning, openAiImage26BackgroundOptions, openAiImage26KreaAspectRatios, openAiImage26KreaResolutionOptions, openAiImage26KreaSelection, migrateOpenAiImageModel, migrateOpenAiImageSettings } from "./openAiImage26.js";
 import { isCoverageNode, isUtilityCoverageModel, coverageMethods, coveragePreviewItems, coverageShotsForMethod, normalizeCoverageMethod } from "./coveragePresets.js";
 import { migrateRetiredNode } from "./retiredNodes.js";
 import {
@@ -240,6 +246,7 @@ import {
   imageModelNames,
   imageModelOptions,
   creativeImageDefaultModel,
+  coverageImageDefaultModel,
   coverageModelOptions,
   storyboardImageDefaultModel,
   storyboardImageModelOptions,
@@ -289,20 +296,20 @@ import {
   wanVaceResolutionOptions,
   wanVaceSamplerOptions
 } from "./modelOptions.js";
-import { isSeedance25Model } from "./seedance25.js";
-import { selectedSeedanceDraft, supportsSeedanceDraft, seedanceDraftProviderName, seedanceDraftHint } from "./seedanceDraft.js";
+import { isSeedance25Model, seedance25Krea4kHint } from "./seedance25.js";
+import { selectedSeedanceDraft, supportsSeedanceDraft, seedanceDraftProviderName, seedanceDraftHint, seedanceDraftCompletionResolutions, seedanceDraftResolutionLabel, seedanceFinishedResult, seedanceDraftExpiresAt, seedanceDraftLifetimeDays } from "./seedanceDraft.js";
 import { finishSeedanceDraft } from "./nodeRunners/seedanceDraft.js";
 import { supportsAtlasVideoModel } from "./atlasVideos.js";
 import { isKling4Model, kling4DurationOptions, kling4ResolutionOptions, kling4AspectRatioOptions } from "./kling4.js";
+import { isHappyWanModel, happyWanDurationOptions, happyWanResolutionOptions, happyWanAspectRatioOptions } from "./happyWan.js";
 import {
   isMiniMaxH3Model,
   minimaxH3AspectRatioOptions,
   minimaxH3DurationOptions,
   minimaxH3ResolutionOptions
 } from "./minimaxH3.js";
-import { isRetiredNanoBanana2Model } from "./retiredImageModels.js";
 import { isSeedream55Model, seedream55ResolutionOptions, seedream55AspectRatios, seedream55Ratios, normalizeSeedream55Resolution, migrateSeedreamModel, migrateSeedreamSettings } from "./seedream55.js";
-import { isNanoBanana21Model, nanoBanana21ResolutionOptions, nanoBanana21Ratios } from "./nanoBanana21.js";
+import { migrateNanoBananaModel, migrateNanoBananaSettings, isNanoBanana3Model, nanoBanana3ResolutionOptions, nanoBanana3AspectRatios, nanoBanana3Ratios, nanoBanana3ThinkingLevels, nanoBanana3ThinkingDefault } from "./nanoBanana3.js";
 import {
   analyzeColorLookPalette,
   buildColorGradePrompt
@@ -328,7 +335,7 @@ import {
   resizePlainTextNode,
   scenePortPoint
 } from "./nodeGeometry.js";
-import { nodeMenuEntries, nodeTypeDefinitions, nodeTypeForOutputItem, nodeTypeLabel } from "./nodeRegistry.js";
+import { nodeMenuEntries, nodeTypeDefinitions, nodeTypeForOutputItem, nodeTypeLabel, copiedNodeTitle } from "./nodeRegistry.js";
 import {
   canScrollableElementConsumeVerticalWheel,
   shouldStoryboardFrameTextareaConsumeWheel,
@@ -375,6 +382,12 @@ import {
   normalizeFilmDirectorAudioMode
 } from "./filmDirectorAudio.js";
 import { runTextNodeProcessing, smartTextCompletionPatch } from "./nodeRunners/textModels.js";
+import { AssistantNodeBody } from "./components/AssistantNodeBody.jsx";
+import { assistantTitle, assistantImageTargets, assistantTarget, assistantSelectedImage, assistantRevisionSource, assistantLinkedImages, assistantLinkedImagePatch, assistantImageCompletionPatch, assistantCanAutoRevise, assistantCanGenerate, assistantCanCreateSet, assistantGenerationSignature, assistantEditedImagePatch, assistantRevisionPrompt } from "./assistantGraph.js";
+import { runAssistantImageSet } from "./nodeRunners/assistantImageSet.js";
+import { runAssistantConversation } from "./nodeRunners/assistant.js";
+import { assistantCompletionPatch, normalizeAssistantLook, normalizeAssistantControls } from "./assistantConversation.js";
+import { isAssistantQuickAction, prepareAssistantQuickAction, assistantQuickActionCompletionPatch } from "./assistantQuickActions.js";
 import { smartTextGenerationContext, migrateSmartTextInputs } from "./smartTextPrompt.js";
 import {
   buildUtilityVideoRequest,
@@ -436,12 +449,13 @@ const nodeIcons = {
   coverage: Aperture,
   explore: Compass,
   imageModel: ImagePlus,
+  imageEditor: Pencil,
   vector: PenTool,
   videoModel: Film,
   audioModel: Volume2,
   storyboard: Clapperboard,
   skillDirector: Megaphone,
-  text: Type
+  text: MessageSquareText
 };
 
 const nodeCatalog = nodeTypeDefinitions.map((definition) => ({
@@ -450,6 +464,13 @@ const nodeCatalog = nodeTypeDefinitions.map((definition) => ({
 }));
 
 const nodeHelpContent = {
+  imageEditor: {
+    title: "Image Editor",
+    lines: ["Each connected image is automatically added as a layer. Importing uses no AI generation.",
+      "Layers stay in the editor when their source node or connection is removed. New source images add layers without replacing your edits. The working document is included when you save the project.",
+      "Update Output publishes the full-resolution composite to the blue output without running connected nodes. Save Version and PSD export do not change the published output.",
+      "Edit Layer contains the edit, sketch and remove tools for the selected layer and preserves transparency. AI generation is billed only after an explicit Generate action."]
+  },
   vector: {
     title: "Vector Model",
     lines: ["Create editable SVG artwork from a design brief, or convert one connected image into vector shapes through your enabled Fal account.",
@@ -469,7 +490,7 @@ const nodeHelpContent = {
       "Pass/upscale jobs recover through read-only status checks, never a new generation. Interrupted refinement or lens edits require checking History before running again; no image edit is automatically replayed."]
   },
   editor: {
-    title: "Editor",
+    title: "Video Editor",
     lines: ["Non-destructive video and audio timeline. Connect sources to append clips; embedded sound stays linked on an audio track.",
       "Space: play/pause. I / O: mark the export range. Left / Right: one frame; Shift: ten frames. Home / End: sequence boundaries.",
       "Cmd/Ctrl+B: split at the playhead. Delete/Backspace: delete clips. Cmd/Ctrl+D: duplicate. Cmd/Ctrl+Z: undo; Shift+Z: redo. Shortcuts apply while the timeline has focus.",
@@ -484,10 +505,11 @@ const nodeHelpContent = {
     ]
   },
   text: {
-    title: "Smart Text",
+    title: "Chat Model",
     lines: [
-      "Turns connected references and written direction into cleaner prompt text.",
-      "Uses text and image inputs, tailoring the prompt to the connected image or video workflow."
+      "Discuss ideas with connected Text, Image and Video context. Conversation stays with this node.",
+      "Descriptions and prompt revisions update the yellow output by default. Turn off Automatically update Prompt in Settings for manual approval.",
+      "Use the Settings gear in chat for context, image actions and prompt settings. Image requests can generate paid results with the connected model; exact preservation during revisions depends on that model."
     ]
   },
   skillDirector: {
@@ -633,7 +655,7 @@ const portColors = {
 const maxTransferImages = 6;
 const moodBoardOutputFileName = "MOOD_BOARD.png";
 const autoAspectDefaultRatios = [];
-const autoAspectModelOptions = [imageModelNames.openAiImage2, imageModelNames.nanoBananaPro, imageModelNames.nanoBanana21, imageModelNames.seedream55];
+const autoAspectModelOptions = [imageModelNames.openAiImage2, imageModelNames.nanoBananaPro, imageModelNames.nanoBanana3, imageModelNames.seedream55];
 const composerCharacterPortPrefix = "characterIn:";
 const maxCharacterWardrobes = 8;
 const maxCharacterVoices = 8;
@@ -1017,6 +1039,13 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   usePricingRevision();
   const generationNodeStatusesRef = React.useRef(new Map());
   const generationNodeProjectIdRef = React.useRef(savedDraft.projectId);
+  const assistantScopeRef = React.useRef("");
+  assistantScopeRef.current = `${projectId}:${projectPackagePath}`;
+  const assistantRunsRef = React.useRef(new Set());
+  React.useEffect(() => {
+    assistantScopeRef.current = `${projectId}:${projectPackagePath}`;
+    return () => { assistantScopeRef.current = null; };
+  }, [projectId, projectPackagePath]);
   const prepareStoryboardBoard = useStoryboardBoardOutput({ nodes, scope: `${projectId}:${projectPackagePath}`, onBuild: buildStoryboardBoard });
 
   React.useEffect(() => {
@@ -1048,7 +1077,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         if (!cancelled) {
           const provider = generationProviderFromSettings(settings);
           setGenerationProvider(provider);
-          setImageEditProvider(provider === "atlas" ? "atlas" : settings.falKeyConfigured && settings.providerPreferences?.fal !== false ? "fal" : "");
+          setImageEditProvider(provider === "atlas" ? "atlas" : provider === "krea" && settings.kreaApiKeyConfigured && settings.providerPreferences?.krea !== false ? "krea" : settings.falKeyConfigured && settings.providerPreferences?.fal !== false ? "fal" : "");
         }
       })
       .catch(() => { if (!cancelled) setImageEditProvider(""); });
@@ -1164,6 +1193,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     prepareNodesForSave: captureTextareaHeightsForSave,
     onStatusChange
   });
+  const imageEditorThumbnailDrag = useImageEditorThumbnailDrag({ nodesRef, activeCanvasId, workflowContext: workflowRequestContext(), onAddImage: addImageEditorOutput, onStatus: setSaveStatus });
   const saveProjectRef = React.useRef(saveProject);
   React.useLayoutEffect(() => {
     saveProjectRef.current = saveProject;
@@ -1362,6 +1392,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   React.useEffect(() => {
     if (!active) return undefined;
     function handleKeyDown(event) {
+      if (event.defaultPrevented || [...document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]')].some(element => element.getClientRects().length && !element.closest("[hidden]"))) return;
       const commandKey = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
 
@@ -1755,7 +1786,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       };
     }
     if (type === "coverage") {
-      const model = enabledCoverageModels[0] || creativeImageDefaultModel;
+      const model = enabledCoverageModels.includes(data.model) ? data.model : enabledCoverageModels[0] || data.model;
       return {
         ...data,
         model,
@@ -1964,6 +1995,9 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   }
 
   function handleCanvasDragOver(event) {
+    if (hasImageEditorThumbnailDrag(event.dataTransfer)) {
+      event.preventDefault(); event.dataTransfer.dropEffect = isImageEditorCanvasDropTarget(event.target) ? "copy" : "none"; return;
+    }
     if (hasOutputItemDragData(event.dataTransfer) || hasSupportedDroppedFile(event.dataTransfer?.items || event.dataTransfer?.files)) {
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
@@ -1971,6 +2005,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   }
 
   function handleCanvasDrop(event) {
+    if (hasImageEditorThumbnailDrag(event.dataTransfer)) { void imageEditorThumbnailDrag.drop(event, pointerNodePosition(event)); return; }
     const outputItem = outputItemFromDataTransfer(event.dataTransfer);
     const files = event.dataTransfer?.files;
     const storyboardFrameDropTarget = event.target.closest?.("[data-storyboard-node-id][data-storyboard-frame-id]");
@@ -2380,6 +2415,24 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     });
   }
 
+
+  function addImageEditorOutput(nodeId, document, { position } = {}) {
+    const editor = nodesRef.current.find(node => node.id === nodeId && node.type === "imageEditor");
+    if (!editor) throw new Error("The Image Editor is no longer on this canvas.");
+    const imageNode = imageEditorImageNode(nodesRef.current, nodeId, document, {
+      position,
+      editorRect: placementRect(editor), occupied: occupiedPlacementRects(new Set(), editor.canvasId),
+      imageData: createDefaultNodeData("image", "Image", 1)
+    });
+    pushUndoSnapshot(editor.canvasId);
+    nodesRef.current = [...nodesRef.current, imageNode];
+    setNodes(nodesRef.current);
+    if (editor.canvasId === activeCanvasRef.current) {
+      setSelectedNodeIds([imageNode.id]); setSelectedEdgeId(null);
+      void settleNewNodePlacement(imageNode.id).catch(() => {});
+    }
+    setSaveStatus("Added Image from Image Editor");
+  }
 
   function captureEditorStill(nodeId, jobId, result) {
     const editor = nodesRef.current.find(node => node.id === nodeId && node.type === "editor");
@@ -4323,9 +4376,35 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     }
   }
 
+  function openMediaPreview(item) {
+    setPreviewLightboxItem(item?.editContext?.type === "assistantImage"
+      ? { ...item, editContext: { ...item.editContext, scope: assistantScopeRef.current } } : item);
+  }
+
+  function closeMediaPreview() {
+    setPreviewLightboxItem(null);
+    previewLightboxItem?.onReturnToConversation?.();
+  }
+
   async function acceptAiImageEdit(source, result, action) {
     if (!result?.url) throw new Error("No edited image is available.");
     const { before: _before, ...savedResult } = result;
+    let assistantEdit;
+    if (source.editContext?.type === "assistantImage") {
+      const context = source.editContext;
+      const node = nodesRef.current.find(item => item.id === context.nodeId);
+      if (context.scope !== assistantScopeRef.current || node?.type !== "text") throw new Error("The conversation has changed. Reopen this image in its original conversation.");
+      if (node.data.status === "running" || assistantRunsRef.current.has(node.id)) throw new Error("Wait for the current Assistant request before applying this edit.");
+      const patch = assistantEditedImagePatch(node.data, source, savedResult, { runId: crypto.randomUUID(), createdAt: new Date().toISOString() });
+      assistantEdit = { node, patch, version: patch.assistantImages.at(-1) };
+    }
+    if (action === "apply" && assistantEdit) {
+      pushUndoSnapshot(assistantEdit.node.canvasId);
+      updateAssistantNode(assistantEdit.node.id, assistantEdit.patch);
+      setPreviewLightboxItem({ ...assistantEdit.version, type: "image", onReturnToConversation: source.onReturnToConversation,
+        editContext: { ...source.editContext, imageId: assistantEdit.version.id } });
+      return;
+    }
     if (action === "apply") {
       const context = source.editContext;
       const node = nodesRef.current.find((item) => item.id === context?.nodeId);
@@ -4350,10 +4429,14 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       resultItems: [savedResult], selectedResultIndex: 0, fileName: result.fileName, mimeType: "image/png", mediaType: "image", resultType: "image", status: "complete"
     } };
     pushUndoSnapshot(owner);
+    if (assistantEdit) updateAssistantNode(assistantEdit.node.id, assistantEdit.patch);
     nodesRef.current = [...nodesRef.current, next];
     setNodes(nodesRef.current); if (owner === activeCanvasRef.current) setSelectedNodeIds([id]);
     await settleNewNodePlacement(id);
-    setPreviewLightboxItem({ ...savedResult, editContext: { type: "nodeResult", nodeId: id, itemIndex: 0 } });
+    if (assistantEdit) {
+      if (source.editContext.scope === assistantScopeRef.current) setPreviewLightboxItem({ ...assistantEdit.version, type: "image",
+        onReturnToConversation: source.onReturnToConversation, editContext: { ...source.editContext, imageId: assistantEdit.version.id } });
+    } else setPreviewLightboxItem({ ...savedResult, editContext: { type: "nodeResult", nodeId: id, itemIndex: 0 } });
   }
 
   async function applyPreviewLayoutImageEdit(item, edit = {}) {
@@ -5267,7 +5350,13 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     if (isVideoModelUnsupportedInput(target, to.port)) return videoModelUnsupportedInputMessage(target.data?.model, to.port);
     const compatibilityError = getPortCompatibilityError(source, from.port, target, to.port);
     if (compatibilityError) return compatibilityError;
+    if (source.type === "imageEditor" && !imageEditorOutput(source.data.imageEditorPublished)) return "Update Output in Image Editor before connecting it";
     if (target.type === "output") return "";
+    if (target.type === "imageEditor") {
+      if (source.type === "character" && (!source.data.locked || !source.data.activated)) return "Lock the Character before connecting it to Image Editor";
+      if (source.type === "transfer" && (!source.data.activated || !source.data.resultUrl)) return "Lock the Mood Board before connecting it to Image Editor";
+      return "";
+    }
     if (isReframeNode(target)) return "";
     if (target.type === "vector") {
       if (["imageIn", "transferIn"].includes(to.port) && isOpenAiVectorModel(target.data.vectorModel)) return openAiVectorReferenceNotice;
@@ -5291,6 +5380,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     if (target.type === "editor") return "";
     if (target.type === "myNewt") return "";
     if (target.type === "audioModel") return audioInputEnabled(target.data.audioMode, to.port) ? "" : "Select Speech to Speech for an audio input, or a text-driven mode for a prompt input";
+    if (source.type === "imageEditor") return "";
 
     if (source.type === "storyboard") {
       if (!storyboardOutputItem(source, { from })?.url) return from.port === storyboardBoardOutputPortId ? "Storyboard output is being prepared; generate at least one frame first" : "Generate this Storyboard frame before connecting it";
@@ -5503,6 +5593,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     }
 
     if (target?.type === "text") {
+      if (to.port === "textIn") return ["plainText", "text"].includes(source.type) && from.port === "promptOut" ? "" : "Text context accepts Text or Chat Model outputs";
       if (to.port === "videoIn") {
         if (["video", "videoModel", "editor"].includes(source.type)) return "";
         return "Video input accepts video outputs";
@@ -5512,7 +5603,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         return "Image input accepts image outputs";
       }
 
-      return "Smart Text accepts image and video inputs";
+      return "Chat Model accepts text, image and video context";
     }
 
     if (target?.type === "preview") {
@@ -5736,7 +5827,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         y: node.y + 42,
         data: resetCopiedNodeRuntime({
           ...nextNode.data,
-          title: `${node.data.title || node.type} Copy`
+          title: copiedNodeTitle(node)
         })
       };
     });
@@ -5754,7 +5845,8 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           nodeId: idMap.get(edge.to.nodeId)
         }
       }));
-    const pastedGraph = normalizeEditorGraph(pastedNodes, pastedEdges);
+    const pastedGraph = normalizeEditorGraph(pastedNodes.map(node => node.type === "imageEditor" ? { ...node, data: remapImageEditorBindings(node.data, idMap) } : node.type === "text"
+      ? { ...node, data: { ...node.data, assistantTargetId: idMap.get(node.data.assistantTargetId) || "" } } : node), pastedEdges);
 
     setNodes((current) => [...current, ...pastedGraph.nodes]);
     setEdges((current) => [...current, ...pastedGraph.edges]);
@@ -5830,7 +5922,261 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     };
   }
 
+  function updateAssistantNode(nodeId, patch) {
+    // Request guards read refs before React commits its batched state updates.
+    const next = nodesRef.current.map(node => node.id === nodeId ? { ...node, data: { ...node.data, ...patch } } : node);
+    nodesRef.current = patch.resultItems?.some(item => item?.url)
+      ? syncConnectedPreviewNodes(next, nodeId, edgesRef.current) : next;
+    setNodes(nodesRef.current);
+  }
+
+  async function runAssistantNode(node, action) {
+    let current = nodesRef.current.find(item => item.id === node.id);
+    if (current?.type !== "text" || current.data.status === "running" || assistantRunsRef.current.has(node.id)) return { status: "skipped" };
+    if (!isAssistantQuickAction(action)) {
+      const linked = assistantLinkedImagePatch(current, assistantImageTargets(current.id, nodesRef.current, edgesRef.current));
+      if (Object.keys(linked).length) { updateAssistantNode(current.id, linked); current = nodesRef.current.find(item => item.id === current.id); }
+    }
+    const requestId = crypto.randomUUID(), scope = assistantScopeRef.current;
+    const isCurrent = id => assistantScopeRef.current === scope && nodesRef.current.find(item => item.id === id)?.data.assistantRequestId === requestId;
+    const context = workflowRequestContext();
+    let byNode = buildIncomingByNode(nodesRef.current, edgesRef.current);
+    const incoming = byNode[current.id] || {};
+    let target, revisionSource, autoRevision = false, autoGeneration = false, generationSignature = "", imageJobs = [], setSignature = "";
+    const currentRevisionSource = sourceNode => {
+      const targets = assistantImageTargets(sourceNode.id, nodesRef.current, edgesRef.current);
+      const selected = assistantLinkedImages(sourceNode, targets).selected;
+      if (selected) return selected;
+      const graph = buildIncomingByNode(nodesRef.current, edgesRef.current);
+      const model = assistantTarget(sourceNode, targets);
+      return assistantRevisionSource(sourceNode, connectedAssetItems(graph[sourceNode.id]?.imageIn).filter(item => item.type === "image"),
+        model ? connectedImagePromptItems(graph[model.id]?.imagePromptIn, graph) : []);
+    };
+    assistantRunsRef.current.add(current.id);
+    updateAssistantNode(current.id, { status: "running", error: "", assistantRequestId: requestId, assistantSetProgress: null, assistantSetStop: false, assistantBusy: ["assistant-generate-image", "assistant-generate-prompt"].includes(action) });
+    try {
+      if (action === "assistant-generate-prompt") current = { ...current, data: { ...current.data, assistantUseResult: false } };
+      if (action === "assistant-chat" || isAssistantQuickAction(action)) {
+        const quickAction = isAssistantQuickAction(action) ? prepareAssistantQuickAction(current, action, incoming) : null;
+        const requestIncoming = quickAction?.incoming || incoming;
+        const submittedTarget = assistantTarget(current, assistantImageTargets(current.id, nodesRef.current, edgesRef.current));
+        const submittedModelContext = !quickAction && submittedTarget ? assistantModelContext(submittedTarget, byNode) : undefined;
+        const submittedSignature = submittedTarget ? assistantGenerationSignature(current, submittedTarget, nodesRef.current, edgesRef.current) : "";
+        const modelImageConnections = !quickAction && submittedTarget ? byNode[submittedTarget.id]?.imagePromptIn || [] : [];
+        assertCharacterOutputReferences(modelImageConnections);
+        if (modelImageConnections.some(connection => !connectedImagePromptItems([connection], byNode).some(item => item.url))) throw new Error("A connected Image Model reference is not ready. No Assistant request was submitted.");
+        revisionSource = quickAction ? null : currentRevisionSource(current);
+        const processed = await runAssistantConversation({ node: quickAction?.node || current, incoming: requestIncoming,
+          imageInputs: connectedAssetItems(requestIncoming.imageIn).filter(item => item.type === "image"),
+          videoInputs: connectedAssetItems(requestIncoming.videoIn).filter(item => item.type === "video"),
+          modelImageInputs: connectedImagePromptItems(modelImageConnections, byNode),
+          generationContext: { ...smartTextGenerationContext(current.id, nodesRef.current, edgesRef.current),
+            ...submittedModelContext }, workflowContext: context,
+          canRevise: !quickAction && Boolean(submittedTarget && revisionSource?.url),
+          canCreateSet: !quickAction && Boolean(submittedTarget),
+          canGenerate: !quickAction && Boolean(submittedTarget) });
+        if (!isCurrent(current.id)) return { status: "skipped" };
+        const live = nodesRef.current.find(item => item.id === current.id);
+        const liveTarget = assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current));
+        const liveSource = assistantLinkedImages(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current)).selected;
+        const submittedSource = assistantSelectedImage(current.data);
+        if (!quickAction && ["generate", "revise", "create_set"].includes(processed.imageAction)
+          && (liveSource?.id !== submittedSource?.id || liveSource?.url !== submittedSource?.url)) {
+          throw new Error("The selected connected image changed while Assistant was replying. No image generation was submitted. Send your request again to use the current image.");
+        }
+        if (submittedModelContext && liveTarget?.id === submittedTarget.id
+          && JSON.stringify(submittedModelContext) !== JSON.stringify(assistantModelContext(liveTarget, buildIncomingByNode(nodesRef.current, edgesRef.current)))) {
+          throw new Error("Connected Image Model inputs changed while Assistant was replying. Send your request again to use the current settings. No image revision was submitted.");
+        }
+        autoRevision = !quickAction && Boolean(submittedTarget && liveTarget?.id === submittedTarget.id
+          && assistantCanAutoRevise(current, live, processed, revisionSource, currentRevisionSource(live)));
+        if (!quickAction && processed.imageAction === "revise" && revisionSource?.revisionReference
+          && current.data.assistantAutoRevise !== false && current.data.assistantProposePrompt !== false) {
+          if (!autoRevision || submittedSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
+            throw new Error("The image, connected inputs or revision settings changed. No image revision was submitted. Check Revise images under Settings > Image Actions and send your request again with one editable source.");
+          }
+        }
+        if (!quickAction && processed.imageAction === "generate") {
+          if (!submittedTarget || liveTarget?.id !== submittedTarget.id || !assistantCanGenerate(current, live, processed)
+            || submittedSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
+            throw new Error("Assistant generation context changed or generation from chat is disabled. No image was submitted. Send your request again with the intended inputs.");
+          }
+          autoGeneration = true;
+        }
+        if (!quickAction && processed.imageAction === "create_set") {
+          if (!submittedTarget || liveTarget?.id !== submittedTarget.id || !assistantCanCreateSet(current, live, processed)
+            || submittedSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
+            throw new Error("Assistant image-set context changed or image sets are disabled. No images were submitted. Send your request again with the intended inputs.");
+          }
+          imageJobs = processed.imageJobs;
+          setSignature = submittedSignature;
+        }
+        const patch = quickAction ? assistantQuickActionCompletionPatch(quickAction, live, processed) : assistantCompletionPatch(current, live, processed);
+        if (autoRevision && revisionSource?.revisionReference) {
+          Object.assign(patch.assistantConversation.at(-2), { imageUrl: revisionSource.url, imageLabel: revisionSource.label });
+        }
+        if (imageJobs.length) patch.assistantConversation.push({ role: "assistant", content: `Creating ${imageJobs.length} separate images (each billed individually):\n${imageJobs.map((job, index) => `${index + 1}. ${job.label}`).join("\n")}` });
+        const rendering = autoGeneration || autoRevision || imageJobs.length > 0;
+        updateAssistantNode(current.id, { ...patch, status: rendering ? "running" : "complete", assistantRequestId: rendering ? requestId : "", assistantBusy: rendering });
+        if (!rendering) { loadOutputHistory(); return { status: "complete" }; }
+        // A chat image request authorizes its own render, independent of prompt-output publishing.
+        current = { ...live, data: { ...live.data, ...patch, resultText: imageJobs.length ? live.data.resultText : processed.prompt,
+          assistantProposal: "", assistantUseResult: imageJobs.length ? Boolean(assistantSelectedImage(live.data)?.url && live.data.assistantReviewResult !== false) : autoRevision } };
+        if (autoGeneration || (autoRevision && revisionSource?.revisionReference)) generationSignature = assistantGenerationSignature(nodesRef.current.find(item => item.id === current.id), liveTarget, nodesRef.current, edgesRef.current);
+        byNode = buildIncomingByNode(nodesRef.current.map(item => item.id === current.id ? current : item), edgesRef.current);
+      }
+
+      if (!imageJobs.length && !String(current.data.resultText || "").trim()) throw new Error("Apply an image prompt before generating.");
+      if (String(current.data.assistantProposal || "").trim()) throw new Error("Apply or dismiss the proposed prompt before generating an image.");
+      target = assistantTarget(current, assistantImageTargets(current.id, nodesRef.current, edgesRef.current));
+      if (!target) throw new Error("Connect Assistant to an Image Model and choose it in Image controls.");
+      if (target.data.status === "running" || target.data.outpaintBusy) throw new Error("The selected Image Model is already running.");
+      if (!enabledImageModels.includes(target.data.model) || isSam3ImageModel(target.data.model)) throw new Error("Choose an enabled image generation model on the connected node.");
+      const targetIncoming = byNode[target.id] || {};
+      if (action === "assistant-generate-prompt") {
+        generationSignature = assistantGenerationSignature(nodesRef.current.find(item => item.id === current.id), target, nodesRef.current, edgesRef.current);
+        const live = nodesRef.current.find(item => item.id === current.id);
+        updateAssistantNode(current.id, { assistantConversation: [...(live.data.assistantConversation || []),
+          { role: "user", content: "Generate from Prompt output.", prompt: current.data.resultText }] });
+      }
+      const modelContext = assistantModelContext(target, byNode);
+      const issue = imageModelRunIssue(target.data.model, targetIncoming, generationProvider, target.data);
+      if (issue) throw new Error(issue);
+      const referenceConnections = imageReferenceConnectionsForModel(target.data.model, targetIncoming);
+      assertCharacterOutputReferences(referenceConnections);
+      if (referenceConnections.some(item => !connectedImagePromptItems([item], byNode).some(reference => reference.url))) throw new Error("A connected Image Model reference is not ready.");
+      const assistantImages = current.data.assistantUseReferences === false ? [] : connectedAssetItems(incoming.imageIn);
+      if (current.data.assistantUseReferences !== false && (incoming.imageIn || []).length !== assistantImages.length) throw new Error("An Assistant image reference is not ready.");
+      const selected = autoRevision ? revisionSource : assistantSelectedImage(current.data);
+      if (current.data.assistantUseResult && !selected?.url) throw new Error("Select a generated image before using it as the revision source.");
+      const base = connectedText(targetIncoming.promptIn);
+      const extraReferences = [
+        ...(current.data.assistantUseResult ? [{ ...selected, label: imageJobs.length ? "Shared original image for all shots; preserve subject identity, not the original framing" : "Selected image to revise; preserve unaffected composition and details" }] : []),
+        ...assistantImages.filter(item => !selected?.revisionReference || item.url !== selected.url)
+          .map(item => ({ ...item, label: `Original reference: ${item.label}` }))
+      ];
+      // The same pixels may serve distinct labeled roles; retain each role for prompt binding.
+      const imagePromptItems = [...new Map([...extraReferences,
+        ...connectedImagePromptItems(referenceConnections, byNode, { includeComposerCharacterBindings: true, prompt: base })
+          .filter(item => !selected?.revisionReference || item.url !== selected.url)]
+        .map(item => [`${item.url}|${item.label}`, item])).values()];
+      const ratioIncoming = extraReferences.length ? { ...targetIncoming, imagePromptIn: [
+        ...extraReferences.map((item, index) => ({ source: { id: `assistant-reference-${index}`, type: "image", data: { resultUrl: item.url, title: item.label } } })),
+        ...(targetIncoming.imagePromptIn || [])
+      ] } : targetIncoming;
+      updateAssistantNode(target.id, { status: "running", error: "", assistantRequestId: requestId });
+      const aspectRatio = await resolveImageModelAspectRatio(target, ratioIncoming);
+      const instructions = imageInstructionSourcesForModel(target.data.model, targetIncoming);
+      // Revisions place current look instructions last, overriding stale style in the source/prompt.
+      const prompt = buildEffectiveImagePrompt(base, current.data.assistantUseResult
+        ? instructions.filter(({ source }) => source.type !== "style") : instructions, aspectRatio, byNode);
+      const finalPrompt = current.data.assistantUseResult
+        ? assistantRevisionPrompt(prompt, modelContext.look, modelContext.controls, selected?.revisionReference ? "reference" : "revision")
+        : prompt;
+      if (!isCurrent(current.id) || !isCurrent(target.id)) return { status: "skipped" };
+      if (imageJobs.length) {
+        let expectedSelection = assistantSelectedImage(nodesRef.current.find(item => item.id === current.id).data);
+        const setPrompts = imageJobs.map(job => assistantRevisionPrompt(buildEffectiveImagePrompt(job.prompt,
+          instructions.filter(({ source }) => source.type !== "style"), aspectRatio, byNode), modelContext.look, modelContext.controls, "set"));
+        const setWarnings = [];
+        await runAssistantImageSet({ jobs: imageJobs,
+          beforeEach: () => {
+            if (!isCurrent(current.id) || !isCurrent(target.id)) throw new Error("The project or request changed.");
+            const live = nodesRef.current.find(item => item.id === current.id), liveTarget = nodesRef.current.find(item => item.id === target.id);
+            const liveSelection = assistantLinkedImages(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current)).selected;
+            if (live.data.assistantSetStop) throw new Error("Stopped after the current image.");
+            if (assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current))?.id !== target.id
+              || liveSelection?.id !== expectedSelection?.id || liveSelection?.url !== expectedSelection?.url
+              || setSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
+              throw new Error("The selected source, model or connected inputs changed. Send a new request for the remaining shots.");
+            }
+          },
+          progress: progress => updateAssistantNode(current.id, { assistantSetProgress: progress }),
+          generate: (job, index) => runImageModelGeneration({ node: target, prompt: setPrompts[index],
+            aspectRatio, imagePromptItems, workflowContext: context, index }),
+          save: (images, job, index) => {
+            if (!isCurrent(current.id) || !isCurrent(target.id)) throw new Error("The project changed. The completed image remains in History.");
+            const prompt = setPrompts[index];
+            setWarnings.push(...images.map(item => item.warning).filter(Boolean));
+            const liveTarget = nodesRef.current.find(item => item.id === target.id);
+            const named = images.map(item => ({ ...item, label: job.label }));
+            const appended = appendedNodeResultState(existingResultItemsForNode(liveTarget, "image"), named, "image");
+            updateAssistantNode(target.id, { resultUrl: named[0].url, resultItems: appended.resultItems,
+              selectedResultIndex: appended.firstNewIndex, resultText: resultTextFromItems(named) });
+            const live = nodesRef.current.find(item => item.id === current.id), liveSelection = assistantSelectedImage(live.data);
+            const patch = assistantImageCompletionPatch(live.data, named, { runId: `${requestId}-${index}`, imageSetId: requestId,
+              imageSetLabel: job.label, imageSetIndex: index, prompt, targetId: target.id, model: target.data.model,
+              parentImageId: current.data.assistantUseResult ? selected?.id : undefined, createdAt: new Date().toISOString() });
+            patch.assistantLinkedSelection = assistantLinkedImages(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current)).selection;
+            if (liveSelection?.id !== expectedSelection?.id || liveSelection?.url !== expectedSelection?.url) patch.assistantSelectedImageId = live.data.assistantSelectedImageId;
+            else expectedSelection = patch.assistantImages.find(item => item.id === patch.assistantSelectedImageId);
+            updateAssistantNode(current.id, { ...patch, status: "running", assistantBusy: true });
+          }
+        });
+        const warning = [...new Set(setWarnings)].join(" ");
+        updateAssistantNode(target.id, { status: "complete", error: warning, assistantRequestId: "" });
+        updateAssistantNode(current.id, { status: "complete", error: warning, assistantBusy: false, assistantRequestId: "", assistantSetProgress: null, assistantSetStop: false });
+        loadOutputHistory();
+        return { status: "complete" };
+      }
+      const count = autoRevision || autoGeneration ? 1 : nodeBatchCount(target, 9);
+      const settled = await settleSequential(nodeRunIndexes(count), index => {
+        if (!isCurrent(current.id) || !isCurrent(target.id)) throw new Error("Assistant context changed; remaining images were not submitted.");
+        if (JSON.stringify(modelContext) !== JSON.stringify(assistantModelContext(target, buildIncomingByNode(nodesRef.current, edgesRef.current)))) {
+          throw new Error("Connected Image Model inputs changed before image submission. Send your request again to use the current settings. No further images were submitted.");
+        }
+        if (autoRevision) {
+          const live = nodesRef.current.find(item => item.id === current.id);
+          const liveSource = currentRevisionSource(live);
+          if (live.data.assistantAutoRevise === false || liveSource?.id !== selected?.id || liveSource?.url !== selected?.url
+            || assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current))?.id !== target.id) {
+            throw new Error("The selected image or connected model changed. No image revision was submitted.");
+          }
+        }
+        if (generationSignature) {
+          const live = nodesRef.current.find(item => item.id === current.id), liveTarget = nodesRef.current.find(item => item.id === target.id);
+          if ((autoGeneration && live.data.assistantGenerateImages === false)
+            || assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current))?.id !== target.id
+            || generationSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
+            throw new Error("The prompt, model or connected inputs changed. No further images were submitted.");
+          }
+        }
+        return runImageModelGeneration({ node: target, prompt: finalPrompt, aspectRatio, imagePromptItems, workflowContext: context, index });
+      }, imageRunStaggerMs);
+      const successes = fulfilledRunValues(settled, { flatten: true }), failures = rejectedRunResults(settled);
+      ensureRunSuccesses(successes, failures, "Image generation failed.");
+      const error = [batchRunError("image", count, successes, failures), ...new Set(successes.map(item => item.warning).filter(Boolean))].filter(Boolean).join(" ");
+      if (isCurrent(target.id)) {
+        const live = nodesRef.current.find(item => item.id === target.id);
+        const appended = appendedNodeResultState(existingResultItemsForNode(live, "image"), successes, "image");
+        updateAssistantNode(target.id, { status: "complete", error, assistantRequestId: "", resultUrl: successes[0].url,
+          resultItems: appended.resultItems, selectedResultIndex: appended.firstNewIndex, resultText: resultTextFromItems(successes) });
+      }
+      if (isCurrent(current.id)) {
+        const live = nodesRef.current.find(item => item.id === current.id);
+        const patch = assistantImageCompletionPatch(live.data, successes, { runId: requestId, prompt: finalPrompt,
+          targetId: target.id, model: target.data.model, parentImageId: current.data.assistantUseResult && !selected?.revisionReference ? selected?.id : undefined,
+          ...(autoRevision && selected?.revisionReference ? { sourceImageUrl: selected.url } : {}), createdAt: new Date().toISOString() });
+        patch.assistantLinkedSelection = assistantLinkedImages(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current)).selection;
+        if (live.data.assistantSelectedImageId !== current.data.assistantSelectedImageId) patch.assistantSelectedImageId = live.data.assistantSelectedImageId;
+        updateAssistantNode(current.id, { ...patch, assistantRequestId: "", error });
+      }
+      loadOutputHistory();
+      return { status: failures.length ? "error" : "complete" };
+    } catch (error) {
+      if (isCurrent(current.id)) updateAssistantNode(current.id, { status: "error", error: error.message, assistantBusy: false, assistantRequestId: "", assistantSetProgress: null, assistantSetStop: false });
+      if (target && isCurrent(target.id)) updateAssistantNode(target.id, { status: "error", error: error.message, assistantRequestId: "" });
+      loadOutputHistory();
+      return { status: "error", error };
+    } finally {
+      if (isCurrent(current.id)) updateAssistantNode(current.id, { status: "ready", assistantBusy: false, assistantRequestId: "", assistantSetProgress: null, assistantSetStop: false });
+      if (target && isCurrent(target.id)) updateAssistantNode(target.id, { status: "ready", assistantRequestId: "" });
+      assistantRunsRef.current.delete(current.id);
+    }
+  }
+
   async function runNode(node, action) {
+    if (["assistant-chat", "assistant-generate-image", "assistant-generate-prompt"].includes(action) || isAssistantQuickAction(action)) return runAssistantNode(node, action);
     if (action === "finish-seedance-draft") {
       const current = nodesRef.current.find(item => item.id === node.id);
       if (current?.type !== "videoModel" || draftFinishesRef.current.has(node.id)) return { status: "skipped" };
@@ -6336,7 +6682,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         const sourceAudioUrl = incoming.audioIn?.length ? connectedAudioUrls(incoming.audioIn)[0] || "" : currentNode.data.sourceAudioUrl;
         const settled = await settleSequential(nodeRunIndexes(batchCount), async (index) => {
           try {
-            return await runAudioModelGeneration({ node: currentNode, prompt: basePrompt, sourceAudioUrl, workflowContext: requestContext, index });
+            return await runAudioModelGeneration({ node: currentNode, prompt: basePrompt, speechInputs: connectedAudioSpeechInputs(incoming.promptIn, connectedText), sourceAudioUrl, workflowContext: requestContext, index });
           } catch (error) { throw new Error(`Run ${index + 1}: ${error.message}`); }
         });
         const successes = fulfilledRunValues(settled);
@@ -6544,6 +6890,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     if (["imageModel", "coverage", "utility"].includes(type)) return { resolution: imageModelResolutionOptions(model, generationProvider), aspectRatio: imageModelAspectRatioOptions(model, generationProvider), quality: isSeedream55Model(model) ? ["high"] : isOpenAiImage26Model(model) ? openAiImage26Qualities(generationProvider) : openAiImage2QualityOptions };
     if (type !== "videoModel") return {};
     if (isKling4Model(model)) return { duration: kling4DurationOptions, resolution: kling4ResolutionOptions, aspectRatio: kling4AspectRatioOptions };
+    if (isHappyWanModel(model)) return { duration: happyWanDurationOptions, resolution: happyWanResolutionOptions, aspectRatio: happyWanAspectRatioOptions };
     if (isMiniMaxH3Model(model)) return { duration: minimaxH3DurationOptions, resolution: minimaxH3ResolutionOptions, aspectRatio: minimaxH3AspectRatioOptions };
     if (isSeedance25Model(model)) return { duration: seedance25DurationOptions.filter((value) => value !== "Auto"), resolution: seedance25ResolutionOptions, aspectRatio: seedance25AspectRatioOptions };
     if (isKlingO3Model(model)) return { duration: klingO3ProDurationOptions, resolution: isKlingO34kModel(model) ? klingO34kResolutionOptions : klingO3ProResolutionOptions, aspectRatio: klingO3ProAspectRatioOptions };
@@ -6562,7 +6909,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     return { type, label, ports: { input, output }, editableFields: ["title", ...(myNewtFields[type] || [])],
       defaults: Object.fromEntries((myNewtFields[type] || []).filter((key) => defaults[key] !== undefined).map((key) => [key, defaults[key]])),
       options: myNewtOptions[type] || {}, modelControls: Object.fromEntries((myNewtOptions[type]?.model || []).map((model) => [model, myNewtModelControls(type, model)])),
-      stages: myNewtRunStages[type] || [], manualOnly: ["transfer", "audioModel", "editor", "explore", "output", "cameraCoverage", "vector"].includes(type),
+      stages: myNewtRunStages[type] || [], manualOnly: ["transfer", "audioModel", "editor", "imageEditor", "explore", "output", "cameraCoverage", "vector"].includes(type),
       ...(type === "utility" ? { description: "Only Image > Coverage supports agent generation. Set utilityMode to image and utilityImageModel to Coverage; generates nine camera angles. Other Utility tools require manual operation." } : {}) };
   }), [myNewtOptions, generationProvider]);
   const newtPresets = useNewtPresets({
@@ -6579,7 +6926,8 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       const status = nodesRef.current.find((node) => node.type === "myNewt")?.data.myNewtSummary?.status;
       if (status === "running" && !options.agent) throw new Error("Pause Newt before inserting a preset.");
       const owner = options.agent ? newtCanvasId() : activeCanvasRef.current;
-      const clean = buildNewtPresetGraph(graph);
+      const clean = buildNewtPresetGraph(options.agent && options.modelPatches?.length
+        ? applyMyNewtPresetModelChoices(graph, options.modelPatches, newtCreationData) : graph);
       const offset = newtPresetOffset(clean, occupiedPlacementRects(new Set(), owner));
       const copied = bindNewtPresetInputs(instantiateNewtPreset(clean, offset), bindings, nodesRef.current);
       copied.nodes = copied.nodes.map(node => ({ ...node, canvasId: owner }));
@@ -6829,7 +7177,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           workflowContext={workflowRequestContext()}
           imageEditProvider={imageEditProvider}
           showApiCosts={nodePreferences?.showApiCosts === true}
-          onClose={() => setPreviewLightboxItem(null)}
+          onClose={closeMediaPreview}
         />
       )}
       {toolbarCollapsed && (
@@ -6975,6 +7323,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
               key={node.id}
               hidden={node.canvasId !== activeCanvasId}
               myNewtController={myNewtController}
+              assistantTargets={node.type === "text" ? assistantImageTargets(node.id, nodes, edges) : []}
               node={node}
               workflowContext={workflowRequestContext()}
               onDragStart={startNodeDrag}
@@ -7015,10 +7364,12 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
               onUndoSnapshot={() => pushUndoSnapshot(node.canvasId)}
               onPreviewResizeStart={startPreviewResize}
               onPlainTextResizeStart={startPlainTextResize}
-              onPreviewOpen={setPreviewLightboxItem}
+              onPreviewOpen={openMediaPreview}
               onPreviewLayoutExport={exportPreviewLayoutBoard}
               onFrameItCapture={captureFrameItFrame}
               onEditorStillCaptured={captureEditorStill}
+              onImageEditorExport={addImageEditorOutput}
+              imageEditorThumbnailDrag={imageEditorThumbnailDrag}
               onFrameItGenerate={generateFrameItMedia}
               onCanvasPanStart={beginCanvasPan}
               running={node.data.status === "running"}
@@ -7068,7 +7419,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           width={outputDrawerWidth}
           onResize={resizeOutputDrawer}
           onClose={() => setOutputsCollapsed(true)}
-          onPreviewOpen={setPreviewLightboxItem}
+          onPreviewOpen={openMediaPreview}
           outputDragMime={outputDragMime}
         />
       )}
@@ -7263,6 +7614,7 @@ function mergeTextareaHeightsFromCanvas(nodes = [], canvas) {
 
 function NodeCard({
   node,
+  assistantTargets = [],
   hidden = false,
   workflowContext,
   myNewtController,
@@ -7308,6 +7660,8 @@ function NodeCard({
   onPreviewLayoutExport,
   onFrameItCapture,
   onEditorStillCaptured,
+  onImageEditorExport,
+  imageEditorThumbnailDrag,
   onFrameItGenerate,
   onCanvasPanStart,
   running,
@@ -7484,6 +7838,8 @@ function NodeCard({
 
       <NodeBody
         node={node}
+        assistantTargets={assistantTargets}
+        hidden={hidden}
         workflowContext={workflowContext}
         myNewtController={myNewtController}
         onUpdate={onUpdate}
@@ -7526,6 +7882,8 @@ function NodeCard({
         onPreviewLayoutExport={onPreviewLayoutExport}
         onFrameItCapture={onFrameItCapture}
         onEditorStillCaptured={onEditorStillCaptured}
+        onImageEditorExport={onImageEditorExport}
+        imageEditorThumbnailDrag={imageEditorThumbnailDrag}
         onFrameItGenerate={onFrameItGenerate}
         onCanvasPanStart={onCanvasPanStart}
         transferCompiling={transferCompiling}
@@ -7691,6 +8049,8 @@ function StillFrameScrubber({ videoUrl, value, onChange }) {
 
 function NodeBody({
   node,
+  assistantTargets = [],
+  hidden = false,
   workflowContext,
   myNewtController,
   onUpdate,
@@ -7732,6 +8092,8 @@ function NodeBody({
   onPreviewLayoutExport,
   onFrameItCapture,
   onEditorStillCaptured,
+  onImageEditorExport,
+  imageEditorThumbnailDrag,
   onFrameItGenerate,
   onCanvasPanStart,
   incomingByNode,
@@ -7789,6 +8151,16 @@ function NodeBody({
       onUpdate={onUpdate} workflowContext={workflowContext} onPreviewOpen={onPreviewOpen} onConnectStart={onConnectStart}
       onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys} showApiCosts={showApiCosts} /></React.Suspense>;
   }
+  if (node.type === "imageEditor") {
+    const sources = (incoming.imageIn || []).map(({ source, edge }) => {
+      const item = connectedOutputItem(source, edge) || { url: "" };
+      const full = previewSourceResultItems(source, edge).find(result => result.url === item.url) || item;
+      const document = full.imageLayersDocument || source.data.imageLayersDocument || source.data.layersDocuments?.find(doc => doc.items?.[0]?.url === item.url);
+      return { ...item, ...full, ...(document ? { imageLayersDocument: document } : {}), key: `${source.id}:${edge.from.port}`, label: sourceLabel(source) };
+    });
+    return <React.Suspense fallback={<div className="node-body">Loading Image Editor...</div>}><ImageEditorNodeBody node={node} config={{ ...config, output: outputPortDefinitionsForNode(node) }} sources={sources} provider={generationProvider}
+      onUpdate={onUpdate} onAddImage={onImageEditorExport} thumbnailDrag={imageEditorThumbnailDrag} workflowContext={workflowContext} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys} showApiCosts={showApiCosts} /></React.Suspense>;
+  }
   if (isReframeNode(node)) {
     const sources = (incoming.imageIn || []).map(({ source, edge }) => connectedOutputItem(source, edge)).filter(item => item?.url);
     const reframeConfig = { input: config.input.filter(port => port.id === "imageIn"), output: outputPortDefinitionsForNode(node) };
@@ -7819,9 +8191,10 @@ function NodeBody({
       onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys} /></React.Suspense>;
   }
   if (node.type === "audioModel") {
-    return <AudioModelNodeBody node={node} config={config} prompt={connectedText(incoming.promptIn) || node.data.prompt}
+    return <AudioModelNodeBody node={node} config={config} prompt={incoming.promptIn?.length ? connectedText(incoming.promptIn) : node.data.prompt}
+      speechInputs={connectedAudioSpeechInputs(incoming.promptIn, connectedText)}
       showApiCosts={showApiCosts}
-      promptConnected={Boolean(connectedText(incoming.promptIn))} sourceAudio={connectedAssetItems(incoming.audioIn)[0]}
+      promptConnected={Boolean(incoming.promptIn?.length)} sourceAudio={connectedAssetItems(incoming.audioIn)[0]}
       audioConnected={Boolean(incoming.audioIn?.length)} onUpdate={onUpdate} onRun={onRun} onUpload={onUpload} onPreviewOpen={onPreviewOpen}
       onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys} />;
   }
@@ -7840,8 +8213,10 @@ function NodeBody({
 
   if (node.type === "text") {
     return (
-      <TextModelNodeBody
+      <AssistantNodeBody
         node={node}
+        workflowContext={workflowContext}
+        hidden={hidden}
         config={config}
         outputPort={outputPort}
         incoming={incoming}
@@ -7849,6 +8224,8 @@ function NodeBody({
         onRun={onRun}
         running={running}
         sourceLabel={sourceLabel}
+        targets={assistantTargets}
+        onPreview={onPreviewOpen}
         onConnectStart={onConnectStart}
         onDisconnectInput={onDisconnectInput}
         connectedPortKeys={connectedPortKeys}
@@ -9761,7 +10138,7 @@ function NodeBody({
           <button type="button" className={sourceConnected ? "connected-field" : ""} title={sourceConnected ? sourceSummary : ""}>{sourceSummary}</button>
         </NodeRow>
         <div className="auto-aspect-list" aria-label="Auto Aspect outputs">
-          {openAiImageAspectRatios.filter(ratio => !isNanoBanana21Model(model) || nanoBanana21Ratios(generationProvider).includes(ratio) || selectedAspectRatios.includes(ratio)).map((ratio) => {
+          {openAiImageAspectRatios.filter(ratio => !(isNanoBanana3Model(model)) || imageModelAspectRatioOptions(model, generationProvider).includes(ratio) || selectedAspectRatios.includes(ratio)).map((ratio) => {
             const selected = selectedAspectRatios.includes(ratio);
             const targets = autoAspectTargetsForRatio(ratio);
             const targetResults = targets.map((target) => autoAspectResultForTarget(node, target)).filter(Boolean);
@@ -10535,7 +10912,7 @@ function NodeBody({
                     <button className={incoming.imageIn?.length ? "connected-field" : ""}>{connectedSummary(incoming.imageIn, "Add image")}</button>
                   </NodeRow>
                   <div className="auto-aspect-list" aria-label="Auto Aspect outputs">
-                    {openAiImageAspectRatios.filter(ratio => !(isNanoBanana21Model(autoAspectModel) || isSeedream55Model(autoAspectModel)) || imageModelAspectRatioOptions(autoAspectModel, generationProvider).includes(ratio) || selectedAspectRatios.includes(ratio)).map((ratio) => {
+                    {openAiImageAspectRatios.filter(ratio => !(isNanoBanana3Model(autoAspectModel) || isSeedream55Model(autoAspectModel)) || imageModelAspectRatioOptions(autoAspectModel, generationProvider).includes(ratio) || selectedAspectRatios.includes(ratio)).map((ratio) => {
                       const selected = selectedAspectRatios.includes(ratio);
                       const target = autoAspectTargetsForRatio(ratio)[0];
                       const targetKey = autoAspectTargetKey(target);
@@ -11014,7 +11391,15 @@ function NodeBody({
               </select>
             </NodeRow>
           )}
-          {(isSeedream55Model(node.data.model) || isImage26) && !(generationProvider === "krea" && openAiImage26Variant(node.data.model) === "sunburst") && (
+          {isImage26 && generationProvider !== "krea" && (
+            <NodeRow label="Planning">
+              <select aria-label="Image planning effort" title="Planning before rendering, separate from image quality. Higher effort can help complex layouts and text, but takes longer." value={normalizeOpenAiImage26Planning(node.data.planningEffort)} onChange={event => onUpdate(node.id, { planningEffort: event.target.value })}>
+                {openAiImage26PlanningOptions.map(value => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+              </select>
+            </NodeRow>
+          )}
+          {isNanoBanana3Model(node.data.model) && <NodeRow label="Thinking"><select aria-label="Image thinking level" value={node.data.thinkingLevel || nanoBanana3ThinkingDefault} onChange={event => onUpdate(node.id, { thinkingLevel: event.target.value })}>{nanoBanana3ThinkingLevels.map(value => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}</select></NodeRow>}
+          {(isNanoBanana3Model(node.data.model) || isSeedream55Model(node.data.model) || isImage26) && !(generationProvider === "krea" && openAiImage26Variant(node.data.model) === "sunburst") && (
             <NodeRow label="Background">
               <select value={normalizeOpenAiImage26Background(node.data.background)} onChange={(event) => onUpdate(node.id, { background: event.target.value })}>
                 {openAiImage26BackgroundOptions.map((option) => <option key={option} value={option}>{option.charAt(0).toUpperCase() + option.slice(1)}</option>)}
@@ -11105,13 +11490,17 @@ function NodeBody({
   const isKlingO3Pro = isKlingO3ProModel(effectiveVideoModel);
   const isKlingO3 = isKlingO34k || isKlingO3Pro;
   const isKling4 = isKling4Model(effectiveVideoModel);
+  const isHappyWan = isHappyWanModel(effectiveVideoModel);
   const isSeedance25 = isSeedance25Model(effectiveVideoModel);
   const seedanceDraft = isSeedance25 && (directorConnected ? directorSettings?.seedanceDraft : node.data.seedanceDraft) === true;
   const draftUnavailable = seedanceDraft && !supportsSeedanceDraft(generationProvider);
   const selectedDraft = selectedSeedanceDraft(node.data);
   const previewOnlyDraft = node.data.resultItems?.[node.data.selectedResultIndex || 0]?.seedanceDraft?.completionSupported === false;
   const draftProviderName = seedanceDraftProviderName(selectedDraft?.seedanceDraft.provider);
-  const completedDraft = selectedDraft && node.data.resultItems?.find(item => item.seedanceDraftSource === selectedDraft.seedanceDraft.receiptId);
+  const finishResolutions = seedanceDraftCompletionResolutions(selectedDraft?.seedanceDraft.provider);
+  const finishResolution = finishResolutions.includes(node.data.seedanceFinishResolution) ? node.data.seedanceFinishResolution : "1080p";
+  const finishLabel = seedanceDraftResolutionLabel(finishResolution);
+  const completedDraft = selectedDraft && seedanceFinishedResult(node.data, selectedDraft.seedanceDraft.receiptId, finishResolution);
   const seedanceEditing = isSeedance25 && node.data.seedanceTask === "edit";
   const seedanceEditingSupported = ["atlas", "fal"].includes(generationProvider);
   const seedanceEditingUnavailable = seedanceEditing && !seedanceEditingSupported;
@@ -11136,7 +11525,7 @@ function NodeBody({
     ? filmDirectorVideoAspectRatio(effectiveVideoModel, directorSettings.aspectRatio, node.data.aspectRatio)
     : node.data.aspectRatio;
   const atlasSourceFrameAspect = isAtlasVideo && (isSeedance25 || isMiniMaxH3) && Boolean(displayIncoming.startFrameIn?.length);
-  const videoResolutionOptions = isSeedance25 ? seedance25ResolutionOptions : seedanceVideoResolutionOptions;
+  const videoResolutionOptions = isHappyWan ? happyWanResolutionOptions : isSeedance25 ? seedance25ResolutionOptions : seedanceVideoResolutionOptions;
   const displayedVideoResolutionOptions = isAtlasVideo && isSeedance25 && effectiveVideoResolution && !videoResolutionOptions.includes(effectiveVideoResolution)
     ? [...videoResolutionOptions, effectiveVideoResolution]
     : videoResolutionOptions;
@@ -11204,18 +11593,23 @@ function NodeBody({
         onSelectResult={(index, item) => onUpdate(node.id, { selectedResultIndex: index, resultUrl: item.url })}
       />
       {selectedDraft && <div className="seedance-draft-actions">
-        <small title={`Finish using the original ${draftProviderName} key before ${new Date(selectedDraft.seedanceDraft.expiresAt).toLocaleString()}`}>Draft / 480p</small>
+        <small title={`Finish using the original ${draftProviderName} key before ${new Date(seedanceDraftExpiresAt(selectedDraft.seedanceDraft)).toLocaleString()}`}>Draft / 480p</small>
+        {finishResolutions.length > 1 && <select aria-label="Draft finish resolution" value={finishResolution} disabled={running}
+          title={selectedDraft.seedanceDraft.provider === "krea" ? seedance25Krea4kHint : "Final render resolution"}
+          onChange={event => onUpdate(node.id, { seedanceFinishResolution: event.target.value })}>
+          {finishResolutions.map(value => <option key={value} value={value}>{seedanceDraftResolutionLabel(value)}</option>)}
+        </select>}
         <button type="button" disabled={running}
-          title={completedDraft ? "Select the saved 1080p render. No new generation." : `Separately billed render using this draft's original prompt, references and settings. Requires the original ${draftProviderName} key within seven days.`}
+          title={completedDraft ? `Select the saved ${finishLabel} render. No new generation.` : `Separately billed render using this draft's original prompt, references and settings. Requires the original ${draftProviderName} key within ${seedanceDraftLifetimeDays(selectedDraft.seedanceDraft.provider)} days.${selectedDraft.seedanceDraft.provider === "krea" && finishResolution === "4k" ? ` ${seedance25Krea4kHint}` : ""}`}
           onClick={() => onRun(node, "finish-seedance-draft")}>
           <Film size={14} aria-hidden="true" />
-          {node.data.seedanceFinishing && running ? "Finishing..." : completedDraft ? "View 1080p" : showApiCosts ? "Finish at 1080p (Variable cost)" : "Finish at 1080p"}
+          {node.data.seedanceFinishing && running ? "Finishing..." : completedDraft ? `View ${finishLabel}` : `Finish at ${finishLabel}${showApiCosts ? " (Variable cost)" : ""}`}
         </button>
       </div>}
       {previewOnlyDraft && <div className="seedance-draft-actions"><small title={seedanceDraftHint("krea")}>Krea draft / Preview only</small></div>}
       <button className="run-node-button" onClick={() => onRun(node)} disabled={running || !hasVideoPrompt || atlasVideoUnsupported || seedanceEditingUnavailable || draftUnavailable} title={draftUnavailable ? "Draft mode requires Fal, Atlas Cloud, or Krea. Enable a provider or turn Draft off." : seedanceEditingUnavailable ? "Video editing requires Fal or Atlas Cloud" : atlasVideoUnsupported ? "This video model is unavailable through Atlas Cloud" : undefined}>
         {running
-          ? node.data.seedanceFinishing ? "Finishing at 1080p..." : `Running ${formatNodeBatchCount(isSam3Video ? 1 : node.data.batchCount)}...`
+          ? node.data.seedanceFinishing ? `Finishing at ${seedanceDraftResolutionLabel(node.data.seedanceFinishingResolution)}...` : `Running ${formatNodeBatchCount(isSam3Video ? 1 : node.data.batchCount)}...`
           : <RunPriceLabel label={seedanceDraft ? "Run Draft (480p)" : seedanceEditing ? "Edit Video" : "Run Video"} options={videoPriceSettings} visible={showApiCosts} />}
       </button>
       <OutputPortRow node={node} port={outputPort} label="Video output" onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys} />
@@ -11508,21 +11902,21 @@ function NodeBody({
             </NodeRow>
             <NodeRow label="Duration">
               <select value={seedanceEditing ? "source-video" : effectiveVideoDuration} disabled={directorConnected || seedanceEditing} onChange={(event) => onUpdate(node.id, { duration: event.target.value })}>
-                {seedanceEditing ? <option value="source-video">Source video</option> : (isSeedance25 ? seedance25DurationOptions : seedanceVideoDurationOptions).map((option) => (
+                {seedanceEditing ? <option value="source-video">Source video</option> : (isHappyWan ? happyWanDurationOptions : isSeedance25 ? seedance25DurationOptions : seedanceVideoDurationOptions).map((option) => (
                   <option key={option}>{option}</option>
                 ))}
               </select>
             </NodeRow>
             <NodeRow label="Resolution">
-              <select value={effectiveVideoResolution} disabled={directorConnected || seedanceDraft} onChange={(event) => onUpdate(node.id, { resolution: event.target.value })}>
+              <select value={effectiveVideoResolution} disabled={directorConnected || seedanceDraft} title={isSeedance25 && generationProvider === "krea" ? seedance25Krea4kHint : undefined} onChange={(event) => onUpdate(node.id, { resolution: event.target.value })}>
                 {displayedVideoResolutionOptions.map((option) => (
-                  <option key={option} disabled={isAtlasVideo && isSeedance25 && /^(?:1920p|4k)$/i.test(option)}>{option}</option>
+                  <option key={option} disabled={isAtlasVideo && isSeedance25 && /^1920p$/i.test(option)}>{option}</option>
                 ))}
               </select>
             </NodeRow>
             <NodeRow label="Aspect Ratio">
               <select value={seedanceEditing ? "source-video" : atlasSourceFrameAspect ? "source-frame" : effectiveVideoAspectRatio} disabled={directorConnected || atlasSourceFrameAspect || seedanceEditing} onChange={(event) => onUpdate(node.id, { aspectRatio: event.target.value })}>
-                {seedanceEditing ? <option value="source-video">Source video</option> : atlasSourceFrameAspect ? <option value="source-frame">Source frame</option> : (isSeedance25 ? seedance25AspectRatioOptions : seedanceVideoAspectRatioOptions).map((option) => (
+                {seedanceEditing ? <option value="source-video">Source video</option> : atlasSourceFrameAspect ? <option value="source-frame">Source frame</option> : (isHappyWan ? happyWanAspectRatioOptions : isSeedance25 ? seedance25AspectRatioOptions : seedanceVideoAspectRatioOptions).map((option) => (
                   <option key={option}>{option}</option>
                 ))}
               </select>
@@ -11979,6 +12373,7 @@ function formatFrameTimeDisplay(value) {
 
 function getNodeConfig(type) {
   const configs = {
+    imageEditor: { icon: Pencil, input: [{ id: "imageIn", label: "Images", color: portColors.image }], output: [{ id: "imageOut", label: "Image output", color: portColors.image }] },
     vector: { icon: PenTool, input: [{ id: "promptIn", label: "Design brief", color: portColors.prompt }, { id: "imageIn", label: "Images", color: portColors.image }, { id: "transferIn", label: "Mood Board", color: portColors.transfer }], output: [{ id: "imageOut", label: "Selected design", color: portColors.image }] },
     cameraCoverage: { icon: Camera, input: [{ id: "imageIn", label: "Master image", color: portColors.image }], output: [{ id: "imageOut", label: "Selected shot", color: portColors.image }] },
     output: { icon: FolderOutput, input: [{ id: "mediaIn", label: "Media", color: portColors.preview }], output: [] },
@@ -12003,8 +12398,9 @@ function getNodeConfig(type) {
       output: [{ id: "promptOut", label: "Prompt", color: portColors.prompt }]
     },
     text: {
-      icon: Type,
+      icon: MessageSquareText,
       input: [
+        { id: "textIn", label: "Text", color: portColors.prompt },
         { id: "imageIn", label: "Image", color: portColors.image },
         { id: "videoIn", label: "Video", color: portColors.video }
       ],
@@ -12150,15 +12546,15 @@ function getNodeConfig(type) {
   return configs[type];
 }
 
-function createDefaultNodeData(type, label, count) {
-  const title = `${label}${count > 1 ? ` ${count}` : ""}`;
+function createDefaultNodeData(type, label) {
+  const title = label;
   if (type === "output") return normalizeOutputData({ title });
   if (type === "editor") return { title, editorTimeline: createEditorTimeline(), editorNodeWidth: 1100, editorZoom: 48, editorPlayhead: 0, editorStills: [], resultItems: [], resultUrl: "", resultType: "video" };
   if (type === "myNewt") return { title: nodeTypeLabel(type), ...myNewtDefaults };
   if (type === "audioModel") return { title, ...audioModelDefaults };
 
   if (type === "plainText") return { title, text: "" };
-  if (type === "text") return { title, text: "" };
+  if (type === "text") return { title, text: "", assistantVersion: 1, assistantConversation: [], assistantImages: [] };
   if (type === "skillDirector") {
     const directorData = {
       title,
@@ -12242,10 +12638,11 @@ function createDefaultNodeData(type, label, count) {
   if (type === "explore") return { title, ...exploreDefaults() };
   if (type === "cameraCoverage") return { title, ...cameraCoverageDefaults() };
   if (type === "vector") return { title, ...vectorDefaults() };
+  if (type === "imageEditor") return { title, ...imageEditorDefaults() };
   if (type === "coverage") {
     return {
       title,
-      model: creativeImageDefaultModel,
+      model: coverageImageDefaultModel,
       coverageMethod: "Standard",
       resolution: "2K",
       quality: openAiImage2Quality,
@@ -12539,22 +12936,22 @@ function createDefaultNodeData(type, label, count) {
 }
 
 function imageModelRunIssue(model, incoming = {}, provider = "fal", data = {}) {
+  if (isNanoBanana3Model(model) && !["fal", "krea"].includes(provider)) return "Enable Fal or Krea in Settings for Nano Banana 3. Atlas Cloud support is not yet verified.";
+  if (isNanoBanana3Model(model) && data.aspectRatio && !imageModelAspectRatioOptions(model, provider).includes(data.aspectRatio)) return "Choose a supported Nano Banana 3 aspect ratio.";
   if (isSeedream55Model(model) && !["fal", "atlas"].includes(provider)) return "Enable Fal or Atlas Cloud in Settings for Seedream 5.5. Krea does not currently offer it.";
   if (isSeedream55Model(model) && data.aspectRatio && !imageModelAspectRatioOptions(model, provider).includes(data.aspectRatio)) return "Choose a supported Seedream 5.5 aspect ratio for the enabled provider.";
-  if (isOpenAiImage26Model(model) && !["fal", "krea"].includes(provider)) return "Enable Fal or Krea in Settings for GPT Image 2.6. Atlas Cloud support is not yet verified.";
-  if (isNanoBanana21Model(model) && !["fal", "krea"].includes(provider)) return "Enable Fal or Krea in Settings for Nano Banana 2.1. Atlas Cloud support is not yet verified.";
-  if (isNanoBanana21Model(model) && data.aspectRatio && !imageModelAspectRatioOptions(model, provider).includes(data.aspectRatio)) return `Choose a supported Nano Banana 2.1 aspect ratio for ${provider === "krea" ? "Krea" : "Fal"}.`;
+  if (isOpenAiImage26Model(model) && !["fal", "krea", "atlas"].includes(provider)) return "Enable Fal, Krea or Atlas Cloud in Settings for GPT Image 2.6.";
   return "";
 }
 
 function imageModelSelectionPatch(data = {}, model, provider = "fal") {
-  model = migrateSeedreamModel(migrateOpenAiImageModel(model));
+  model = migrateNanoBananaModel(migrateSeedreamModel(migrateOpenAiImageModel(model)));
   return {
     model,
     aspectRatio: normalizeImageModelAspectRatio(data.aspectRatio, model),
     resolution: normalizeImageModelResolutionForModel(data.resolution, model),
     quality: isOpenAiImage26Model(model) ? normalizeOpenAiImage26Quality(data.quality, provider) : normalizeOpenAiImage2Quality(data.quality),
-    background: isNanoBanana21Model(model) ? "auto" : normalizeOpenAiImage26Background(data.background),
+    background: normalizeOpenAiImage26Background(data.background),
     batchCount: data.batchCount || "1",
     ...(isOpenAiImage26Model(model) && provider === "krea" ? openAiImage26KreaSelection({ ...data, model }) : {})
   };
@@ -12579,14 +12976,14 @@ function isModel3DImageInputPort(portId) {
 }
 
 function imageModelAspectRatioOptions(model, provider = "fal") {
+  if (isNanoBanana3Model(model)) return [imageModelAutoAspectRatio, ...nanoBanana3Ratios(provider)];
   if (isSeedream55Model(model)) return [imageModelAutoAspectRatio, ...seedream55Ratios(provider)];
-  if (isNanoBanana21Model(model)) return [imageModelAutoAspectRatio, ...nanoBanana21Ratios(provider)];
   if (isOpenAiImage26Model(model) && provider === "krea") return [imageModelAutoAspectRatio, ...openAiImage26KreaAspectRatios];
   return [imageModelAutoAspectRatio, ...imageModelSupportedAspectRatios(model)];
 }
 
 function imageModelSupportedAspectRatios(model) {
-  if (isNanoBanana21Model(model)) return nanoBanana21Ratios();
+  if (isNanoBanana3Model(model)) return nanoBanana3AspectRatios;
   if (isSeedream55Model(model)) return seedream55AspectRatios;
   return isOpenAiImageModel(model) ? openAiImageAspectRatios : nanoImageAspectRatios;
 }
@@ -12606,6 +13003,7 @@ function isOpenAiImageModel(model) {
 }
 
 function formatOpenAiImage2Quality(value) {
+  if (value === "auto") return "Auto";
   if (value === "xhigh") return "Extra High";
   if (value === "max") return "Maximum";
   const quality = normalizeOpenAiImage2Quality(value);
@@ -12671,7 +13069,7 @@ function isVideoModelUnsupportedInput(node, portId) {
 
 function videoModelUnsupportedInputMessage(model, portId) {
   if (portId === "directorIn" && !videoModelSupportsFilmDirector(model)) {
-    return "Director is available only for Seedance 2.0, Seedance 2.5, Kling 4, Kling O3 Pro, Kling O3 4K, and MiniMax H3.";
+    return "Director is available only for Seedance 2.0, Seedance 2.5, Kling 4, Kling O3 Pro, Kling O3 4K, MiniMax H3, and HappyWan.";
   }
   if (isKlingO3Model(model) && portId === "referenceAudioIn") return `${isKlingO34kModel(model) ? "Kling O3 4K" : "Kling O3 Pro"} generates native audio but does not accept reference audio files.`;
   if (isKling4Model(model) && portId === "referenceAudioIn") return "Kling 4 does not accept reference audio files.";
@@ -12683,6 +13081,13 @@ function videoModelUnsupportedCharacterMessage() {
 }
 
 function videoModelSelectionPatch(data = {}, model) {
+  if (isHappyWanModel(model)) {
+    return { model, seedanceTask: "reference", seedanceDraft: false,
+      duration: isHappyWanModel(data.model) && happyWanDurationOptions.includes(data.duration) ? data.duration : "5 seconds",
+      resolution: isHappyWanModel(data.model) && happyWanResolutionOptions.includes(data.resolution) ? data.resolution : "1080p",
+      aspectRatio: isHappyWanModel(data.model) && happyWanAspectRatioOptions.includes(data.aspectRatio) ? data.aspectRatio : "16:9",
+      generateAudio: data.generateAudio !== false };
+  }
   if (isKling4Model(model)) {
     return {
       model,
@@ -12741,7 +13146,7 @@ function normalizeImageModelResolution(value) {
 }
 
 function imageModelResolutionOptions(model, provider = "fal") {
-  if (isNanoBanana21Model(model)) return nanoBanana21ResolutionOptions;
+  if (isNanoBanana3Model(model)) return nanoBanana3ResolutionOptions;
   if (isSeedream55Model(model)) return seedream55ResolutionOptions;
   if (isOpenAiImage26Model(model) && provider === "krea") return openAiImage26KreaResolutionOptions;
   return imageResolutionOptions;
@@ -12753,7 +13158,7 @@ function normalizeImageModelResolutionForModel(value, model) {
 }
 
 function normalizeAutoAspectModel(value) {
-  value = migrateSeedreamModel(migrateOpenAiImageModel(value));
+  value = migrateNanoBananaModel(migrateSeedreamModel(migrateOpenAiImageModel(value)));
   return autoAspectModelOptions.includes(value) ? value : imageModelNames.openAiImage2;
 }
 
@@ -12993,6 +13398,7 @@ function inputPortDefinitionsForNode(node) {
 
 function outputPortDefinitionsForNode(node) {
   const basePorts = getNodeConfig(node?.type)?.output || [];
+  if (node?.type === "imageEditor") return basePorts.map(port => ({ ...port, disabled: !imageEditorOutput(node.data?.imageEditorPublished), disabledReason: "Update Output in Image Editor before connecting it" }));
   if (isReframeNode(node)) return basePorts.map(port => ({ ...port, color: portColors.image, label: "Selected shot" }));
   if (isFrameItNode(node)) return basePorts.map((port) => ({
     ...port,
@@ -13054,7 +13460,7 @@ function portKindForNodePort(node, portId, role) {
 
 function acceptedInputPortKinds(node, portId) {
   if (node?.type === "output" && portId === "mediaIn") return ["image", "video", "audio", "transfer", "character"];
-  if (["myNewt", "vector"].includes(node?.type) && portId === "imageIn") return ["image", "character", "transfer"];
+  if (["myNewt", "vector", "imageEditor"].includes(node?.type) && portId === "imageIn") return ["image", "character", "transfer"];
   const inputKind = portKindForNodePort(node, portId, "input");
   if (inputKind === "preview") return ["image", "video", "audio", "model3d", "transfer", "character"];
   return inputKind ? [inputKind] : [];
@@ -13473,7 +13879,7 @@ function connectedText(items = []) {
   return items
     .map(({ source }) => {
       if (source.type === "explore") return "";
-      if (source.type === "text") return source.data.resultText || source.data.text;
+      if (source.type === "text") return source.data.resultText || "";
       if (source.type === "skillDirector") return source.data.resultText || source.data.text;
       if (source.type === "plainText") return source.data.text;
       if (source.type === "imageModel" || source.type === "videoModel" || source.type === "utility") return source.data.resultText;
@@ -13639,6 +14045,7 @@ function expandVideoDirectorPackageIncoming(incoming = {}, incomingByNode = {}, 
 
 
 function connectedOutputItem(source, edge) {
+  if (source?.type === "imageEditor") return edge?.from?.port === "imageOut" ? imageEditorOutput(source.data.imageEditorPublished) : null;
   if (isLayersNode(source)) {
     const data = normalizeLayersData(source.data);
     return edge?.from?.port === "utilityOut" ? data.resultItems[data.selectedResultIndex] || null : null;
@@ -14163,17 +14570,19 @@ async function runVideoModelGeneration({ node, prompt, incoming, incomingByNode,
     ...characterReferences.map((item) => ({ url: item.url, label: item.label, type: "image" }))
   ];
   const collectedVideoItems = connectedAssetItems(incoming.referenceVideoIn, { prompt });
-  // Kling 4 binds every authored alias before the server deduplicates media.
-  const referenceImageItems = isKling4Model(effectiveModel) ? collectedImageItems : uniqueAssetItems(collectedImageItems);
-  const referenceVideoItems = isKling4Model(effectiveModel) ? collectedVideoItems : uniqueAssetItems(collectedVideoItems);
+  // These providers bind authored aliases before the server deduplicates media.
+  const referenceImageItems = isKling4Model(effectiveModel) || isHappyWanModel(effectiveModel) ? collectedImageItems : uniqueAssetItems(collectedImageItems);
+  const referenceVideoItems = isKling4Model(effectiveModel) || isHappyWanModel(effectiveModel) ? collectedVideoItems : uniqueAssetItems(collectedVideoItems);
   const characterVoiceReferences = characterVoiceReferenceInputs(incoming);
-  const referenceAudioItems = uniqueAssetItems(connectedAssetItems(incoming.referenceAudioIn, { prompt })).map(item => {
+  const collectedAudioItems = connectedAssetItems(incoming.referenceAudioIn, { prompt });
+  const referenceAudioItems = (isHappyWanModel(effectiveModel) ? collectedAudioItems : uniqueAssetItems(collectedAudioItems)).map(item => {
     const voice = characterVoiceReferences.find(({ source, url }) => url === item.url && characterConnections?.some(connection => connection.source.id === source.id));
     // A direct voice wire must not steal the same Character's image alias.
     return voice ? { ...item, label: `Character voice ${characterTag(voice.source)}` } : item;
   });
   const characterVoiceItems = characterVoices.map((url, index) => ({ url, label: `Character voice ${index + 1}`, type: "audio" }));
-  const audioItems = uniqueAssetItems([...referenceAudioItems, ...characterVoiceItems]);
+  const combinedAudioItems = [...referenceAudioItems, ...characterVoiceItems];
+  const audioItems = isHappyWanModel(effectiveModel) ? combinedAudioItems : uniqueAssetItems(combinedAudioItems);
   const { response, data } = await nodeApi.generateVideo(buildVideoGenerationRequest({
     node,
     prompt,
@@ -14279,6 +14688,7 @@ function connectedPreviewSources(items = []) {
 
 function previewSourceResultItems(source, edge, sourceType = "image") {
   if (!source) return [];
+  if (source.type === "imageEditor") return edge?.from?.port === "imageOut" ? normalizeImageEditorData(source.data).resultItems : [];
   if (isLayersNode(source)) return edge?.from?.port === "utilityOut" ? normalizeLayersData(source.data).resultItems : [];
   if (isReframeNode(source)) return edge?.from?.port === reframeOutputPort(source) ? normalizeCameraCoverageData(source.data).resultItems : [];
   if (source.type === "vector") return edge?.from?.port === "imageOut" ? normalizeVectorData(source.data).resultItems : [];
@@ -14866,10 +15276,8 @@ function promptPiecesForSource(source, { namedCharacterReferences = false } = {}
   }
 
   if (source.type === "style") {
-    const selectedPreset = source.data.stylePreset || "None";
     return [
-      libraryLookPrompt(source.data),
-      stylePresetPrompts[selectedPreset] || "",
+      ...stylePromptPieces(source.data),
       gradePromptPiece(source.data)
     ].filter(Boolean);
   }
@@ -14885,6 +15293,49 @@ function promptPiecesForSource(source, { namedCharacterReferences = false } = {}
   if (source.type !== "transfer" || !source.data.activated || !source.data.resultUrl) return [];
 
   return [source.data.hiddenPrompt || transferPromptSuffix].filter(Boolean);
+}
+
+function stylePromptPieces(data = {}) {
+  return [libraryLookPrompt(data), stylePresetPrompts[data.stylePreset || "None"] || ""].filter(Boolean);
+}
+
+function assistantLookContext(target, incomingByNode = {}) {
+  const connections = (incomingByNode[target.id]?.styleIn || []).filter(({ source }) => source.type === "style");
+  return normalizeAssistantLook({
+    style: connections.flatMap(({ source }) => stylePromptPieces(source.data)).join("\n\n"),
+    grade: connections.map(({ source }) => gradePromptPiece(source.data)).filter(Boolean).join("\n\n"),
+    gradeReferenceUrls: filmStillGradeReferences(connections).map(item => item.url)
+  });
+}
+
+function assistantModelContext(target, incomingByNode = {}) {
+  const instructions = imageInstructionSourcesForModel(target.data.model, incomingByNode[target.id] || {});
+  const connections = [...new Map(instructions.filter(({ source, edge }) =>
+    ["camera", "transfer", "character"].includes(source.type) && edge?.from?.port !== "voiceOut")
+    .map(connection => [connection.source.id, connection])).values()];
+  assertCharacterOutputReferences(connections);
+  const namedCharacters = activeConnectedCharacterSources(instructions, incomingByNode).length > 1;
+  const references = connections.filter(({ source }) => source.type !== "camera").map(({ source, edge }) => {
+    if (source.type === "transfer" && (!source.data.activated || !source.data.resultUrl)) {
+      throw new Error("Lock the connected Mood Board before sending an Assistant request. No request was submitted.");
+    }
+    return {
+      role: source.type === "character" ? "character" : "moodboard",
+      url: connectedOutputUrl(source, edge),
+      label: source.type === "character" ? characterReferenceLabel(source, namedCharacters) : moodBoardOutputFileName,
+      tag: source.type === "character" ? `@${characterTag(source)}` : "",
+      instructions: promptPiecesForSource(source, { namedCharacterReferences: namedCharacters }).join("\n\n")
+    };
+  });
+  const characterTags = references.filter(item => item.role === "character").map(item => item.tag.toLowerCase());
+  if (new Set(characterTags).size !== characterTags.length) throw new Error("Give each connected Character a distinct name so Assistant can match the correct sheet. No request was submitted.");
+  return {
+    look: assistantLookContext(target, incomingByNode),
+    controls: normalizeAssistantControls({
+      camera: connections.filter(({ source }) => source.type === "camera").flatMap(({ source }) => cameraPromptPieces(source)).join("\n\n"),
+      references
+    })
+  };
 }
 
 async function extractCustomPaletteFromFile(file) {
@@ -15468,10 +15919,13 @@ function formatSkillDirectorFinalPromptForClient(text = "", audioMode = "product
 
 function normalizeCurrentNode(node) {
   const nextNode = clearStaleRunningState(node);
-  const migratedData = migrateSeedreamSettings(migrateOpenAiImageSettings(nextNode.data || {}));
+  const migratedData = migrateNanoBananaSettings(migrateSeedreamSettings(migrateOpenAiImageSettings(nextNode.data || {})));
   const data = nextNode.type === "character" ? repairCustomCharacterSheetBases(migratedData) : migratedData;
   if (nextNode.type === "output") return { ...nextNode, data: normalizeOutputData(data) };
-  if (nextNode.type === "editor") return { ...nextNode, data: { ...data, editorTimeline: normalizeEditorTimeline(data.editorTimeline), editorNodeWidth: normalizeEditorNodeWidth(data.editorNodeWidth), resultType: "video" } };
+  if (nextNode.type === "imageEditor") return { ...nextNode, data: normalizeImageEditorData(data) };
+  if (nextNode.type === "editor") return { ...nextNode, data: { ...data,
+    title: !data.title || /^Editor(?: \d+| Copy)*$/.test(data.title) ? nodeTypeLabel("editor") : data.title,
+    editorTimeline: normalizeEditorTimeline(data.editorTimeline), editorNodeWidth: normalizeEditorNodeWidth(data.editorNodeWidth), resultType: "video" } };
   if (nextNode.type === "myNewt") {
     const title = data.title === "My Newt" || !data.title ? nodeTypeLabel(nextNode.type) : data.title;
     return { ...nextNode, data: { ...myNewtDefaults, ...data, title } };
@@ -15515,8 +15969,10 @@ function normalizeCurrentNode(node) {
       ...nextNode,
       data: {
         ...data,
+        assistantVersion: 1,
         title: textModelTitleFromLegacy(data.title),
         text: data.text || "",
+        assistantMessage: data.assistantMessage ?? data.smartTextRevision ?? "",
         resultText: data.resultText || ""
       }
     };
@@ -15932,8 +16388,8 @@ function storyboardResolutionForNode(node) {
 }
 
 function storyboardModelAspectRatios(model, provider = "fal") {
+  if (isNanoBanana3Model(model)) return storyboardAspectRatioOptions.filter(ratio => nanoBanana3Ratios(provider).includes(ratio));
   if (isSeedream55Model(model)) return storyboardAspectRatioOptions.filter(ratio => seedream55Ratios(provider).includes(ratio));
-  if (isNanoBanana21Model(model)) return storyboardAspectRatioOptions.filter(ratio => nanoBanana21Ratios(provider).includes(ratio));
   return provider === "krea" && isOpenAiImage26Model(model) ? openAiImage26KreaAspectRatios : storyboardAspectRatioOptions;
 }
 
@@ -16579,8 +17035,8 @@ function normalizeModel3DData(data = {}) {
 }
 
 function normalizeImageModelData(data = {}) {
-  data = migrateSeedreamSettings(migrateOpenAiImageSettings(data));
-  const model = isRetiredNanoBanana2Model(data.model) ? imageModelNames.nanoBanana21 : imageModelOptions.includes(data.model) ? data.model : data.model ? imageModelNames.nanoBananaPro : imageModelNames.openAiImage2;
+  data = migrateNanoBananaSettings(migrateSeedreamSettings(migrateOpenAiImageSettings(data)));
+  const model = imageModelOptions.includes(data.model) ? data.model : data.model ? imageModelNames.nanoBananaPro : imageModelNames.openAiImage2;
   const { kreaCreativity: _retiredControl, enablePromptExpansion: _retiredExpansion, ideogramSourceUrl: _retiredSource, ...savedData } = data;
   return {
     ...savedData,
@@ -16590,7 +17046,7 @@ function normalizeImageModelData(data = {}) {
     aspectRatio: normalizeImageModelAspectRatio(data.aspectRatio, model),
     resolution: normalizeImageModelResolutionForModel(data.resolution, model),
     quality: isOpenAiImage26Model(model) ? normalizeOpenAiImage26Quality(data.quality) : normalizeOpenAiImage2Quality(data.quality),
-    background: isNanoBanana21Model(model) ? "auto" : normalizeOpenAiImage26Background(data.background),
+    background: normalizeOpenAiImage26Background(data.background),
     batchCount: data.batchCount || "1",
     settingsOpen: data.settingsOpen !== false
   };
@@ -16622,7 +17078,7 @@ function normalizeAutoAspectData(data = {}) {
 }
 
 function normalizeCoverageData(data = {}) {
-  data = migrateSeedreamSettings(migrateOpenAiImageSettings(data));
+  data = migrateNanoBananaSettings(migrateSeedreamSettings(migrateOpenAiImageSettings(data)));
   const model = coverageModelOptions.includes(data.model) ? data.model : imageModelNames.openAiImage2;
   const resultItems = normalizedResultItems(data.resultItems, data.resultUrl, "image");
   const selectedResultIndex = Math.min(
@@ -16708,10 +17164,7 @@ function normalizeCharacterSheetVariants(data = {}) {
 }
 
 function textModelTitleFromLegacy(title) {
-  const value = String(title || "").trim();
-  if (!value) return "Smart Text Model";
-  const match = value.match(/^(?:Text(?: Model)?|Smart Text(?: Model)?)( \d+)?$/i);
-  return match ? `Smart Text Model${match[1] || ""}` : value;
+  return assistantTitle(title);
 }
 
 function normalizeUtilityData(data = {}) {

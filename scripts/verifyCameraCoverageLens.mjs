@@ -36,7 +36,7 @@ export async function verifyCameraCoverageLens(page, screenshots) {
   assert.equal(firstRequest.prompt, coverageLensPrompt("18", "camera"));
   assert.equal(firstRequest.references.length, 1); assert.equal(firstRequest.references[0].url, base.url);
   assert.equal(firstJob.sourceVersionId, base.id);
-  assert.equal(firstRequest.model, "Nano Banana 2.1"); assert.match(firstRequest.title, /Shot 1 - 18mm/);
+  assert.equal(firstRequest.model, "Nano Banana 3"); assert.match(firstRequest.title, /Shot 1 - 18mm/);
   assert.equal(await button("Select Shot 1").locator(".coverage-shot-progress").getAttribute("aria-label"), "Changing lens for Shot 1");
   assert.equal(await refine.isDisabled(), true); assert.equal(await upscale.isDisabled(), true); assert.equal(await change.isDisabled(), true);
   assert.equal(await page.locator(`[data-job-id="${firstJob.id}"] button`).count(), 0, "active image jobs cannot be polled or released as durable video receipts");
@@ -57,7 +57,7 @@ export async function verifyCameraCoverageLens(page, screenshots) {
   const first = (await state()).coverageShots[0], lensVersion = first.versions.at(-1);
   assert.equal(first.label, "Lens study"); assert.equal(first.lensTarget, "85"); assert.equal(first.lensFraming, "subject");
   assert.equal(lensVersion.lens.targetMm, 18); assert.equal(lensVersion.lens.framing, "camera");
-  assert.equal(lensVersion.model, "Nano Banana 2.1"); assert.equal(lensVersion.sourceVersionId, base.id);
+  assert.equal(lensVersion.model, "Nano Banana 3"); assert.equal(lensVersion.sourceVersionId, base.id);
   assert.equal((await state()).coverageView, "master", "completion does not steal the monitor");
   assert.equal((await state()).resultItems.length, 15, "original, refinement and lens versions publish to Preview");
   assert.equal(await page.locator(".coverage-shot-progress").count(), 0);

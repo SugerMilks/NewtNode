@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { normalizedResultItems } from "../src/mediaResults.js";
 import { nonOverlappingPosition } from "../src/nodeGeometry.js";
 import { storyboardPanelEditingLocked } from "../src/storyboardWorkflow.js";
+import { nodeApi } from "../src/api/newtApi.js";
 
 const source = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
 const body = source.slice(source.indexOf("  async function acceptAiImageEdit("), source.indexOf("  async function applyPreviewLayoutImageEdit("));
@@ -50,8 +51,7 @@ test("a deleted, changed or generating source cannot be overwritten", async () =
 });
 
 test("the image editing API wrapper does not use the generic retrying transport", () => {
-  const api = readFileSync(new URL("../src/api/newtApi.js", import.meta.url), "utf8");
-  const section = api.slice(api.indexOf("editImage(form)"), api.indexOf("editImage(form)") + 1800);
+  const section = nodeApi.editImage.toString();
   assert.match(section, /fetch\(/); assert.doesNotMatch(section, /postNodeJson|postNodeForm/);
 });
 

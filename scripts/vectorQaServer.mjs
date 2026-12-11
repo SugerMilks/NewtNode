@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { secureVectorAssetResponse } from "../server/routes/ideogramVector.js";
 
 // Real local media delivery exercises browser downloads, which do not reliably
 // pass through Playwright request interception. Never forward app API traffic.
@@ -10,6 +11,7 @@ export async function startVectorQaServer({ svg, png, assets = new Map(), servic
       if (pathname.startsWith("/api/")) { res.writeHead(403); res.end("Real app API disabled in QA"); return; }
       if (pathname.startsWith("/outputs/vector-qa/") || pathname.startsWith("/uploads/vector-qa/")) {
         const isSvg = pathname.endsWith(".svg");
+        if (isSvg) secureVectorAssetResponse({ path: pathname }, res, () => {});
         res.writeHead(200, { "Content-Type": isSvg ? "image/svg+xml" : "image/png", "Content-Disposition": `inline; filename="${pathname.split("/").at(-1)}"` });
         res.end(assets.get(pathname) || (isSvg ? svg : png)); return;
       }

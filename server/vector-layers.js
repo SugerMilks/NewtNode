@@ -5,7 +5,7 @@ import { applyVectorArtworkOperation, vectorPaintEntries, vectorTextInfo } from 
 import { vectorSelectionGroup } from "../src/vectorLayerOrganization.js";
 
 const namespace = "http://www.w3.org/2000/svg";
-const drawable = new Set(["g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text"]);
+const drawable = new Set(["g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "image", "use"]);
 const attribute = (node, name) => node.attrs?.find(a => a.name === name)?.value;
 const setAttribute = (node, name, value) => {
   node.attrs = node.attrs.filter(a => a.name !== name);
@@ -35,7 +35,7 @@ export function editVectorDocument(input, { operations = [], backgroundKeys = []
     return operation.operations;
   });
   if (operations.length > 500) fail("Save a version before making more than 500 layer edits.");
-  const safe = sanitizeVectorSvg(input, { allowEmpty: true });
+  const safe = sanitizeVectorSvg(input, { allowEmpty: true, allowMixed: true });
   const root = parseFragment(safe.svg).childNodes.find(node => node.tagName === "svg");
   const nodes = new Map(), usedIds = new Set();
   const collectIds = node => { if (attribute(node, "id")) usedIds.add(attribute(node, "id")); for (const child of node.childNodes || []) if (child.attrs) collectIds(child); };
@@ -206,7 +206,7 @@ export function editVectorDocument(input, { operations = [], backgroundKeys = []
       const title = node.childNodes.find(child => child.tagName === "title");
       const titleText = title?.childNodes.filter(child => child.nodeName === "#text").map(child => child.value).join("");
       const fill = attribute(node, "fill");
-      const labels = { g: "Group", path: "Path", rect: "Rectangle", circle: "Circle", ellipse: "Ellipse", text: "Text", line: "Line", polyline: "Polyline", polygon: "Polygon" };
+      const labels = { g: "Group", path: "Path", rect: "Rectangle", circle: "Circle", ellipse: "Ellipse", text: "Text", line: "Line", polyline: "Polyline", polygon: "Polygon", image: "Image", use: "Linked shape" };
       const opacityValue = attribute(node, "opacity"), opacity = opacityValue?.endsWith("%") ? Number(opacityValue.slice(0, -1)) / 100 : Number(opacityValue ?? 1);
       layers.push({ key, parentKey, depth, index: index++, kind: node.tagName, name: (titleText || (key.startsWith("newt-object-") ? `${labels[node.tagName]} ${key.slice(12)}` : key)).slice(0, 120),
         locked: locked.has(key), parentLocked: Boolean(ancestorLocked(node.parentNode)), opacity: Math.max(0, Math.min(1, opacity)),
@@ -228,6 +228,6 @@ export function editVectorDocument(input, { operations = [], backgroundKeys = []
     for (const node of nodes.values()) if (!keep.has(node)) setAttribute(node, "display", "none");
   }
   // Revalidate the modified document before it can reach either the browser or Sharp.
-  const result = sanitizeVectorSvg(serializeOuter(root), { allowEmpty: true });
+  const { embeddedImages, ...result } = sanitizeVectorSvg(serializeOuter(root), { allowEmpty: true, allowMixed: true });
   return { ...result, layers, palette, lockedKeys: [...locked], backgroundKeys: background, backgroundVisible: background.some(key => !layers.find(layer => layer.key === key)?.hidden) };
 }

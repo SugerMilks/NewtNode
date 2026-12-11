@@ -165,7 +165,7 @@ export function useMyNewt(adapter) {
         const created = await a.create(p.type, p);
         result = { createdId: created.id };
       } else if (action.operation === "preset") {
-        result = await a.insertPreset(p.presetId, p.bindings || {}, p.presetRevision);
+        result = await a.insertPreset(p.presetId, p.bindings || {}, p.presetRevision, p.presetModelPatches || []);
       } else if (action.operation === "update") {
         guard(node);
         if (task.execution === "local") validateLocalUpdate(node, p.patch, graph, permissions, task.createdIds);

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import * as nano from "../src/nanoBanana21.js";
+import * as nano3 from "../src/nanoBanana3.js";
+import { createNanoBanana3Generator } from "../server/nano-banana-3.js";
 import { isRetiredNanoBanana2Model } from "../src/retiredImageModels.js";
 import { imageModelNames, imageModelOptions, coverageModelOptions, storyboardImageModelOptions, normalizeModelPreferences } from "../src/modelOptions.js";
 import { characterSheetModelOptions, characterSheetGenerationSettings } from "../src/characterSheetModels.js";
@@ -11,8 +12,6 @@ import { normalizeMyNewtFavoriteModels } from "../src/myNewt/favoriteModels.js";
 import * as krea from "../src/kreaApi.js";
 import { supportsAtlasImageModel } from "../src/atlasImages.js";
 import { estimateImageRunCost } from "../src/generationPricing.js";
-import { parseKreaPricing } from "../server/pricing-sources.js";
-import { createNanoBanana21Generator } from "../server/nano-banana-21.js";
 import { createSeedream55Generator } from "../server/seedream5-5.js";
 import { createSingleSubmissionFalClient } from "../server/fal-single-submission.js";
 import { normalizeCharacterWardrobeRequest } from "../server/character-wardrobe.js";
@@ -20,7 +19,7 @@ import * as seedream from "../src/seedream55.js";
 import * as image25 from "../src/openAiImage26.js";
 import { nodeApi, generationApi } from "../src/api/newtApi.js";
 
-const model = nano.nanoBanana21ModelName, prompt = "A cinematic location with the referenced actor.";
+const model = nano3.nanoBanana3ModelName, prompt = "A cinematic location with the referenced actor.";
 const references = ["/uploads/identity.png", "/uploads/location.png"];
 const source = readFileSync(new URL("../server/index.js", import.meta.url), "utf8");
 const serverFunction = name => {
@@ -29,59 +28,37 @@ const serverFunction = name => {
   return `${source.slice(start - 6, start) === "async " ? "async " : ""}${source.slice(start, source.indexOf("\n}", start) + 2)}`;
 };
 
-test("2.1 is distinct from 2, available throughout image tools, and does not replace defaults", () => {
-  for (const name of [model, nano.nanoBanana21FalTextEndpoint, nano.nanoBanana21FalEditEndpoint, "gemini-nano-banana-2.1"]) {
-    assert.equal(nano.isNanoBanana21Model(name), true);
-    assert.equal(isRetiredNanoBanana2Model(name), false);
+test("retired selections migrate to 3 across tools without changing media or explicit preferences", () => {
+  for (const name of ["Nano Banana 2", "Nano Banana 2.1", "google/nano-banana-2.1", "google/nano-banana-2.1/edit", "/generate/image/google/nano-banana-2.1", "gemini-nano-banana-2.1"]) {
+    assert.equal(nano3.migrateNanoBananaModel(name), model);
+    assert.equal(characterSheetGenerationSettings(name).model, model);
+    assert.equal(storyboardImageSettings({ model: name }).model, model);
+    assert.equal(normalizeMyNewtFavoriteModels({ favoriteImageModel: name }).favoriteImageModel, model);
   }
-  assert.equal(isRetiredNanoBanana2Model("Nano Banana 2"), true);
-  for (const name of ["Nano Banana 2", "Nano Banana Pro", "Nano Banana 2.10", "Nano Banana 2.1 Pro", undefined]) assert.equal(nano.isNanoBanana21Model(name), false);
-  for (const options of [imageModelOptions, coverageModelOptions, storyboardImageModelOptions, characterSheetModelOptions, exploreModels]) assert.ok(options.includes(model));
-  assert.equal(normalizeModelPreferences().image[model], true);
-  assert.equal(normalizeModelPreferences({ image: { [model]: false } }).image[model], false);
-  assert.equal(normalizeMyNewtFavoriteModels({ favoriteImageModel: model }).favoriteImageModel, model);
+  for (const value of ["Nano Banana Pro", "Nano Banana 2.10", "Nano Banana 2.1 Pro", undefined]) assert.equal(nano3.migrateNanoBananaModel(value), value);
+  const original = { model: "Nano Banana 2.1", characterSheetModel: "Nano Banana 2.1", autoAspectModel: "Nano Banana 2.1",
+    frameItImageModel: "Nano Banana 2.1", favoriteImageModel: "Nano Banana 2.1", prompt: "Nano Banana 2.1",
+    results: [{ model: "Nano Banana 2.1", url: "/outputs/old.png", cost: { amountUsd: 0.0755 } }] };
+  const migrated = nano3.migrateNanoBananaSettings(original);
+  for (const field of ["model", "characterSheetModel", "autoAspectModel", "frameItImageModel", "favoriteImageModel"]) assert.equal(migrated[field], model);
+  assert.equal(migrated.results, original.results);
+  assert.equal(migrated.prompt, original.prompt);
+  assert.equal(original.model, "Nano Banana 2.1");
+  assert.equal(nano3.migrateNanoBananaSettings(migrated), migrated);
+  assert.equal(normalizeModelPreferences({ image: { "Nano Banana 2.1": false } }).image[model], false);
+  assert.equal(normalizeModelPreferences({ image: { "Nano Banana 2.1": false, [model]: true } }).image[model], true);
+  for (const options of [imageModelOptions, coverageModelOptions, storyboardImageModelOptions, characterSheetModelOptions, exploreModels]) {
+    assert.ok(options.includes(model)); assert.equal(options.includes("Nano Banana 2.1"), false);
+    assert.equal(new Set(options).size, options.length);
+  }
   assert.equal(characterSheetGenerationSettings().model, "Nano Banana Pro");
   assert.equal(storyboardImageSettings().model, "OpenAI Image 2.6 Flare");
-  assert.equal(characterSheetGenerationSettings(model).resolution, "4K");
-  assert.equal(storyboardCharacterImageSettings({ model }).resolution, "4K");
-  assert.equal(storyboardImageSettings({ model, aspectRatio: "2:1" }).aspectRatio, "16:9");
-});
-
-test("provider payloads preserve every supported resolution, ratio, reference and thinking level", () => {
-  for (const provider of ["fal", "krea"]) for (const resolution of nano.nanoBanana21ResolutionOptions) for (const aspectRatio of nano.nanoBanana21Ratios(provider)) {
-    const input = nano.buildNanoBanana21Input({ prompt, images: references, provider, resolution, aspectRatio });
-    assert.equal(input.resolution, resolution); assert.equal(input.aspect_ratio, aspectRatio);
-    assert.deepEqual(input.image_urls, references); assert.equal(input.thinking_level, "high");
-    if (provider === "krea") {
-      assert.deepEqual(krea.buildKreaImageInput({ modelName: model, prompt, referenceUrls: references, resolution, aspectRatio }), input);
-      assert.equal(input.num_images, undefined); assert.equal(input.limit_generations, undefined);
-    } else { assert.equal(input.num_images, 1); assert.equal(input.limit_generations, true); }
-  }
-  assert.equal(krea.kreaEndpointForModel("image", model), nano.nanoBanana21KreaEndpoint);
-  assert.equal(supportsAtlasImageModel(model), false);
-  assert.throws(() => nano.buildNanoBanana21Input({ prompt, provider: "krea", aspectRatio: "8:1" }), /aspect ratio/);
-});
-
-test("invalid inputs are rejected instead of truncating references or silently switching models", () => {
-  for (const patch of [{ images: Array(15).fill("/uploads/a.png") }, { images: [null] }, { images: "bad" }, { provider: "atlas" }, { resolution: "0.5K" }, { resolution: "8K" }, { aspectRatio: "2:1" }, { maskUrl: "mask.png" }, { background: "transparent" }, { prompt: "hi" }, { prompt: "x".repeat(50001) }])
-    assert.throws(() => nano.buildNanoBanana21Input({ prompt, ...patch }), { status: 400 });
-  assert.equal(nano.buildNanoBanana21Input({ prompt, images: Array(14).fill("/uploads/a.png") }).image_urls.length, 14);
-});
-
-test("Krea pricing has its own published table; unverified Fal and Atlas costs stay unknown", () => {
-  for (const resolution of nano.nanoBanana21ResolutionOptions) {
-    assert.equal(estimateImageRunCost({ model, provider: "krea", resolution, batchCount: 2 }), nano.nanoBanana21KreaPrices[resolution] * 2);
-    for (const provider of ["fal", "atlas"]) assert.equal(estimateImageRunCost({ model, provider, resolution }), null);
-  }
-  const endpoint = nano.nanoBanana21KreaEndpoint;
-  const entry = parseKreaPricing({ openapi: "3.1.0", paths: { [endpoint]: { post: { "x-krea-pricing": { type: "fixed", unit: "request", currency: "USD",
-    price_points: Object.entries(nano.nanoBanana21KreaPrices).map(([resolution, amount]) => ({ amount, dimensions: { resolution } })) } } } } }).find(row => row.id === `krea:${endpoint}`);
-  assert.equal(entry.entry.points.length, 3);
+  for (const provider of ["fal", "krea", "atlas"]) assert.equal(estimateImageRunCost({ model, provider }), null);
 });
 
 function generatorHarness(overrides = {}) {
   const uploads = [], calls = [], client = {};
-  const generate = createNanoBanana21Generator({
+  const generate = createNanoBanana3Generator({
     readLocalAsset: async url => ({ buffer: url, mimeType: "image/png" }),
     uploadImageInputToFal: async (asset, _index, actualClient) => { assert.equal(actualClient, client); uploads.push(asset); return `https://example.com${asset.buffer}`; },
     promptWithReferenceLabels: (text, inputs) => `${text}\n${inputs.map(item => item.label).join(",")}`,
@@ -91,12 +68,12 @@ function generatorHarness(overrides = {}) {
   return { uploads, calls, generate: request => generate(request, "fixture-key") };
 }
 
-test("Fal uses genuine 2.1 text/edit endpoints with captured credentials and ordered labeled references", async () => {
+test("Fal uses Nano Banana 3 text/edit endpoints with captured credentials and ordered labeled references", async () => {
   const h = generatorHarness();
   for (const imagePromptUrls of [[], references]) {
     const output = await h.generate({ prompt, imagePromptUrls, imagePromptLabels: ["Actor", "Park"], resolution: "4K", aspectRatio: "16:9" });
-    assert.equal(output.endpoint, imagePromptUrls.length ? nano.nanoBanana21FalEditEndpoint : nano.nanoBanana21FalTextEndpoint);
-    assert.equal(output.thinkingLevel, "high"); assert.equal(output.requestId, "fixture-job");
+    assert.equal(output.endpoint, imagePromptUrls.length ? nano3.nanoBanana3FalEditEndpoint : nano3.nanoBanana3FalTextEndpoint);
+    assert.equal(output.thinkingLevel, "medium"); assert.equal(output.requestId, "fixture-job");
   }
   assert.equal(h.calls.length, 2); assert.match(h.calls[1].input.prompt, /Actor,Park/);
   assert.deepEqual(h.calls[1].input.image_urls, references.map(url => `https://example.com${url}`));
@@ -104,7 +81,7 @@ test("Fal uses genuine 2.1 text/edit endpoints with captured credentials and ord
 
 test("invalid sources and expanded prompts stop before uploads; failed generations are not replayed", async () => {
   for (const [overrides, request, match] of [
-    [{}, { resolution: "0.5K" }, /resolution/],
+    [{}, { resolution: "0.5K" }, /supports 1K/],
     [{ readLocalAsset: async () => ({ mimeType: "video/mp4" }) }, {}, /must be images/],
     [{ promptWithReferenceLabels: () => "x".repeat(50001) }, {}, /50,000/]
   ]) {
@@ -117,8 +94,8 @@ test("invalid sources and expanded prompts stop before uploads; failed generatio
   await assert.rejects(h.generate({ prompt }), /Provider failed/); assert.equal(submissions, 1);
 });
 
-test("SDK retryable failures cannot repeat a Nano Banana 2.1 paid POST", async () => {
-  for (const endpoint of [nano.nanoBanana21FalTextEndpoint, nano.nanoBanana21FalEditEndpoint]) {
+test("SDK retryable failures cannot repeat a Nano Banana 3 paid POST", async () => {
+  for (const endpoint of [nano3.nanoBanana3FalTextEndpoint, nano3.nanoBanana3FalEditEndpoint]) {
     let posts = 0;
     const client = createSingleSubmissionFalClient({ credentials: "fixture-key", endpoint, model }, async () => { posts++; throw new TypeError("Network error"); });
     await assert.rejects(client.queue.submit(endpoint, { input: { prompt } }), /Check Fal history/);
@@ -132,8 +109,8 @@ function routeHarness(provider, fail = false) {
   let handler, json, status = 200;
   const requests = [], history = [], uploads = [];
   const env = provider === "fal" ? { FAL_KEY: "fixture-key" } : provider === "krea" ? { KREA_API_KEY: "fixture-key" } : { ATLAS_API_KEY: "fixture-key" };
-  const deps = { ...nano, ...krea, ...seedream, ...image25, isRetiredNanoBanana2Model, imageModelNames, normalizeCharacterWardrobeRequest,
-    createNanoBanana21Generator, createSeedream55Generator, process: { env }, app: { post: (_path, _limiter, callback) => { handler = callback; } }, imageGenerationRequestLimiter: null,
+  const deps = { ...nano3, createNanoBanana3Generator, ...krea, ...seedream, ...image25, isRetiredNanoBanana2Model, imageModelNames, normalizeCharacterWardrobeRequest,
+    createSeedream55Generator, process: { env }, app: { post: (_path, _limiter, callback) => { handler = callback; } }, imageGenerationRequestLimiter: null,
     atlasMediaEnabled: () => provider === "atlas", supportsAtlasImageModel,
     httpError: (status, message) => Object.assign(new Error(message), { status }), sendApiError: (_res, error) => { status = error.status || 500; json = { error: error.message }; },
     isLocalAssetUrl: url => typeof url === "string" && url.startsWith("/uploads/"), cleanImagePromptLabel: label => label || "",
@@ -182,6 +159,49 @@ test("Seedream 5.5 route saves reference outputs under the new model and rejects
   }
 });
 
+test("Nano Banana 3 route keeps exact endpoints, PNG background, thinking and unknown costs", async () => {
+  const h = routeHarness("fal");
+  for (const imagePromptUrls of [[], references]) {
+    const result = await h.run({ model: nano3.nanoBanana3ModelName, resolution: "8K", imagePromptUrls, background: "transparent", thinkingLevel: "high" });
+    assert.equal(result.status, 200, result.data?.error);
+    const call = h.requests.at(-1), row = h.history.at(-1);
+    assert.equal(call.endpoint, imagePromptUrls.length ? nano3.nanoBanana3FalEditEndpoint : nano3.nanoBanana3FalTextEndpoint);
+    assert.equal(call.input.background, "transparent"); assert.equal(call.input.thinking_level, "high"); assert.equal(call.input.resolution, "8K");
+    assert.equal(row.modelName, nano3.nanoBanana3ModelName); assert.equal(row.cost.amountUsd, null); assert.equal(row.settings.thinkingLevel, "high");
+  }
+  for (const provider of ["atlas"]) {
+    const blocked = routeHarness(provider), result = await blocked.run({ model: nano3.nanoBanana3ModelName });
+    assert.equal(result.status, 400); assert.match(result.data.error, /Fal/); assert.equal(blocked.uploads.length, 0); assert.equal(blocked.requests.length, 0);
+  }
+  for (const patch of [{ thinkingLevel: "max" }, { resolution: "16K" }, { imagePromptUrls: Array(15).fill(references[0]) }, { aspectRatio: "2:1" }, { editMaskDataUrl: "mask" }]) {
+    const blocked = routeHarness("fal"), result = await blocked.run({ model: nano3.nanoBanana3ModelName, ...patch });
+    assert.equal(result.status, 400, result.data?.error); assert.equal(blocked.uploads.length, 0); assert.equal(blocked.requests.length, 0);
+  }
+});
+
+test("Krea Nano Banana 3 preserves 8K, transparency, reasoning, references and History without fallback", async () => {
+  const h = routeHarness("krea");
+  for (const imagePromptUrls of [[], references]) {
+    const result = await h.run({ model: nano3.nanoBanana3ModelName, resolution: "8K", imagePromptUrls, background: "transparent", thinkingLevel: "minimal" });
+    assert.equal(result.status, 200, result.data?.error);
+    const call = h.requests.at(-1), row = h.history.at(-1);
+    assert.equal(call.endpoint, nano3.nanoBanana3KreaEndpoint); assert.equal(call.apiKey, "fixture-key");
+    assert.equal(call.input.resolution, "8K"); assert.equal(call.input.background, "transparent"); assert.equal(call.input.thinking_level, "minimal");
+    assert.equal(call.input.num_images, undefined); assert.equal(call.input.output_format, undefined);
+    assert.equal(row.settings.background, "transparent"); assert.equal(row.settings.thinkingLevel, "minimal"); assert.equal(row.provider, "Krea");
+    assert.equal(row.cost.amountUsd, null); assert.equal(row.cost.endpoint, nano3.nanoBanana3KreaEndpoint);
+    assert.equal(row.settings.imagePromptCount, imagePromptUrls.length);
+  }
+  const auto = await h.run({ model: nano3.nanoBanana3ModelName, aspectRatio: "Auto" });
+  assert.equal(auto.status, 200, auto.data?.error); assert.equal(h.requests.at(-1).input.aspect_ratio, "4:1");
+  for (const patch of [{ aspectRatio: "8:1" }, { imagePromptUrls: ["/uploads/video.mp4"] }, { prompt: "x".repeat(49999) }, { thinkingLevel: "max" }, { imagePromptUrls: Array(15).fill(references[0]) }]) {
+    const bad = routeHarness("krea"), result = await bad.run({ model: nano3.nanoBanana3ModelName, ...patch });
+    assert.equal(result.status, 400, result.data?.error); assert.equal(bad.uploads.length, 0); assert.equal(bad.requests.length, 0);
+  }
+  const failed = routeHarness("krea", true), result = await failed.run({ model: nano3.nanoBanana3ModelName });
+  assert.equal(result.status, 500); assert.equal(failed.requests.length, 1); assert.equal(failed.history.length, 0);
+});
+
 for (const provider of ["fal", "krea"]) {
   test(`${provider} route saves output, history, project, endpoint and references for text and reference runs`, async () => {
     const h = routeHarness(provider);
@@ -191,9 +211,9 @@ for (const provider of ["fal", "krea"]) {
       assert.equal(result.data.image.localUrl, "/workflow-assets/fixture/outputs/image.png");
       const row = h.history.at(-1);
       assert.equal(row.modelName, model); assert.equal(row.project.id, "fixture"); assert.equal(row.node.id, "image");
-      assert.equal(row.settings.thinkingLevel, "high"); assert.equal(row.settings.imagePromptCount, imagePromptUrls.length);
-      assert.match(row.endpoint, /nano-banana-2\.1/);
-      assert.equal(row.cost.amountUsd, provider === "fal" ? null : 0.0755);
+      assert.equal(row.settings.thinkingLevel, "medium"); assert.equal(row.settings.imagePromptCount, imagePromptUrls.length);
+      assert.match(row.endpoint, /nano-banana-3/);
+      assert.equal(row.cost.amountUsd, null);
     }
     assert.equal(h.requests.length, 2);
   });
@@ -214,17 +234,29 @@ test("Atlas-only requests stop before upload and Krea Auto chooses a supported r
   assert.equal(auto.status, 200, auto.data?.error); assert.equal(h.requests[0].input.aspect_ratio, "4:1");
 });
 
-test("workspace and node clients require updated backend support before a 2.1 paid request", async t => {
+test("workspace and node clients require updated backend support before an upgraded paid request", async t => {
   let supported = false;
   const posts = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    if (String(url).endsWith("/api/health")) return new Response(JSON.stringify({ routes: { nanoBanana21: supported } }));
+    if (String(url).endsWith("/api/health")) return new Response(JSON.stringify({ routes: { nanoBanana3: supported, nanoBanana3Krea: supported } }));
     posts.push(JSON.parse(options.body)); return new Response(JSON.stringify({ image: { localUrl: "/outputs/fixture.png" } }));
   });
   for (const api of [nodeApi, generationApi]) {
-    await assert.rejects(api.generateImage({ model, prompt }), /Restart/); assert.equal(posts.length, 0);
+    await assert.rejects(api.generateImage({ model: "Nano Banana 2.1", prompt }), /Restart/); assert.equal(posts.length, 0);
   }
   supported = true;
   await nodeApi.generateImage({ model, prompt }); await generationApi.generateImage({ model, prompt });
   assert.equal(posts.length, 2); assert.ok(posts.every(body => body.model === model));
+});
+
+test("legacy API selections use only Nano Banana 3 endpoints and record the actual model", async () => {
+  for (const provider of ["fal", "krea"]) for (const model of ["Nano Banana 2.1", "google/nano-banana-2.1/edit"]) {
+    const h = routeHarness(provider), result = await h.run({ model });
+    assert.equal(result.status, 200, result.data?.error);
+    assert.equal(h.requests.length, 1);
+    assert.match(h.requests[0].endpoint, /nano-banana-3/);
+    assert.equal(h.history[0].modelName, nano3.nanoBanana3ModelName);
+    assert.equal(h.history[0].settings.model, nano3.nanoBanana3ModelName);
+    assert.equal(h.history[0].cost.amountUsd, null);
+  }
 });

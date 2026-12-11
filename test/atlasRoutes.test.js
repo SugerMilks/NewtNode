@@ -5,14 +5,15 @@ import { supportsAtlasImageModel } from "../src/atlasImages.js";
 import { creativeImageDefaultModel } from "../src/modelOptions.js";
 import { generationProviderFromSettings, estimateImageRunCost, estimateVideoRunCost } from "../src/generationPricing.js";
 import { normalizeCharacterWardrobeRequest } from "../server/character-wardrobe.js";
-import { isNanoBanana21Model } from "../src/nanoBanana21.js";
+import { isNanoBanana3Model } from "../src/nanoBanana3.js";
 import { isSeedream55Model, validateSeedream55Request } from "../src/seedream55.js";
 
 const source = await readFile(new URL("../server/index.js", import.meta.url), "utf8");
 const code = source.slice(source.indexOf('app.post("/api/node/generate-image",'), source.indexOf("\nasync function runKreaImageModel("));
-const providerCode = source.slice(source.indexOf("function atlasMediaEnabled()"), source.indexOf("\nconst runtimeThumbnailJobs"));
+const providerCode = source.match(/^function atlasMediaEnabled\(\) \{[\s\S]*?^\}/m)?.[0];
 
 test("backend and UI preserve Fal then Krea then Atlas precedence", () => {
+  assert.ok(providerCode, "Atlas provider routing helper is present");
   for (const [fal, krea, atlas, expected] of [[true, true, true, "fal"], [false, true, true, "krea"], [false, false, true, "atlas"]]) {
     const enabled = new Function("process", `${providerCode}; return atlasMediaEnabled();`)({ env: { FAL_KEY: fal ? "fal-test" : "", KREA_API_KEY: krea ? "krea-test" : "", ATLAS_API_KEY: atlas ? "atlas-test" : "" } });
     assert.equal(enabled, expected === "atlas");
@@ -23,8 +24,8 @@ test("backend and UI preserve Fal then Krea then Atlas precedence", () => {
 function imageApi({ failure } = {}) {
   let handler;
   const calls = [], history = [], reads = [];
-  const deps = {
-    normalizeCharacterWardrobeRequest, isNanoBanana21Model, isSeedream55Model, validateSeedream55Request, isAutoImageAspectRatio: value => String(value).toLowerCase() === "auto",
+  const deps = { isNanoBanana3Model,
+    normalizeCharacterWardrobeRequest, isSeedream55Model, validateSeedream55Request, isAutoImageAspectRatio: value => String(value).toLowerCase() === "auto",
     app: { post: (_path, _limiter, run) => { handler = run; } }, imageGenerationRequestLimiter: null,
     process: { env: { ATLAS_API_KEY: "test-atlas-original" } }, atlasMediaEnabled: () => true, supportsAtlasImageModel,
     resolveImageModel: (displayName) => ({ displayName, provider: "fal-openai-image-26" }),
@@ -73,12 +74,22 @@ test("unsupported Atlas models stop before reading references or paying; adapter
   assert.equal((await api.run({ model: "Krea 2 Large", imagePromptUrls: ["/uploads/private.png"] })).status, 400);
   assert.equal(api.reads.length, 0);
   assert.equal(api.calls.length, 0);
-  assert.equal((await api.run({ model: creativeImageDefaultModel })).status, 400);
+  assert.equal((await api.run({ model: "Unpublished Model" })).status, 400);
   assert.equal(api.calls.length, 0);
   const failed = imageApi({ failure: Object.assign(new Error("Unsupported Atlas dimensions"), { status: 400 }) });
   assert.deepEqual(await failed.run({ model: "OpenAI Image 2" }), { status: 400, data: { error: "Unsupported Atlas dimensions" } });
   assert.equal(failed.calls.length, 1);
   assert.equal(failed.history.length, 0);
+});
+
+test("Atlas 2.6 routes pass the selected quality, background and planning without substitution", async () => {
+  for (const model of ["OpenAI Image 2.6 Sunburst", "OpenAI Image 2.6 Flare"]) {
+    const api = imageApi();
+    const result = await api.run({ model, quality: "max", planningEffort: "low", background: "transparent" });
+    assert.equal(result.status, 200);
+    assert.equal(api.calls[0].request.model, model); assert.equal(api.calls[0].request.quality, "max");
+    assert.equal(api.calls[0].request.planningEffort, "low"); assert.equal(api.calls[0].request.background, "transparent");
+  }
 });
 
 test("Atlas estimates use Atlas standard rates and leave unverified token settings unknown", () => {

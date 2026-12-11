@@ -31,7 +31,7 @@ try {
     }
     if (pathname === "/api/system/open-workflow-file" && request.method() === "POST") return route.fulfill({ json: { id: "import", name: "Existing task", graph: { nodes: [{ ...legacy.nodes[0], id: "imported-brief" }], edges: [], groups: [], viewport: { x: 0, y: 0, scale: 0.8 } } } });
     const responses = {
-      "/api/health": { ok: true, routes: { systemNewtPresets: true, newtPresets: true, projectCanvases: true, nanoBanana21: true } },
+      "/api/health": { ok: true, routes: { systemNewtPresets: true, newtPresets: true, projectCanvases: true, nanoBanana3: true } },
       "/api/settings": { apiKeysFound: false, modelPreferences: {}, nodePreferences: {}, generationProvider: "fal" },
       "/api/pricing": { enabled: false, sources: {}, catalog: null }, "/api/pricing/quote": { amountUsd: null },
       "/api/saved-workflows": saves.at(-1) ? [saves.at(-1)] : [], "/api/newt-presets": [], "/api/history": [],

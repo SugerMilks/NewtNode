@@ -38,7 +38,7 @@ test("ReFrame is available only as a Video utility, with unchanged general Utili
   const patch = editor.utilityVideoModelSelectionPatch(data, "ReFrame");
   const node = editor.normalizeCurrentNode({ id: "new", type: "utility", data: { ...data, ...patch } });
   assert.equal(isReframeNode(node), true);
-  assert.equal(node.data.utilityMode, "video"); assert.equal(node.data.model, "Nano Banana 2.1");
+  assert.equal(node.data.utilityMode, "video"); assert.equal(node.data.model, "Nano Banana 3");
   assert.equal(node.data.coverageAutoRefine, true); assert.equal(node.data.resultUrl, "");
   assert.equal(editor.nodeResultMediaType(node), "image"); assert.equal(isRunnableNode(node), false);
   assert.equal(isReframeNode({ type: "utility", data: { ...node.data, utilityMode: "image" } }), false);

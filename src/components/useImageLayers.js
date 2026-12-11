@@ -41,13 +41,13 @@ export function useImageLayers({ node, workflowContext, onUpdate, preserveSelect
     update(error.noSubmission ? { layersJob: null, error: error.message, status: "error" } : { layersJob: { ...current.current.layersJob, status: "uncertain", error: error.message }, status: "error" });
     token.current = null; setWorking(false);
   };
-  async function poll(operation) {
-    try { accept(await api.job(operation.id), operation); } catch (error) { failed(error, operation); }
+  async function poll(operation, { resume = false } = {}) {
+    try { accept(await api.job(operation.id, { resume }), operation); } catch (error) { failed(error, operation); }
   }
   async function start(source) {
     if (token.current || current.current.layersJob) return;
     let request;
-    try { request = validateLayersRequest({ sourceUrl: source?.url, prompt: current.current.layersPrompt, limit: current.current.layersLimit, resolution: current.current.layersResolution }); }
+    try { request = validateLayersRequest({ sourceUrl: source?.url, model: current.current.layersModel, prompt: current.current.layersPrompt, limit: current.current.layersLimit, resolution: current.current.layersResolution }); }
     catch (error) { update({ error: error.message }); return; }
     const operation = { id: crypto.randomUUID(), scope, documentId: current.current.layersDocumentId };
     const pending = { layersJob: { requestId: operation.id, status: "submitting" }, status: "running", error: "" };
@@ -58,11 +58,11 @@ export function useImageLayers({ node, workflowContext, onUpdate, preserveSelect
   function check() {
     if (token.current || !current.current.layersJob) return;
     const operation = { id: current.current.layersJob.requestId, scope, documentId: current.current.layersDocumentId }; token.current = operation;
-    setWorking(true); poll(operation);
+    setWorking(true); poll(operation, { resume: true });
   }
   function stop() {
     token.current = null; clearTimeout(timer.current); setWorking(false);
-    update({ layersJob: { ...current.current.layersJob, status: "uncertain", error: "Stopped waiting. Atlas may still finish and charge this separation. Check the existing request to recover it." }, status: "error" });
+    update({ layersJob: { ...current.current.layersJob, status: "uncertain", error: "Stopped waiting. The provider may still finish and charge this separation. Check the existing request to recover it." }, status: "error" });
   }
   async function save(document) {
     if (saveToken.current) return false;

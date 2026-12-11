@@ -3,7 +3,7 @@ import { createSingleSubmissionFalClient } from "./fal-single-submission.js";
 import { buildOpenAiImage26FalRequest, openAiImage26Models } from "../src/openAiImage26.js";
 import { ideogramImageEditModel, validateIdeogramImageEditRequest, buildIdeogramImageEditFalRequest } from "../src/ideogramImageEdit.js";
 import { buildImageEditPrompt, imageEditMaxPixels, imageEditSize } from "../src/imageEdit.js";
-import { nanoBanana21ModelName, nanoBanana21FalEditEndpoint, buildNanoBanana21Input, validateNanoBanana21Request } from "../src/nanoBanana21.js";
+import { isNanoBanana3Model, nanoBanana3FalEditEndpoint, buildNanoBanana3Input, validateNanoBanana3Request } from "../src/nanoBanana3.js";
 
 const decode = (buffer) => sharp(buffer, { limitInputPixels: imageEditMaxPixels, animated: false, failOn: "error" });
 
@@ -24,6 +24,8 @@ export async function prepareImageEdit({ source, drawing, selection, prompt, mod
   drawing = await layer(drawing);
   const suppliedSelection = selection;
   selection = await layer(selection);
+  // Validate the user's marks before alpha protection creates an implicit selection.
+  buildImageEditPrompt({ prompt, mode, blank, model, preserveAlpha, hasDrawing: Boolean(drawing), hasSelection: Boolean(selection) });
   if (preserveAlpha && suppliedSelection && !selection) throw new Error("The layer selection is empty. Paint a visible area or clear the selection.");
   if (preserveAlpha) {
     const alpha = await decode(original).extractChannel(3).raw().toBuffer();
@@ -42,12 +44,11 @@ export async function prepareImageEdit({ source, drawing, selection, prompt, mod
   const canvas = blank ? await sharp({ create: { width, height, channels: 4, background: "#ffffff" } }).png().toBuffer() : original;
   const guide = drawing ? await decode(canvas).composite([{ input: drawing }]).png().toBuffer() : null;
   let mask = null;
-  let selectionGuide = null;
   if (selection) {
-    if (model === nanoBanana21ModelName) {
-      // Nano Banana takes reference images, not an API mask. Keep selection
-      // weights separately for exact protected-pixel restoration after the edit.
-      selectionGuide = await decode(selection).extractChannel(3).png().toBuffer();
+    if (isNanoBanana3Model(model)) {
+      const alpha = await decode(selection).extractChannel(3).raw().toBuffer();
+      const pixels = Buffer.from(alpha.map(value => value > 0 ? 255 : 0));
+      mask = await sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
     } else if (model === ideogramImageEditModel) {
       const alpha = await decode(selection).extractChannel(3).raw().toBuffer();
       let edited = false, protectedPixels = false;
@@ -62,9 +63,9 @@ export async function prepareImageEdit({ source, drawing, selection, prompt, mod
       mask = await decode(selection).extractChannel(3).png().toBuffer();
     }
   }
-  const submittedPrompt = buildImageEditPrompt({ prompt, mode, blank, model, preserveAlpha, hasDrawing: Boolean(drawing), hasSelection: Boolean(mask || selectionGuide) });
+  const submittedPrompt = buildImageEditPrompt({ prompt, mode, blank, model, preserveAlpha, hasDrawing: Boolean(drawing), hasSelection: Boolean(selection), hasMask: Boolean(mask) });
   return { original, width, height, size, selection, mask, submittedPrompt, preserveAlpha,
-    images: blank ? [guide] : [original, guide, selectionGuide].filter(Boolean) };
+    images: blank ? [guide] : [original, guide].filter(Boolean) };
 }
 
 export async function finishImageEdit(prepared, generated) {
@@ -94,14 +95,14 @@ export async function finishImageEdit(prepared, generated) {
 
 // Dependencies are supplied by the existing server provider adapter, keeping uploads and
 // paid submissions on its configured Fal client and allowing offline transport checks.
-export async function generateFalImageEdit({ model, prompt, quality, editPrecision, resolution = "2K", size, images, mask }, { uploadImage, subscribe, firstImage }) {
+export async function generateFalImageEdit({ model, prompt, quality, planningEffort, editPrecision, resolution = "2K", thinkingLevel, size, images, mask }, { uploadImage, subscribe, firstImage }) {
   const ideogram = model === ideogramImageEditModel;
-  const nano = model === nanoBanana21ModelName;
-  if (!ideogram && !nano) buildOpenAiImage26FalRequest({ model, prompt, quality, size,
+  const nano3 = isNanoBanana3Model(model);
+  if (!ideogram && !nano3) buildOpenAiImage26FalRequest({ model, prompt, quality, planningEffort, size,
     imageUrls: images.map(() => "reference"), maskUrl: mask ? "mask" : undefined });
-  if (nano) {
-    if (!Array.isArray(images) || !images[0]) throw Object.assign(new Error("Nano Banana 2.1 needs a source image."), { status: 400 });
-    validateNanoBanana21Request({ prompt, images: images.map((_, index) => `reference-${index}`), resolution, aspectRatio: "auto", maskUrl: mask });
+  if (nano3) {
+    if (!Array.isArray(images) || !images[0]) throw Object.assign(new Error("Nano Banana 3 needs a source image."), { status: 400 });
+    validateNanoBanana3Request({ prompt, images: images.map((_, index) => `reference-${index}`), resolution, thinkingLevel, aspectRatio: "auto", maskUrl: mask ? "mask" : undefined });
   }
   if (ideogram) {
     if (!Array.isArray(images) || !images[0]) throw Object.assign(new Error("Ideogram 4.5 needs a source image."), { status: 400 });
@@ -111,11 +112,11 @@ export async function generateFalImageEdit({ model, prompt, quality, editPrecisi
   }
   const imageUrls = await Promise.all(images.map((buffer, index) => uploadImage({ buffer, mimeType: "image/png", fileName: `edit-reference-${index + 1}.png` }, index)));
   const maskUrl = mask ? await uploadImage({ buffer: mask, mimeType: "image/png", fileName: "edit-mask.png" }, images.length) : undefined;
-  const { endpoint, input } = nano
-    ? { endpoint: nanoBanana21FalEditEndpoint, input: buildNanoBanana21Input({ prompt, images: imageUrls, resolution, aspectRatio: "auto" }) }
+  const { endpoint, input } = nano3
+    ? { endpoint: nanoBanana3FalEditEndpoint, input: buildNanoBanana3Input({ prompt, images: imageUrls, resolution, thinkingLevel, aspectRatio: "auto", maskUrl }) }
     : ideogram
     ? buildIdeogramImageEditFalRequest({ prompt, quality, editPrecision, imageUrls, maskUrl })
-    : buildOpenAiImage26FalRequest({ model, prompt, quality, size, imageUrls, maskUrl });
+    : buildOpenAiImage26FalRequest({ model, prompt, quality, planningEffort, size, imageUrls, maskUrl });
   const result = await subscribe(endpoint, { input, logs: true }, { route: "edit-image", model });
   const remoteImage = firstImage(result?.data);
   if (!remoteImage?.url) throw Object.assign(new Error("The model returned no edited image. Check Fal history before rerunning."), { status: 502 });

@@ -109,7 +109,14 @@ test("Seedream 5.5 controls keep defaults, formats and saved content consistent 
 test("2.6 image controls display new quality levels, provider sizes and variable cost", () => {
   for (const model of Object.values(openAiImage26Models)) {
     const fal = renderModel(model);
-    assert.doesNotMatch(fal, />Extra High<|>Maximum</);
+    assert.match(fal, />Extra High</);
+    assert.match(fal, />Maximum</);
+    assert.match(fal, /value="auto">Auto</);
+    assert.match(fal, /aria-label="Image planning effort"/);
+    const atlas = renderModel(model, "atlas");
+    assert.match(atlas, />Maximum</);
+    assert.match(atlas, /aria-label="Image planning effort"/);
+    assert.doesNotMatch(atlas, /support is not yet verified/);
     assert.match(fal, /High \(Professional\)/);
     assert.match(fal, />Transparent</);
     assert.match(fal, />4K</);
@@ -117,6 +124,8 @@ test("2.6 image controls display new quality levels, provider sizes and variable
     assert.match(fal, /Run Image \(Variable cost\)/);
     const krea = renderModel(model, "krea");
     assert.match(krea, />Maximum</);
+    assert.doesNotMatch(krea, /aria-label="Image planning effort"/);
+    assert.doesNotMatch(krea.match(/<select aria-label="Image quality">[\s\S]*?<\/select>/)?.[0] || "", /value="auto"/);
     for (const option of [...openAiImage26KreaAspectRatios, ...openAiImage26KreaResolutionOptions]) {
       assert.ok(krea.includes(`>${option}<`), `Krea ${model} includes ${option}`);
     }
@@ -128,11 +137,11 @@ test("2.6 image controls display new quality levels, provider sizes and variable
   assert.match(legacy, /High \(Professional\)/);
 });
 
-test("new Storyboard defaults to Flare while Character keeps Nano Banana Pro and Coverage keeps Sunburst", () => {
+test("new Storyboard keeps Flare while Character and Coverage default to Nano Banana 3", () => {
   for (const type of ["character", "coverage", "storyboard"]) {
     const data = createDefaultNodeData(type, type, 1);
     const field = type === "character" ? "characterSheetModel" : "model";
-    const expectedModel = type === "character" ? "Nano Banana Pro" : type === "storyboard" ? openAiImage26Models.flare : openAiImage26Models.sunburst;
+    const expectedModel = type === "storyboard" ? openAiImage26Models.flare : "Nano Banana 3";
     assert.equal(data[field], expectedModel);
     const html = renderToStaticMarkup(React.createElement(NodeBody, {
       node: { id: "creative", type, data: { ...data, storyboardTab: "advanced" } },

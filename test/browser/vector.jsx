@@ -62,6 +62,7 @@ function Harness() {
         throw Object.assign(new Error("Mock provider rejection; check the request."), { status: 400 });
       }
       const item = { type: "image", url: `/outputs/vector-qa/${body.requestId}.png`, thumbnailUrl: `/outputs/vector-qa/${body.requestId}-thumb.png`, svgUrl: `/outputs/vector-qa/${body.requestId}.svg`, width: 640, height: 640, model: body.model || "Ideogram Vector", label: body.mode === "vectorize" ? "Converted artwork" : "Newt studio mark", cost: { amountUsd: body.model ? null : body.mode === "vectorize" ? 0.10 : 0.16 }, seed: 42, settings: body };
+      if (body.model === "Nano Banana 3") Object.assign(item, { vectorFormat: "mixed-svg", rasterCount: 1 });
       const result = { requestId: body.requestId, status: "completed", item };
       requests.set(body.requestId, result); return result;
     },

@@ -18,7 +18,7 @@ export function registerLayersRoutes(app, { service, psdService, sendError, limi
   });
   app.get("/api/node/image-layers/:id", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
-    try { res.json(await service.inspect(req.params.id)); } catch (error) { sendError(res, error, "Could not check Layers."); }
+    try { res.json(await service.inspect(req.params.id, { resume: req.query.resume === "true" })); } catch (error) { sendError(res, error, "Could not check Layers."); }
   });
   app.post("/api/node/image-layers-save", limiter, async (req, res) => {
     try { res.json(await service.save(req.body)); } catch (error) { sendError(res, error, "Could not save Layers."); }

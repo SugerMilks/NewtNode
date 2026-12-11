@@ -1,5 +1,5 @@
 export const filmDirectorDurationOptions = [
-  ...Array.from({ length: 27 }, (_value, index) => String(index + 4))
+  ...Array.from({ length: 44 }, (_value, index) => String(index + 2))
 ];
 
 export function normalizeFilmDirectorDuration(value, fallback = "15") {

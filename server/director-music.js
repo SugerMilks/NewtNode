@@ -45,7 +45,7 @@ export function createDirectorMusicAnalyzer({ resolveAsset, ffmpegPath, ffprobeP
   return async function analyzeMusic(input, durationSeconds = 30) {
     const source = await resolveAsset(input.url);
     const info = await stat(source.filePath);
-    const duration = Math.max(1, Math.min(30, Number(durationSeconds) || 30));
+    const duration = Math.max(1, Math.min(45, Number(durationSeconds) || 30));
     const key = JSON.stringify([source.filePath, info.size, info.mtimeMs, duration]);
     if (cache.has(key)) return cache.get(key);
     const pending = (async () => {

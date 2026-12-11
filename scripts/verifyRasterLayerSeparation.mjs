@@ -26,10 +26,10 @@ try {
   await page.route(/^https?:\/\/[^/]+\/api\//, route => {
     const url = new URL(route.request().url()), body = route.request().postDataJSON();
     const reply = data => route.fulfill({ contentType: "application/json", body: JSON.stringify(data) });
-    if (url.pathname === "/api/health") return reply({ routes: { imageLayers: true, imageLayersPsd: true, imageLayersRotation: true, imageLayerFolders: true, imageLayerSeparation: true } });
+    if (url.pathname === "/api/health") return reply({ routes: { imageLayers: true, imageLayersPsd: true, imageLayersRotation: true, imageLayerFolders: true, imageLayerSeparation: true, nanoBanana3Layers: true } });
     if (url.pathname === "/api/node/image-layers") {
       submissions.push(body); lastRequest = body;
-      if (mode === "reject") return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Atlas is disabled. No generation was submitted.", noSubmission: true }) });
+      if (mode === "reject") return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Fal is disabled. No generation was submitted.", noSubmission: true }) });
       return reply({ requestId: body.requestId, status: mode === "recover" ? "uncertain" : "running", error: mode === "recover" ? "Connection interrupted" : "" });
     }
     if (/^\/api\/node\/image-layers\//.test(url.pathname)) return reply(complete ? { requestId: lastRequest.requestId, status: "completed", document: result(lastRequest) } : { requestId: lastRequest.requestId, status: "running" });
@@ -55,6 +55,12 @@ try {
   await button("Show Subject").click();
   const before = await draft();
   await button("Separate Layer").click();
+  assert.equal(await page.getByLabel("Layers model", { exact: true }).inputValue(), "Nano Banana 3");
+  assert.equal(await page.getByLabel("Layer limit", { exact: true }).inputValue(), "4");
+  assert.equal(await page.getByLabel("Layers resolution", { exact: true }).inputValue(), "2k");
+  await page.getByLabel("Layers model", { exact: true }).selectOption("Seedream 5.5 Layers");
+  assert.equal(await page.getByLabel("Layer limit", { exact: true }).inputValue(), "8");
+  await page.getByLabel("Layers model", { exact: true }).selectOption("Nano Banana 3");
   await page.getByLabel("Separation instructions").fill("Separate clothing and face");
   await page.getByLabel("Layer limit", { exact: true }).fill("3");
   await page.getByLabel("Layers resolution").selectOption("1k");
@@ -64,6 +70,7 @@ try {
   assert.deepEqual((await draft()).layers, before.layers);
   assert.equal(submissions.length, 1); assert.equal(submissions[0].sourceUrl, "/outputs/folder-subject.png");
   assert.equal(submissions[0].layerOnly, true); assert.equal(submissions[0].sourceOpacity, 1);
+  assert.equal(submissions[0].model, "Nano Banana 3");
   assert.equal(submissions[0].limit, 3); assert.equal(submissions[0].resolution, "1k"); assert.equal(submissions[0].prompt, "Separate clothing and face");
   const spinner = await page.getByRole("status", { name: "Separating selected layer" }).boundingBox();
   await button("Zoom in").click();
@@ -72,9 +79,10 @@ try {
   complete = true;
   await page.getByLabel("Folder name Subject layers", { exact: true }).waitFor();
   assert.equal(await panel.count(), 0); assert.equal(await page.getByRole("status", { name: "Separating selected layer" }).count(), 0);
-  const after = await draft(); assert.equal(after.layers.length, 4); assert.equal(after.folders.length, 2);
+  const after = await draft(); assert.equal(after.layers.length, 5); assert.equal(after.folders.length, 2);
   assert.equal(after.folders[1].parentId, before.folders[0].id);
-  assert.deepEqual(after.layers[0], before.layers[0]); assert.deepEqual(after.layers[3], before.layers[2]);
+  assert.deepEqual(after.layers[0], before.layers[0]); assert.deepEqual(after.layers[4], before.layers[2]);
+  assert.deepEqual(after.layers[1], { ...before.layers[1], visible: false, locked: true });
   assert.equal(after.layers[1].x, 300); assert.equal(after.layers[1].y, 80); assert.equal(after.layers[1].width, 200); assert.equal(after.layers[1].height, 280);
   await button("Undo (Command/Ctrl Z)").click(); assert.deepEqual((await draft()).layers, before.layers); assert.deepEqual((await draft()).folders, before.folders);
   await button("Redo (Command/Ctrl Shift Z)").click(); assert.deepEqual((await draft()).layers, after.layers);
@@ -96,15 +104,16 @@ try {
   await page.getByLabel("Folder name Subject layers", { exact: true }).waitFor();
   assert.equal(submissions.length, 2);
   await button("Export PSD").click(); await page.waitForFunction(() => document.querySelector(".layers-psd-status"));
-  assert.equal(exports[0].document.layers.length, 4); assert.equal(exports[0].document.folders[0].name, "Subject layers");
+  assert.equal(exports[0].document.layers.length, 5); assert.equal(exports[0].document.folders[0].name, "Subject layers");
+  assert.equal(exports[0].document.layers[1].visible, false); assert.equal(exports[0].document.layers[1].locked, true);
   await button("Add Image to Canvas").click(); await page.waitForFunction(() => document.querySelector('[aria-label="Folder saved"]').textContent !== "null");
   const delivered = JSON.parse(await page.getByLabel("Folder saved").textContent());
-  assert.equal(delivered.imageLayersDocument.layers.length, 4); assert.equal(delivered.imageLayersDocument.folders[0].name, "Subject layers");
+  assert.equal(delivered.imageLayersDocument.layers.length, 5); assert.equal(delivered.imageLayersDocument.folders[0].name, "Subject layers");
   assert.equal(saves.length, 1);
 
   await page.evaluate(() => localStorage.clear()); await page.goto(url); await row("subject").locator("img").click(); await button("Separate Layer").click();
   mode = "reject"; await panel.getByRole("button", { name: "Separate Layer", exact: true }).click();
-  await page.getByText("Atlas is disabled. No generation was submitted.", { exact: true }).waitFor();
+  await page.getByText("Fal is disabled. No generation was submitted.", { exact: true }).waitFor();
   assert.equal((await draft()).layers.length, 3); assert.equal(await page.getByRole("status", { name: "Separating selected layer" }).count(), 0);
   await button("Close layer separation").click(); assert.equal(await panel.count(), 0);
   await button("Separate Layer").click(); await page.setViewportSize({ width: 390, height: 844 });

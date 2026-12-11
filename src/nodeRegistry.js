@@ -3,7 +3,7 @@ import { normalizeNodePreferences } from "./nodePreferences.js";
 export const nodeTypeDefinitions = [
   { type: "myNewt", label: "Newt" },
   { type: "plainText", label: "Text" },
-  { type: "text", label: "Smart Text" },
+  { type: "text", label: "Chat Model" },
   { type: "imageModel", label: "Image Model" },
   { type: "vector", label: "Vector Model" },
   { type: "videoModel", label: "Video Model" },
@@ -15,7 +15,8 @@ export const nodeTypeDefinitions = [
   { type: "character", label: "Character" },
   { type: "camera", label: "Camera" },
   { type: "skillDirector", label: "Director" },
-  { type: "editor", label: "Editor" },
+  { type: "imageEditor", label: "Image Editor" },
+  { type: "editor", label: "Video Editor" },
   { type: "storyboard", label: "Storyboard" },
   { type: "image", label: "Image" },
   { type: "video", label: "Video" },
@@ -37,6 +38,14 @@ export function nodeTypeDefinition(type) {
 
 export function nodeTypeLabel(type, fallback = "Node") {
   return nodeTypeDefinition(type)?.label || fallback;
+}
+
+export function copiedNodeTitle(node) {
+  const label = nodeTypeLabel(node.type, node.type || "Node");
+  const title = typeof node.data?.title === "string" ? node.data.title : "";
+  if (!title.trim()) return label;
+  // Only remove old automatic suffixes from a default title, never an authored name.
+  return title.startsWith(label) && /^(?: \d+| Copy)*$/.test(title.slice(label.length)) ? label : title;
 }
 
 export function nodeTypeForOutputItem(item) {

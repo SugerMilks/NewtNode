@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import express from "express";
 import { NewtSkillStore, newtSkillContext, newtSkillLimit } from "../server/newt-skills.js";
 import { registerNewtSkillRoutes } from "../server/routes/newtSkills.js";
+import { myNewtSnapshot, validateMyNewtPatch } from "../src/myNewt/contract.js";
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), "newt-skills-"));
@@ -26,7 +27,8 @@ test("bundled skills are bounded, versioned, scoped preferences with no authoriz
   const store = new NewtSkillStore();
   const snapshot = await store.snapshot();
   assert.deepEqual(snapshot.skills.map(item => item.id), ["workflow-planning", "cinematic-narrative", "asset-selection", "canvas-organization",
-    "image-direction", "visual-exploration", "character-preparation", "storyboard-direction", "editorial-handoff"]);
+    "image-direction", "visual-exploration", "character-preparation", "storyboard-direction", "editorial-handoff",
+    "vector-artwork", "audio-direction", "video-replacement"]);
   for (const item of snapshot.skills) {
     assert.equal(item.source, "System"); assert.match(item.version, /^\d+\.\d+\.\d+$/);
     assert.ok(item.instructions.length <= newtSkillLimit); assert.ok(item.scope);
@@ -45,6 +47,36 @@ test("every bundled Markdown skill is registered and leaves room for local prefe
   assert.deepEqual(snapshot.skills.map(item => `${item.id}.md`).sort(), files);
   assert.ok(snapshot.skills.reduce((total, item) => total + item.instructions.length, 0) <= 21000,
     "Keep at least 3,000 characters of the 24,000-character allowance free for local customization.");
+});
+
+test("new tutorial guidance retains the current manual handoffs and provider distinctions", async () => {
+  const { skills } = await new NewtSkillStore().snapshot();
+  const instructions = id => skills.find(item => item.id === id).instructions;
+  assert.match(instructions("vector-artwork"), /Image-to-vector currently requires Ideogram/);
+  assert.match(instructions("vector-artwork"), /OpenAI vector routes are text-only/);
+  assert.match(instructions("vector-artwork"), /Newt cannot configure\/run Vector Model/);
+  assert.match(instructions("vector-artwork"), /Auto Name Layers is optional paid AI/);
+  assert.match(instructions("vector-artwork"), /local grouping\/organization is free/);
+  assert.match(instructions("audio-direction"), /Text to Dialogue, not Multilingual Text to Speech alone/);
+  assert.match(instructions("audio-direction"), /OFF uses the recording as dialogue; ON uses its likeness/);
+  assert.match(instructions("audio-direction"), /through the Character output, without a separate audio wire/);
+  assert.match(instructions("video-replacement"), /exactly one Reference Video, no Start\/End Frames and no Director/);
+  assert.match(instructions("video-replacement"), /Never substitute a paid ordinary video run/);
+
+  // Keep the tutorial handoffs tied to real guards, not just explanatory wording.
+  for (const [type, patch] of [
+    ["vector", { vectorMode: "vectorize" }],
+    ["audioModel", { audioMode: "dialogue" }],
+    ["audioModel", { voiceId: "tutorial-voice" }],
+    ["character", { characterVoiceReferenceOnly: true }],
+    ["character", { activeVoiceId: "voice" }],
+    ["videoModel", { seedanceTask: "edit" }]
+  ]) {
+    const node = { id: type, type, data: patch };
+    assert.throws(() => validateMyNewtPatch(node, patch, { allowExisting: true }), /not an editable/);
+    const visible = myNewtSnapshot({ nodes: [node] }).nodes[0].data;
+    for (const key of Object.keys(patch)) assert.equal(visible[key], undefined);
+  }
 });
 
 test("a new bundled skill is discovered live without replacing custom or disabled skills", async t => {

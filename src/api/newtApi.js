@@ -1,9 +1,12 @@
 import { scopedMyNewtRequest } from "../myNewt/requestScope.js";
 import { isVideoGenerationRequest } from "../videoJobPolicy.js";
-import { isNanoBanana21Model } from "../nanoBanana21.js";
+import { isNanoBanana3Model, migrateNanoBananaModel } from "../nanoBanana3.js";
 import { isSeedream55Model, migrateSeedreamModel } from "../seedream55.js";
 import { isKling4Model } from "../kling4.js";
+import { isHappyWanModel } from "../happyWan.js";
 import { isOpenAiImage26Model } from "../openAiImage26.js";
+import { isLegacyRasterFont } from "../rasterText.js";
+import { hasRasterDetailAdjustments } from "../rasterLayerAdjustments.js";
 const localApiPort = import.meta.env?.VITE_API_PORT || "3336";
 const localApiBaseUrl = `http://127.0.0.1:${localApiPort}`;
 
@@ -18,7 +21,25 @@ function ensureOk(response, data, fallbackMessage) {
   return data;
 }
 
+function requireLayerFilterSupport(body, health) {
+  if ((body?.sourceAppearance?.adjustments?.invert || body?.document?.layers?.some(layer => layer.adjustments?.invert)) && !health.routes?.imageLayerInvert)
+    throw Object.assign(new Error("Restart NewtNode to save, export or generate from inverted layers. Your edits are preserved; nothing was submitted."), { noSubmission: true });
+  if ((hasRasterDetailAdjustments(body?.sourceAppearance) || body?.document?.layers?.some(hasRasterDetailAdjustments)) && !health.routes?.imageLayerDetailAdjustments)
+    throw Object.assign(new Error("Restart NewtNode to use Sharpen, Noise and Warm/Cool adjustments in saved images, exports or AI edits. Your edits are preserved; nothing was submitted."), { noSubmission: true });
+}
+
 export async function fetchJsonApi(path, options = {}, label = "Request") {
+  if (["/api/node/object-selection", "/api/node/object-move"].includes(path) && options.method === "POST") {
+    try {
+      const health = await getJson("/api/health", "Could not verify Object Select support.");
+      if (!health.routes?.imageObjectSelection) throw new Error("Restart NewtNode to activate Object Select. No paid analysis was submitted.");
+      if (path === "/api/node/object-move" && !health.routes?.imageObjectMove) throw new Error("Restart NewtNode to activate Move Object. No paid move was submitted.");
+      const body = JSON.parse(options.body || "{}");
+      if (path === "/api/node/object-move" && body.objectIds !== undefined && !health.routes?.imageObjectMoveMultiSelect)
+        throw new Error("Restart NewtNode to move multiple objects together. No paid move was submitted.");
+      requireLayerFilterSupport(body, health);
+    } catch (error) { error.noSubmission = true; throw error; }
+  }
   if (path.startsWith("/api/node/image-layers")) {
     let health;
     try { health = await getJson("/api/health", "Could not verify Layers support."); }
@@ -30,6 +51,25 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
     if (options.body && JSON.parse(options.body).document?.folders?.length && !health.routes?.imageLayerFolders)
       throw Object.assign(new Error("Restart NewtNode to save or export layer folders. Your edits are preserved."), { noSubmission: true });
     const layersBody = JSON.parse(options.body || "{}");
+    if (layersBody.document?.layers?.some(layer => layer.flipX || layer.flipY) && !health.routes?.imageLayerTransforms)
+      throw Object.assign(new Error("Restart NewtNode to save or export flipped layers. Your edits are preserved; nothing was submitted."), { noSubmission: true });
+    if (layersBody.document?.layers?.some(layer => Math.abs(layer.x) > layersBody.document.width * 4 || Math.abs(layer.y) > layersBody.document.height * 4) && !health.routes?.imageLayerCanvasBounds)
+      throw Object.assign(new Error("Restart NewtNode to save or export retained layers outside the cropped canvas. Your edits are preserved; nothing was submitted."), { noSubmission: true });
+    requireLayerFilterSupport(layersBody, health);
+    if (layersBody.document?.layers?.some(layer => layer.text) && !health.routes?.imageLayerText)
+      throw Object.assign(new Error("Restart NewtNode to preserve editable text when saving or exporting. Your edits are preserved."), { noSubmission: true });
+    if (layersBody.document?.layers?.some(layer => layer.text && !isLegacyRasterFont(layer.text.font)) && !health.routes?.imageLayerLocalFonts)
+      throw Object.assign(new Error("Restart NewtNode to save or export text using your installed fonts. Your edits are preserved."), { noSubmission: true });
+    if (layersBody.document?.layers?.some(layer => layer.blendMode && layer.blendMode !== "normal") && !health.routes?.imageLayerBlendModes)
+      throw Object.assign(new Error("Restart NewtNode to save or export layer blend modes. Your edits are preserved."), { noSubmission: true });
+    if ((layersBody.sourceAppearance || layersBody.document?.layers?.some(layer => Object.values(layer.adjustments || {}).some(Boolean))) && !health.routes?.imageLayerAdjustments)
+      throw Object.assign(new Error("Restart NewtNode to use layer image adjustments. Your edits are preserved; nothing was submitted."), { noSubmission: true });
+    if (layersBody.document?.layers?.some(layer => layer.adjustments?.blur) && !health.routes?.imageLayerBlurEdges)
+      throw Object.assign(new Error("Restart NewtNode to save or export the updated layer blur. Your edits are preserved."), { noSubmission: true });
+    if (layersBody.document?.layers?.some(layer => layer.maskUrl) && !health.routes?.imageLayerMasks)
+      throw Object.assign(new Error("Restart NewtNode to save or export layer masks. Your edits are preserved."), { noSubmission: true });
+    if (isNanoBanana3Model(layersBody.model) && !health.routes?.nanoBanana3Layers)
+      throw Object.assign(new Error("Restart NewtNode to activate Nano Banana 3 Layers. No generation was submitted."), { noSubmission: true });
     if ((layersBody.layerOnly || layersBody.document?.folders?.some(folder => folder.parentId)) && !health.routes?.imageLayerSeparation)
       throw Object.assign(new Error("Restart NewtNode to separate individual layers and preserve nested folders. No generation or export was submitted."), { noSubmission: true });
     options.signal?.throwIfAborted();
@@ -59,6 +99,14 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
       if (faded && health.routes?.editorClipFades !== true) throw new Error("Restart NewtNode to export clip fades. Your timeline is preserved; no export was started.");
     }
   }
+  if (path === "/api/node/assistant-chat") {
+    const health = await getJson("/api/health", "Could not verify Assistant support.");
+    if (health.routes?.assistantConversation !== true) throw new Error("Restart NewtNode to activate Assistant conversations. No message or generation was submitted.");
+    if (JSON.parse(options.body || "{}").abilities?.imageSets && health.routes?.assistantImageSets !== true) throw new Error("Restart NewtNode to activate Assistant image sets. No message or generation was submitted.");
+    if (JSON.parse(options.body || "{}").abilities?.generate && health.routes?.assistantImageGeneration !== true) throw new Error("Restart NewtNode to activate Assistant image generation. No message or generation was submitted.");
+    if (JSON.parse(options.body || "{}").generationContext?.look !== undefined && health.routes?.assistantLiveLook !== true) throw new Error("Restart NewtNode to activate live Assistant Style and Grade context. No message or generation was submitted.");
+    if (JSON.parse(options.body || "{}").generationContext?.controls !== undefined && health.routes?.assistantLiveControls !== true) throw new Error("Restart NewtNode to activate live Assistant Camera, Mood Board and Character inputs. No message or generation was submitted.");
+  }
   if (path === "/api/node/process-text") {
     const health = await getJson("/api/health", "Could not verify Smart Text support.");
     if (health.routes?.smartTextImageRevisions !== true) throw new Error("Restart NewtNode to activate the updated Smart Text and revisions. No prompt request was submitted.");
@@ -78,6 +126,7 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
     const health = await getJson("/api/health", "Could not verify Vector layer support.");
     if (health.routes?.vectorLayers !== true) throw new Error("Restart NewtNode to activate Vector layers. Your artwork is unchanged.");
     const layerBody = JSON.parse(options.body || "{}");
+    if (layerBody.mixedSvg && health.routes?.nanoBanana3Vector !== true) throw new Error("Restart NewtNode to edit mixed SVG artwork. Your artwork is unchanged.");
     if (layerBody.editorVersion >= 2 && health.routes?.vectorLayerEditor !== true) throw new Error("Restart NewtNode to activate the expanded Vector Layers editor. Your artwork is unchanged.");
     if (layerBody.editorVersion >= 3 && health.routes?.vectorLayerTransforms !== true) throw new Error("Restart NewtNode to activate moving and resizing Vector layers. Your artwork is unchanged.");
     if (layerBody.editorVersion >= 4 && health.routes?.vectorLayerOrganization !== true) throw new Error("Restart NewtNode to activate Vector grouping and automatic backgrounds. Your artwork is unchanged.");
@@ -93,7 +142,8 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
     const health = await getJson("/api/health", "Could not verify Ideogram Vector support.");
     if (health.routes?.ideogramVector !== true) throw Object.assign(new Error("Restart NewtNode to activate Ideogram Vector. No generation was submitted."), { status: 409, noSubmission: true });
     const model = JSON.parse(options.body || "{}").model;
-    if (model && model !== "Ideogram Vector" && health.routes?.gptImage26Vector !== true) throw Object.assign(new Error("Restart NewtNode to activate GPT Image 2.6 SVG generation. No generation was submitted."), { status: 409, noSubmission: true });
+    if (model === "Nano Banana 3" && health.routes?.nanoBanana3Vector !== true) throw Object.assign(new Error("Restart NewtNode to activate Nano Banana 3 mixed SVG generation. No generation was submitted."), { status: 409, noSubmission: true });
+    if (model && !["Ideogram Vector", "Nano Banana 3"].includes(model) && health.routes?.gptImage26Vector !== true) throw Object.assign(new Error("Restart NewtNode to activate GPT Image 2.6 SVG generation. No generation was submitted."), { status: 409, noSubmission: true });
     options.signal?.throwIfAborted();
   }
   if (path === "/api/node/camera-coverage" || path === "/api/node/camera-coverage-capture") {
@@ -113,17 +163,22 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
   }
   if (path === "/api/node/generate-image") {
     const body = JSON.parse(options.body || "{}");
+    const model = migrateNanoBananaModel(body.model);
+    if (model !== body.model) {
+      body.model = model;
+      options = { ...options, body: JSON.stringify(body) };
+    }
+    if (isNanoBanana3Model(body.model)) {
+      const health = await getJson("/api/health", "Could not verify Nano Banana 3 support.");
+      if (health.routes?.nanoBanana3 !== true || health.routes?.nanoBanana3Krea !== true) throw new Error("Restart NewtNode to activate the updated Nano Banana 3 provider support. No generation was submitted.");
+    }
     if (isSeedream55Model(migrateSeedreamModel(body.model))) {
       const health = await getJson("/api/health", "Could not verify Seedream 5.5 support.");
       if (health.routes?.seedream55 !== true) throw new Error("Restart NewtNode to activate Seedream 5.5. No generation was submitted.");
     }
     if (isOpenAiImage26Model(body.model)) {
       const health = await getJson("/api/health", "Could not verify GPT Image 2.6 support.");
-      if (health.routes?.gptImage26 !== true) throw new Error("Restart NewtNode to activate GPT Image 2.6. No generation was submitted.");
-    }
-    if (isNanoBanana21Model(body.model)) {
-      const health = await getJson("/api/health", "Could not verify Nano Banana 2.1 support.");
-      if (health.routes?.nanoBanana21 !== true) throw new Error("Restart the NewtNode backend to activate Nano Banana 2.1. No generation was submitted.");
+      if (health.routes?.gptImage26 !== true || health.routes?.gptImage26Settings !== true) throw new Error("Restart NewtNode to activate the updated GPT Image 2.6 settings. No generation was submitted.");
     }
   }
   const scoped = scopedMyNewtRequest(path, options);
@@ -138,7 +193,7 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
     }
   }
   const videoRequest = isVideoGenerationRequest(path, options);
-  if (videoRequest || isImageModelRequest(path, options) || path === "/api/node/process-text" || path.startsWith("/api/node/camera-coverage") || path === "/api/node/ideogram-vector" || path === "/api/node/explore-plan" || /^\/api\/node\/storyboard-(?:plan|plan-v2|revise|review|qc|script-(?:inspect|page|analyze|build))$/.test(path)) {
+  if (videoRequest || isImageModelRequest(path, options) || path === "/api/node/assistant-chat" || path === "/api/node/process-text" || path.startsWith("/api/node/camera-coverage") || path.startsWith("/api/node/object-selection") || path.startsWith("/api/node/object-move") || path === "/api/node/ideogram-vector" || path === "/api/node/explore-plan" || /^\/api\/node\/storyboard-(?:plan|plan-v2|revise|review|qc|script-(?:inspect|page|analyze|build))$/.test(path)) {
     // Never replay a paid media POST after an uncertain response, including via Newt.
     try {
       const response = await fetch(requestUrl, options);
@@ -282,9 +337,19 @@ export const cameraCoverageApi = {
   capture: body => postJson("/api/node/camera-coverage-capture", body, "Capture coverage shot")
 };
 
+export const objectSelectionApi = {
+  start: body => postJson("/api/node/object-selection", body, "Object Select"),
+  job: (id, { resume = false } = {}) => getJson(`/api/node/object-selection/${encodeURIComponent(id)}${resume ? "?resume=true" : ""}`, "Object Select status")
+};
+
+export const objectMoveApi = {
+  start: body => postJson("/api/node/object-move", body, "Move Object"),
+  job: (id, { resume = false } = {}) => getJson(`/api/node/object-move/${encodeURIComponent(id)}${resume ? "?resume=true" : ""}`, "Move Object status")
+};
+
 export const imageLayersApi = {
   start: body => postJson("/api/node/image-layers", body, "Layers"),
-  job: id => getJson(`/api/node/image-layers/${encodeURIComponent(id)}`, "Layers status"),
+  job: (id, { resume = false } = {}) => getJson(`/api/node/image-layers/${encodeURIComponent(id)}${resume ? "?resume=true" : ""}`, "Layers status"),
   save: body => postJson("/api/node/image-layers-save", body, "Save Layers"),
   exportPsd: body => postJson("/api/node/image-layers-psd", body, "Export PSD"),
   psdJob: id => getJson(`/api/node/image-layers-psd/${encodeURIComponent(id)}`, "PSD export status")
@@ -406,7 +471,7 @@ async function requireMyNewtBackend(force = false, autoReview = false, favoriteM
   if (!health.routes.myNewtCanvasOrganization) throw new Error("Restart the NewtNode backend to activate Newt canvas organization. No task or settings were submitted.");
   myNewtAutoReviewAvailable = health.routes.myNewtAutoReview === true;
   if (autoReview && !myNewtAutoReviewAvailable) throw new Error("Restart the NewtNode backend to activate Auto Review. No task or settings were submitted.");
-  myNewtFavoriteModelsAvailable = health.routes.myNewtFavoriteModels === true;
+  myNewtFavoriteModelsAvailable = health.routes.myNewtFavoriteModels === true && health.routes.myNewtFavoritePresetCopies === true;
   if (favoriteModels && !myNewtFavoriteModelsAvailable) throw new Error("Restart the NewtNode backend to activate favorite model preferences. No task or settings were submitted.");
   myNewtUnpricedGenerationsAvailable = health.routes.myNewtUnpricedGenerations === true;
   if (unpricedGenerations && !myNewtUnpricedGenerationsAvailable) throw new Error("Restart the NewtNode backend to activate Allow Unpriced Generations. No task or settings were submitted.");
@@ -520,24 +585,29 @@ export const nodeApi = {
     return postJson("/api/node/explore-plan", body, "Explore planning");
   },
   async editImage(form) {
+    const model = migrateNanoBananaModel(form.get("model"));
+    if (model !== form.get("model")) form.set("model", model);
+    if (isNanoBanana3Model(form.get("model"))) {
+      const health = await getJson("/api/health", "Could not verify Nano Banana 3 editing support.");
+      if (health.routes?.nanoBanana3 !== true || health.routes?.nanoBanana3Krea !== true) throw new Error("Restart NewtNode to activate the updated Nano Banana 3 editing support. No generation was submitted.");
+    }
     if (form.get("preserveAlpha") === "true") {
       const health = await getJson("/api/health", "Could not verify layer editing support.");
       if (health.routes?.imageEditingLayers !== true) throw new Error("Restart NewtNode to activate transparency-preserving layer edits. No generation was submitted.");
+      if (form.has("sourceAppearance") && health.routes?.imageLayerAdjustments !== true) throw new Error("Restart NewtNode to edit adjusted layers. No generation was submitted.");
+      requireLayerFilterSupport({ sourceAppearance: JSON.parse(form.get("sourceAppearance") || "null") }, health);
+      if (form.get("mode") && form.get("mode") !== "edit" && health.routes?.imageEditingLayerMethods !== true) throw new Error("Restart NewtNode to activate sketch and removal edits on layers. No generation was submitted.");
     }
     if (isOpenAiImage26Model(form.get("model"))) {
       const health = await getJson("/api/health", "Could not verify GPT Image 2.6 editing support.");
-      if (health.routes?.gptImage26 !== true) throw new Error("Restart NewtNode to activate GPT Image 2.6 masked edits. No generation was submitted.");
-    }
-    if (isNanoBanana21Model(form.get("model"))) {
-      const health = await getJson("/api/health", "Could not verify Nano Banana 2.1 editing support.");
-      if (health.routes?.imageEditingNanoBanana21 !== true) throw new Error("Restart NewtNode to activate Nano Banana 2.1 in Draw and Edit. No generation was submitted.");
+      if (health.routes?.gptImage26 !== true || health.routes?.gptImage26Settings !== true) throw new Error("Restart NewtNode to activate the updated GPT Image 2.6 edit settings. No generation was submitted.");
     }
     // Never replay a potentially billed edit through the localhost fallback.
     let response;
     try {
       response = await fetch(localApiFetchUrl("/api/node/edit-image"), { method: "POST", body: form, signal: AbortSignal.timeout(960000) });
     } catch {
-      throw new Error("The edit connection was interrupted. Check History and Fal before generating again; the request was not retried.");
+      throw new Error("The edit connection was interrupted. Check History and your generation provider before generating again; the request was not retried.");
     }
     return ensureOk(response, await readJsonResponse(response, "Image edit"), "Image edit failed.");
   },
@@ -555,6 +625,9 @@ export const nodeApi = {
 
   processText(body, label = "Text processing") {
     return fetchJsonApi("/api/node/process-text", jsonBody(body), label);
+  },
+  assistantChat(body) {
+    return fetchJsonApi("/api/node/assistant-chat", jsonBody(body), "Assistant conversation");
   },
 
   runSkillDirector(body, label = "Director") {
@@ -617,9 +690,17 @@ export const nodeApi = {
   },
 
   async generateVideo(body, label = "Video generation") {
+    if ((String(body.model).includes("Seedance 2.5") && String(body.resolution).toLowerCase() === "4k") || body.seedanceDraft === true) {
+      const health = await getJson("/api/health", "Could not verify Seedance 2.5 support.");
+      if (health.routes?.seedance25FourK !== true) throw new Error("Restart the NewtNode backend to activate Seedance 2.5 4K and updated Draft mode. No generation was submitted.");
+    }
     if (isKling4Model(body.model)) {
       const health = await getJson("/api/health", "Could not verify Kling 4 support.");
       if (health.routes?.kling4 !== true) throw new Error("Restart the NewtNode backend to activate Kling 4. No generation was submitted.");
+    }
+    if (isHappyWanModel(body.model)) {
+      const health = await getJson("/api/health", "Could not verify HappyWan support.");
+      if (health.routes?.happyWan !== true) throw new Error("Restart the NewtNode backend to activate HappyWan. No generation was submitted.");
     }
     if (body.seedanceDraft === true) {
       const health = await getJson("/api/health", "Could not verify Draft mode support.");
@@ -635,6 +716,8 @@ export const nodeApi = {
   async completeSeedanceDraft(body) {
     const health = await getJson("/api/health", "Could not verify draft finishing support.");
     if (health.routes?.seedanceDrafts !== true || health.routes?.seedanceMultiProviderDrafts !== true) throw new Error("Restart the NewtNode backend to activate multi-provider draft finishing. No generation was submitted.");
+    if (health.routes?.seedanceFalDraft4k !== true) throw new Error("Restart the NewtNode backend to activate Fal 4K draft finishing and its 14-day window. No generation was submitted.");
+    if (body.resolution !== undefined && health.routes?.seedance25FourK !== true) throw new Error("Restart the NewtNode backend to activate updated draft finishing. No generation was submitted.");
     let response;
     try { response = await fetch(localApiFetchUrl("/api/node/seedance-draft/complete"), jsonBody(body)); }
     catch { throw new Error("The finishing connection was interrupted. The job may still be running. Use Finish again to recover the same request; it will not submit a duplicate."); }
@@ -666,6 +749,10 @@ export const nodeApi = {
 export const audioModelApi = {
   voices: (refresh = false) => getJson(`/api/elevenlabs/voices${refresh ? "?refresh=1" : ""}`, "Could not load ElevenLabs voices."),
   async generate(body) {
+    if (body.audioMode === "dialogue" || (body.audioMode === "tts" && body.speechInputs?.length)) {
+      const health = await getJson("/api/health", "Could not verify named speaker support.");
+      if (health.routes?.elevenLabsDialogue !== true) throw new Error("Restart the NewtNode backend to activate Text-node voices and dialogue. No generation was submitted.");
+    }
     if (body.audioMode === "tts" && body.ttsModel === "eleven_v4") {
       const health = await getJson("/api/health", "Could not verify Eleven v4 support.");
       if (health.routes?.elevenLabsV4 !== true) throw new Error("Restart the NewtNode backend to activate Eleven v4. No generation was submitted.");
@@ -684,6 +771,11 @@ export const audioModelApi = {
 };
 
 export const systemApi = {
+  async fonts({ refresh = false } = {}) {
+    const health = await getJson("/api/health", "Could not check installed font support.");
+    if (!health.routes?.imageLayerLocalFonts) throw new Error("Restart NewtNode to load your installed fonts.");
+    return getJson(`/api/system/fonts${refresh ? "?refresh=true" : ""}`, "Could not read installed fonts.");
+  },
   selectFolder(body) {
     return fetchJsonApi("/api/system/select-folder", jsonBody(body), "Folder picker");
   },

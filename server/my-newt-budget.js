@@ -10,7 +10,11 @@ export function reserveMyNewtCost(job, id, amount, label, { allowUnpriced = fals
     return;
   }
   if (amount == null || !Number.isFinite(amount) || amount < 0) throw new Error("No reliable price estimate is available for this operation.");
-  if (job.spent + reservedTotal(job) + amount > job.settings.budget) throw new Error("Estimated task budget reached. Increase the budget in Settings or stop here.");
+  const reserved = reservedTotal(job);
+  if (job.spent + reserved + amount > job.settings.budget) {
+    const remaining = Math.max(0, job.settings.budget - job.spent - reserved);
+    throw new Error(`This Newt task has $${remaining.toFixed(2)} remaining in its $${job.settings.budget.toFixed(2)} estimated budget ($${job.spent.toFixed(2)} spent, $${reserved.toFixed(2)} reserved). The next ${label} needs an allowance of $${amount.toFixed(2)}; it has not been submitted or charged. Adjust Newt's settings or stop here.`);
+  }
   job.reservations ||= {};
   job.reservations[id] = { amount, label, state: "pending" };
 }

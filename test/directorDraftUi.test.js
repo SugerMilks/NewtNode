@@ -58,7 +58,8 @@ test("Director Draft keeps provider, running-state and model guards with provide
     for (const running of [false, true]) for (const enabled of [false, true]) {
       const toggle = getSwitch(render({ skillSeedanceDraft: enabled }, { generationProvider, running }));
       assert.equal(attr(toggle, "disabled") !== undefined, running || (!enabled && generationProvider === "unavailable"));
-      assert.match(attr(toggle, "title"), generationProvider === "krea" ? /Krea preview only/ : /each stage is billed separately/);
+      assert.match(attr(toggle, "title"), generationProvider === "krea" ? /4K availability depends on Krea account access/ : /each stage is billed separately/);
+      if (generationProvider !== "unavailable") assert.match(attr(toggle, "title"), generationProvider === "fal" ? /1080p or 4K within 14 days/ : /1080p or 4K within 7 days/);
     }
   }
   assert.ok(getSwitch(render({ skillVideoModel: "" })));

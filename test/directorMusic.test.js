@@ -161,6 +161,19 @@ test("real FFmpeg music analysis is bounded, local, duration-aware and reusable"
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("HappyWan music analysis covers the full 45 seconds and stays bounded", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "newtnode-music-long-test-"));
+  try {
+    const filePath = path.join(directory, "track.wav");
+    await promisify(execFileCallback)(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=46", "-y", filePath]);
+    const analyze = createDirectorMusicAnalyzer({ resolveAsset: async () => ({ filePath }), ffmpegPath: ffmpeg, ffprobePath: ffprobe.path });
+    assert.match(await analyze(music), /segment: 30.00 seconds/);
+    const context = await analyze(music, 45);
+    assert.match(context, /segment: 45.00 seconds/);
+    assert.equal(await analyze(music, 1000), context);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("the actual Director expansion forwards music only for active Music Video or Montage scenes", async () => {
   const editor = await readFile(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
   const start = editor.indexOf("function expandVideoDirectorPackageIncoming(");

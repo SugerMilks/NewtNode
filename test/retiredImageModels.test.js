@@ -12,7 +12,7 @@ import { kreaPricingModels } from "../server/pricing-sources.js";
 import { estimateImageRunCost } from "../src/generationPricing.js";
 import { PricingRefresh } from "../server/pricing-refresh.js";
 import { isRetiredNanoBanana2Model } from "../src/retiredImageModels.js";
-import * as nanoBanana21 from "../src/nanoBanana21.js";
+import * as nanoBanana3 from "../src/nanoBanana3.js";
 import { migrateOpenAiImageModel } from "../src/openAiImage26.js";
 import { isSeedream55Model, seedream55ModelName, seedream55FalEndpoint, migrateSeedreamModel } from "../src/seedream55.js";
 import { isOpenAiImage26Model, openAiImage26Variant, openAiImage26Models } from "../src/openAiImage26.js";
@@ -24,7 +24,7 @@ test("retired choices are absent from catalogs, preferences, favorites and estim
     for (const options of [imageModelOptions, coverageModelOptions, atlasImageModels, Object.keys(kreaEndpoints.image)])
       assert.equal(options.includes(model), false);
     assert.equal(model in normalizeModelPreferences({ image: { [model]: true } }).image, false);
-    assert.equal(normalizeMyNewtFavoriteModels({ favoriteImageModel: model }).favoriteImageModel, "");
+    assert.equal(normalizeMyNewtFavoriteModels({ favoriteImageModel: model }).favoriteImageModel, model === "Nano Banana 2" ? "Nano Banana 3" : "");
     for (const provider of ["fal", "atlas", "krea"]) assert.equal(estimateImageRunCost({ model, provider }), null);
   }
   assert.doesNotMatch(JSON.stringify([atlasPricingEndpoints, kreaPricingModels]), /reve|krea[-/]2|krea-2/i);
@@ -34,7 +34,7 @@ test("backend rejects retired names and endpoints instead of silently generating
   const source = await readFile(new URL("../server/index.js", import.meta.url), "utf8");
   const start = source.indexOf("function resolveImageModel(");
   const end = source.indexOf("function resolveUtilityImageModel(", start);
-  const deps = { ...nanoBanana21, migrateSeedreamModel, isSeedream55Model, seedream55ModelName, seedream55FalEndpoint, isRetiredNanoBanana2Model, isOpenAiImage26Model, openAiImage26Variant, openAiImage26Models,
+  const deps = { ...nanoBanana3, migrateSeedreamModel, isSeedream55Model, seedream55ModelName, seedream55FalEndpoint, isRetiredNanoBanana2Model, isOpenAiImage26Model, openAiImage26Variant, openAiImage26Models,
     migrateOpenAiImageModel, imageModelNames, falNanoBananaProEndpoint: "fal-ai/nano-banana-pro",
     httpError: (status, message) => Object.assign(new Error(message), { status }) };
   const resolve = new Function(...Object.keys(deps), source.slice(start, end) + "\nreturn resolveImageModel;")(...Object.values(deps));
@@ -52,7 +52,7 @@ test("retired cached prices and reviews are pruned without changing history reco
   const initial = new PricingRefresh({ filePath });
   await initial.ready;
   const entry = { currency: "USD", unit: "request", points: [{ amount: 0.2, dimensions: {} }] };
-  const removed = ["fal:reve/2.1/edit", "krea:/generate/image/krea/krea-2/large", "atlas:reve-ai/reve-2.1/edit", "fal:fal-ai/nano-banana-2", "krea:/generate/image/google/nano-banana-2", "atlas:google/nano-banana-2/edit"];
+  const removed = ["fal:reve/2.1/edit", "krea:/generate/image/krea/krea-2/large", "atlas:reve-ai/reve-2.1/edit", "fal:fal-ai/nano-banana-2", "krea:/generate/image/google/nano-banana-2", "atlas:google/nano-banana-2/edit", "krea:/generate/image/google/nano-banana-2.1", "fal:google/nano-banana-2.1", "fal:google/nano-banana-2.1/edit"];
   const kept = "krea:/generate/image/google/nano-banana-pro";
   const history = [{ model: retired[0], amountUsd: 0.065 }];
   await initial.write(filePath, { ...initial.state, entries: Object.fromEntries([...removed, kept].map(id => [id, entry])),

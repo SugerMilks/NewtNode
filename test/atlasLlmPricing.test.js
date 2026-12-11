@@ -20,7 +20,7 @@ function catalog() {
 
 test("weekly Atlas refresh includes agent and Smart Text LLMs at standard rates, ignoring promotional prices", () => {
   const results = parseAtlasPricing(catalog()).filter(item => Object.keys(atlasLlmRates).some(id => item.id === `atlas:openai/${id}`));
-  assert.equal(results.length, 3);
+  assert.equal(results.length, 4);
   for (const result of results) {
     assert.equal(result.issue, undefined); assert.equal(result.entry.unit, "million tokens");
     assert.equal(result.entry.points.length, 8);
@@ -56,4 +56,11 @@ test("Atlas LLM estimates use the existing live catalog and a captured rate snap
   configurePricingReader(() => ({ version: 1, entries: {}, revision: "bundled" }));
   assert.equal(currentAtlasLlmRates()["gpt-6-astra"].input, 10);
   assert.equal(llmUsageCost("atlas", "gpt-6-astra", { input_tokens: 1000, output_tokens: 100 }, captured), 0.017);
+});
+
+test("Sol 6.2 has provider-specific cost reporting and the Atlas inclusive long-context threshold", () => {
+  assert.equal(llmUsageCost("atlas", "gpt-6.2-sol", { input_tokens: 1000, output_tokens: 100 }), 0.003);
+  assert.equal(llmUsageCost("atlas", "gpt-6.2-sol", { input_tokens: 272000, output_tokens: 100 }), 1.0895);
+  assert.equal(llmUsageCost("fal", "gpt-6.2-sol", { cost: 0.007 }), 0.007);
+  assert.equal(llmUsageCost("fal", "gpt-6.2-sol", { input_tokens: 1000, output_tokens: 100 }), null);
 });

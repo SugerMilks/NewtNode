@@ -102,7 +102,7 @@ test("Seedance 2.5 exposes auto and every fixed duration from 4 through 30 secon
     "Auto",
     ...Array.from({ length: 27 }, (_value, index) => `${index + 4} seconds`)
   ]);
-  assert.deepEqual(seedance25ResolutionOptions, ["720p", "1080p", "480p"]);
+  assert.deepEqual(seedance25ResolutionOptions, ["720p", "1080p", "4K", "480p"]);
   assert.ok(videoModelOptions.includes(videoModelNames.seedance25));
 });
 
@@ -252,8 +252,8 @@ test("Film Director timing respects each connected model's duration limits", () 
   assert.equal(filmDirectorVideoDuration("MiniMax H3", "20", "10 seconds"), "15 seconds");
 });
 
-test("Film Director resolution never presents unsupported Seedance 2.5 output sizes", () => {
-  assert.equal(filmDirectorVideoResolution("Seedance 2.5", "4K", "720p"), "720p");
+test("Film Director resolution includes native Seedance 2.5 4K", () => {
+  assert.equal(filmDirectorVideoResolution("Seedance 2.5", "4K", "720p"), "4K");
   assert.equal(filmDirectorVideoResolution("Seedance 2.5", "1080p", "720p"), "1080p");
   assert.equal(filmDirectorVideoResolution("Seedance 2.5", "480p", "720p"), "480p");
 });
@@ -263,12 +263,14 @@ test("removed video models are no longer selectable", () => {
     videoModelNames.seedance25,
     videoModelNames.seedance,
     videoModelNames.kling4,
+    "HappyWan",
+    "HappyWan Prime",
     videoModelNames.klingO3Pro,
     videoModelNames.klingO34k,
     videoModelNames.minimaxH3
   ]);
   assert.deepEqual(imageModelOptions, [
-    imageModelNames.nanoBanana21,
+    imageModelNames.nanoBanana3,
     imageModelNames.nanoBananaPro,
     imageModelNames.openAiImage2,
     imageModelNames.openAiImage26Sunburst,

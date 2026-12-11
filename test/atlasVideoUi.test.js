@@ -196,17 +196,21 @@ test("Draft UI fixes preview resolution, preserves normal resolution and disable
     assert.equal(hasAttr(run, "disabled"), false);
     const off = renderVideo("Seedance 2.5", { provider, data: { seedanceDraft: false } });
     assert.equal(hasAttr(off.elements.find(node => attr(node, "aria-label") === "Seedance Draft mode"), "disabled"), false);
-    if (provider === "krea") assert.match(view.html, /Krea preview only/);
+    if (provider === "krea") assert.match(view.html, /4K availability depends on Krea account access/);
   }
   assert.equal(data.resolution, "1080p");
   assert.ok(!renderVideo("Seedance 2.0", { provider: "fal" }).html.includes("Seedance Draft mode"));
 });
 
-test("Atlas draft finishing uses the saved provider, while Krea previews cannot be finished", () => {
+test("draft finishing uses the saved provider while legacy Krea previews remain preview-only", () => {
   const draft = { receiptId: "atlas-test", draftId: "atlas-draft", provider: "atlas", expiresAt: new Date(Date.now() + 86400000).toISOString() };
   const data = { resultItems: [{ url: "/outputs/draft.mp4", type: "video", seedanceDraft: draft }], selectedResultIndex: 0 };
   const atlas = renderVideo("Seedance 2.5", { provider: "fal", data });
   assert.match(atlas.html, /original Atlas Cloud key/); assert.match(atlas.html, /Finish at 1080p/);
+  const currentKrea = renderVideo("Seedance 2.5", { provider: "fal", data: { ...data, seedanceFinishResolution: "4k",
+    resultItems: [{ ...data.resultItems[0], seedanceDraft: { ...draft, provider: "krea" } }] } });
+  assert.match(currentKrea.html, /original Krea key/); assert.match(currentKrea.html, /Finish at 4K/);
+  assert.match(currentKrea.html, /account access/);
   const krea = renderVideo("Seedance 2.5", { provider: "atlas", data: { ...data,
     resultItems: [{ ...data.resultItems[0], seedanceDraft: { provider: "krea", completionSupported: false } }] } });
   assert.match(krea.html, /Krea draft \/ Preview only/); assert.doesNotMatch(krea.html, /Finish at 1080p/);
@@ -236,10 +240,10 @@ test("Atlas grays unsupported video models and blocks their run without replacin
   }
 });
 
-test("Atlas retains disabled Seedance 2.5 legacy resolutions without native-4K substitution", () => {
+test("Atlas enables native Seedance 2.5 4K but retains invalid legacy 1920p", () => {
   for (const resolution of ["1920p", "4k", "4K"]) {
     const selected = option(renderVideo("Seedance 2.5", { data: { resolution } }), resolution);
-    assert.equal(hasAttr(selected, "disabled"), true);
+    assert.equal(hasAttr(selected, "disabled"), resolution === "1920p");
     assert.equal(hasAttr(selected, "selected"), true);
   }
   assert.equal(hasAttr(option(renderVideo("Seedance 2.5", { data: { resolution: "1080p" } }), "1080p"), "disabled"), false);

@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createServer } from "vite";
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const directory = await mkdtemp(path.join(tmpdir(), "newtnode-audio-speakers-"));
+const vite = await createServer({ configFile: "test/browser/storyboard.config.js", server: { port: 0, strictPort: false, open: false } });
+await vite.listen();
+let browser, page;
+const errors = [], apiCalls = [];
+try {
+  browser = await chromium.launch({ headless: true, channel: "chrome" });
+  page = await browser.newPage({ viewport: { width: 1200, height: 1400 } });
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route(/^https?:\/\/[^/]+\/api\//, route => { apiCalls.push(route.request().url()); return route.abort(); });
+  await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/test/browser/audio-model.html`);
+  const run = page.getByRole("button", { name: /^Run Audio/ });
+  const mode = page.getByRole("combobox", { name: "Audio mode", exact: true });
+  const model = page.getByRole("combobox", { name: "Audio model", exact: true });
+  const request = () => page.getByLabel("Test request").evaluate(element => JSON.parse(element.textContent));
+  await page.getByRole("button", { name: "Connect Tray", exact: true }).click();
+  const tray = page.getByRole("combobox", { name: "Voice for Tray, turn 1", exact: true });
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Voice for Tray, turn 1"]')?.selectedOptions[0]?.textContent === "Auto: Tray");
+  await run.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Test request"]').textContent.includes("text-to-speech/tray-id"));
+  assert.equal((await request()).body.text, "[whispering] Ready?");
+  await page.getByRole("button", { name: "Rename first to Jane", exact: true }).click();
+  await run.click();
+  assert.equal((await request()).endpoint, "/v1/text-to-speech/jane-id");
+  await page.getByRole("button", { name: "Connect conversation", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "Select Text to Dialogue" }).waitFor();
+  assert.equal(await run.isDisabled(), true);
+  await mode.selectOption("dialogue");
+  assert.equal(await model.inputValue(), "eleven_v4");
+  assert.equal(await page.locator('.audio-speakers select').count(), 3);
+  await run.click();
+  assert.equal((await request()).endpoint, "/v1/text-to-dialogue");
+  assert.deepEqual((await request()).body.inputs.map(input => input.voice_id), ["tray-id", "jane-id", "tray-id"]);
+  assert.equal((await request()).body.inputs[1].text, "Let's go.");
+  for (const [width, viewport] of [[560, 1200], [360, 390]]) {
+    await page.getByRole("combobox", { name: "Test width", exact: true }).selectOption(String(width));
+    await page.setViewportSize({ width: viewport, height: 1400 });
+    await page.locator(".node-card").screenshot({ path: path.join(directory, `speakers-${width}.png`) });
+    assert.ok(await page.locator(".node-card").evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+    assert.ok(await page.locator(".audio-speakers .node-row").evaluateAll(rows => rows.every(row => row.scrollWidth <= row.clientWidth + 1)));
+  }
+  await tray.selectOption("jane-id");
+  assert.equal(await page.getByRole("combobox", { name: "Voice for Tray, turn 3", exact: true }).inputValue(), "jane-id");
+  await page.getByRole("button", { name: "Simulate project reload", exact: true }).click();
+  assert.equal(await tray.inputValue(), "jane-id");
+  await run.click();
+  assert.deepEqual((await request()).body.inputs.map(input => input.voice_id), ["jane-id", "jane-id", "jane-id"]);
+  await tray.selectOption("");
+  await page.getByRole("button", { name: "Rename first to Missing", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: 'Choose an available ElevenLabs voice for "Missing"' }).waitFor();
+  assert.equal(await run.isDisabled(), true);
+  await page.getByRole("combobox", { name: "Voice for Missing, turn 1", exact: true }).selectOption("tray-id");
+  assert.equal(await run.isEnabled(), true);
+  await page.locator(".model-settings-drawer > summary").click();
+  assert.equal(await run.isEnabled(), true, "Resolved speakers can run with Settings collapsed");
+  await page.locator(".model-settings-drawer > summary").click();
+  await page.locator(".audio-advanced > summary").click();
+  assert.equal(await page.getByRole("slider", { name: "Stability", exact: true }).count(), 0, "Dialogue does not expose TTS-only settings");
+  await mode.selectOption("music");
+  assert.equal(await page.locator('.audio-speakers select').count(), 0);
+  await mode.selectOption("tts");
+  await page.getByRole("button", { name: "Disconnect text", exact: true }).click();
+  assert.equal(await page.getByRole("combobox", { name: "ElevenLabs voice", exact: true }).inputValue(), "my-voice");
+  assert.equal(await page.getByRole("textbox", { name: "Audio prompt", exact: true }).inputValue(), "[whispering] We made it. [laughing] Finally!");
+  assert.deepEqual(errors, []); assert.deepEqual(apiCalls, []);
+  console.log(JSON.stringify({ ok: true, directory, paidCalls: 0, checks: ["Text titles select account voices", "rename updates matching", "single voice does not switch models", "ordered dialogue", "shared speaker overrides", "save/reload", "unknown speakers block submission", "collapsed settings", "desktop/mobile layout", "other audio modes preserved"] }, null, 2));
+} catch (error) {
+  console.error(JSON.stringify({ directory, errors, apiCalls, body: await page?.locator("body").innerText().catch(() => "") }));
+  await page?.screenshot({ path: path.join(directory, "failure.png") }).catch(() => {});
+  throw error;
+} finally { await browser?.close(); await vite.close(); }

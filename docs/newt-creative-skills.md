@@ -1,6 +1,6 @@
 # Newt Creative Skills
 
-Newt combines the live preset library with versioned creative guidance. This is an instruction system, not model training or automatic learning from every project. The skills draw from the [Dreamers workflow study](newt-dreamers-workflow-study.md) and the [tutorial library study](newt-tutorial-library-study.md), which records sources, timestamps, review limitations and evaluation cases.
+Newt combines the live preset library with versioned creative guidance. This is an instruction system, not model training or automatic learning from every project. The skills draw from the [Dreamers workflow study](newt-dreamers-workflow-study.md), [original tutorial library study](newt-tutorial-library-study.md), and [November 28 additions](newt-tutorial-additions-2026-11-28.md), which record sources, timestamps, review limitations and evaluation cases.
 
 ## Adjusting Your Process
 
@@ -15,10 +15,13 @@ Open **Newt > Settings > Advanced > Creative Skills**. Choose a skill, edit its 
 - **Character Preparation:** develop identity before costume, reuse ready sheets, and verify the intended wardrobe and CU reference.
 - **Storyboard Direction and Revision:** plan purposeful coverage, maintain geography/object state, and preserve good panels during targeted corrections.
 - **Editing and Delivery:** prepare selected clips and clear manual timeline/export handoffs without regenerating approved media.
+- **Vector Artwork:** choose text-to-vector versus image tracing, separate exact lettering and reference roles, and review/edit/save SVG artwork through an explicit manual handoff.
+- **Audio and Character Voices:** distinguish speech, dialogue and recorded performance; map named Text turns to available voices; distinguish recorded lines from Character voice-likeness references.
+- **Character and Object Replacement:** prepare a scoped existing-video edit with approved identity references while preserving source action, camera, occlusions and surroundings.
 
-These skills do not add executable tools. Some demonstrated actions, including Explore runs, PDF script import, selected-board revisions, Advanced Edit and Editor timeline editing, still need manual interaction. Newt should identify the exact remaining step instead of claiming it performed it. The source study lists the audited boundaries.
+These skills do not add executable tools. Some demonstrated actions, including Explore runs, PDF script import, selected-board revisions, Advanced Edit and Editor timeline editing, still need manual interaction. Vector/Audio Model configuration and runs, Character voice selection/toggling, and choosing the Video Model's edit task also need manual handoffs. The current Audio Model uses Text to Dialogue for multiple voices, not Multilingual TTS alone as suggested in the older demonstration. Newt should identify the exact remaining step instead of claiming it performed it. The source studies list the audited boundaries.
 
-Use short, actionable instructions: when the skill applies, what order to work in, what makes a good result, what to preserve, and what to avoid. Keep examples separate from universal requirements. Each skill allows 6,000 characters; enabled guidance is limited to 24,000 total. Enabled guidance adds input tokens to AI requests, so avoid pasting whole tutorials. Free local commands still bypass the LLM.
+Use short, actionable instructions: when the skill applies, what order to work in, what makes a good result, what to preserve, and what to avoid. Keep examples separate from universal requirements. Each skill allows 6,000 characters; enabled guidance is limited to 24,000 total. The twelve-skill system bundle stays below 21,000 to leave customization room. Enabled guidance adds input tokens to AI requests, so avoid pasting whole tutorials. Free local commands still bypass the LLM.
 
 The editor shows System or Custom, the base version, and whether a newer System version is available. Custom text survives application updates. Reset uses the latest bundled version; the previous ten revisions are retained locally. Concurrent edits are rejected instead of overwriting someone else's save. Local overrides and history are not included in workflow packages, presets or Git.
 
@@ -26,7 +29,7 @@ The editor shows System or Custom, the base version, and whether a newer System 
 
 For creative AI tasks, Newt receives current preset names, node types, model/style/camera settings and input slots directly from the backend library. It can inspect saved prompts and connections before planning. A plan records whether it uses presets, existing work, or a custom layout, with a reason. Several complementary presets can supply different branches.
 
-Preset insertion preserves the saved model, style, grade, layout, assets and locks. Favorites do not override those choices. The agent adapts the inserted copy through normal supported tools, never edits the library itself, and cannot bypass locks. Newt must inspect the selected preset revision before proposing it. If that revision changes before insertion, it must inspect and plan again. Already inserted copies are independent of later library changes.
+Manual preset insertion preserves saved models. For new copies created by Newt, compatible Favorite models take priority; explicitly requested models win through per-node model overrides. Inspection reports the effective copy model choices before planning. Styles, grades, layout, assets, locks, the saved library itself and existing canvas nodes stay unchanged. The agent adapts only the inserted copy through normal supported tools and cannot bypass locks. Newt must inspect the selected preset revision before proposing it. If that revision changes before insertion, it must inspect and plan again. Already inserted copies are independent of later library changes.
 
 For useful presets:
 

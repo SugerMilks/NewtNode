@@ -13,8 +13,10 @@ import { isRunnableNode } from "../src/nodeRunner.js";
 const video = { url: "/uploads/test/clip.mp4", label: "Test", type: "video", duration: 4, width: 1080, height: 1920, hasAudio: true };
 const make = (asset = video) => editorImportMedia(createEditorTimeline(), asset, "connected-1");
 
-test("Editor is directly below Director in the shared node catalog", () => {
-  assert.equal(nodeTypeDefinitions[nodeTypeDefinitions.findIndex(n => n.type === "skillDirector") + 1].type, "editor");
+test("Video Editor follows Image Editor and Director in the shared node catalog", () => {
+  const director = nodeTypeDefinitions.findIndex(n => n.type === "skillDirector");
+  assert.notEqual(director, -1);
+  assert.deepEqual(nodeTypeDefinitions.slice(director + 1, director + 3).map(node => node.type), ["imageEditor", "editor"]);
 });
 test("defaults have V2, V1, A1, A2 and a frame-based empty sequence", () => {
   const t = createEditorTimeline(); assert.deepEqual(t.tracks.map(t => t.name), ["V2", "V1", "A1", "A2"]); assert.equal(t.fps, 24); assert.equal(editorEnd(t), 0);

@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { finishOpenAiMaskedEdit } from "../server/openai-edit-mask.js";
 import { isOpenAiImage26Model, openAiImage26Variant } from "../src/openAiImage26.js";
 import { normalizeCharacterWardrobeRequest } from "../server/character-wardrobe.js";
-import { isNanoBanana21Model } from "../src/nanoBanana21.js";
+import { isNanoBanana3Model } from "../src/nanoBanana3.js";
 import { isSeedream55Model } from "../src/seedream55.js";
 
 const source = await readFile(new URL("../server/index.js", import.meta.url), "utf8");
@@ -51,8 +51,8 @@ async function harness(t, provider, model, masked = true, requestOverrides = {})
     return { requestId: "test-job", remoteImage: { url: "https://example.com/raw.png", content_type: "image/png" },
       maskedEdit: appliedMask, cost, endpoint: "test/edit", size: "32x16", resolution: "4K", quality: "high" };
   };
-  const deps = {
-    normalizeCharacterWardrobeRequest, isNanoBanana21Model, isSeedream55Model,
+  const deps = { isNanoBanana3Model,
+    normalizeCharacterWardrobeRequest, isSeedream55Model,
     app: { post: (_url, _limiter, callback) => { handler = callback; } }, imageGenerationRequestLimiter: null,
     process: { env: { FAL_KEY: provider === "fal" ? "mock" : "", ATLAS_API_KEY: "mock" } },
     atlasMediaEnabled: () => provider === "atlas", supportsAtlasImageModel: () => true,

@@ -33,7 +33,15 @@ export function kreaSeedanceEndpoint(modelName = "Seedance 2.0") {
 export function estimateKreaSeedanceCost({ modelName = "Seedance 2.0", durationSeconds, resolution, hasVideoReference }) {
   const pricingTier = modelName === "Seedance 2.5" ? "seedance25" : "standard";
   const rates = kreaSeedanceRates[pricingTier];
-  const normalizedResolution = rates[resolution] ? resolution : "720p";
+  const requestedResolution = String(resolution || "720p").toLowerCase();
+  if (pricingTier === "seedance25" && requestedResolution === "4k") return applyPricingQuote({
+    amountUsd: null, unitRateUsd: null, currency: "USD", estimated: true, mediaType: "video",
+    resolution: "4k", pricingStatus: "unavailable", pricingSource: "",
+    pricingBasis: "Krea Seedance 2.5 supports 4K, subject to account access; no verified bundled price is available."
+  }, "krea", kreaSeedanceEndpoint(modelName), {
+    resolution: "4k", hasVideoReference: Boolean(hasVideoReference), duration: Math.max(1, Number(durationSeconds) || 5)
+  });
+  const normalizedResolution = rates[requestedResolution] ? requestedResolution : "720p";
   const rate = rates[normalizedResolution][
     hasVideoReference ? "withVideoReference" : "withoutVideoReference"
   ];

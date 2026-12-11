@@ -233,7 +233,7 @@ export async function probeOutputMedia(filePath, ffprobePath, { signal } = {}) {
   const detected = await signature(filePath);
   if (detected.image === "svg") {
     if ((await stat(filePath)).size > vectorSvgLimits.bytes) throw outputError("The SVG is too large to validate safely.");
-    const safe = sanitizeVectorSvg(await readFile(filePath), { allowEmpty: true });
+    const safe = sanitizeVectorSvg(await readFile(filePath), { allowEmpty: true, allowMixed: true });
     await sharp(Buffer.from(safe.svg), { limitInputPixels: outputLimits.pixels, failOn: "error" }).stats();
     canceled(signal);
     return { type: "image", extension: ".svg", width: safe.width, height: safe.height, pages: 1, svg: safe.svg };

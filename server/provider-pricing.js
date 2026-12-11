@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { buildAtlasImageRequest } from "../src/atlasImages.js";
 import { buildAtlasVideoRequest } from "../src/atlasVideos.js";
 import { atlasPricingEndpoints } from "../src/atlasPricing.js";
+import { happyWanModels, happyWanEndpoint } from "../src/happyWan.js";
 import { generationEstimate } from "../src/generationPricing.js";
 import { generationQuoteSettings, QUOTE_TTL_MS } from "../src/pricingTrust.js";
 
@@ -9,6 +10,7 @@ export const ATLAS_CALCULATE_URL = "https://api.atlascloud.ai/api/v1/model/calcu
 export const FAL_BILLING_URL = "https://api.fal.ai/v1/models/billing-events";
 const amount = value => (typeof value === "number" || typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value))
   && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
+const happyWanQuoteEndpoints = happyWanModels.flatMap(model => ["text", "image", "reference"].map(route => happyWanEndpoint(model, "atlas", route)));
 
 async function jsonRequest(fetchImpl, url, key, body, timeout = 8000) {
   const response = await fetchImpl(url, { method: body ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(timeout),
@@ -47,7 +49,7 @@ export class ProviderPricing {
   }
 
   async atlasInput(input, key) {
-    if (!key || !atlasPricingEndpoints.includes(input?.model)) return null;
+    if (!key || !atlasPricingEndpoints.includes(input?.model) && !happyWanQuoteEndpoints.includes(input?.model)) return null;
     try { return parseAtlasQuote(await jsonRequest(this.fetchImpl, ATLAS_CALCULATE_URL, key, input), this.now()); }
     catch { return null; } // Price lookup failure must never cancel or replay a generation.
   }

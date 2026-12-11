@@ -76,7 +76,7 @@ try {
   await page.getByRole("button", { name: "Capture full-resolution PNG at playhead" }).click();
   await page.waitForFunction(() => document.querySelector('[aria-label="Shot version"]').options.length === 2);
   assert.equal((await calls()).refine, 1, "capture starts one automatic refinement");
-  assert.equal((await calls()).lastRefine.model, "Nano Banana 2.1");
+  assert.equal((await calls()).lastRefine.model, "Nano Banana 3");
   assert.equal((await calls()).lastRefine.aspectRatio, "16:9");
   assert.match((await calls()).lastRefine.source, /frame=1/);
   await page.getByRole("textbox", { name: "Shot name" }).fill("OTS candidate");

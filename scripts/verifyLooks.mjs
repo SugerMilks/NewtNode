@@ -50,6 +50,7 @@ const errors = [], unexpected = [];
 let failNextContinuation = false;
 let failNextTransfer = false, transferDelay = 0;
 let pickerFailure = false, folderConnections = 0;
+let failNextCollectionDelete = false;
 const pickerRequests = [];
 const catalogRequests = [];
 const lookMutations = [];
@@ -59,6 +60,10 @@ try {
   await page.route(/^https?:\/\/[^/]+\/(api|uploads|outputs|workflow-assets)\//, async route => {
     const request = route.request(), parsed = new URL(request.url()), pathname = parsed.pathname;
     if (pathname.startsWith("/api/looks") && request.method() !== "GET") lookMutations.push(pathname);
+    if (pathname.startsWith("/api/looks/collections/") && request.method() === "DELETE") {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      if (failNextCollectionDelete) { failNextCollectionDelete = false; return route.fulfill({ status: 503, json: { error: "QA collection deletion unavailable" } }); }
+    }
     if (pathname === "/api/looks/import" && request.method() === "POST") {
       if (transferDelay) await new Promise(resolve => setTimeout(resolve, transferDelay));
       if (failNextTransfer) { failNextTransfer = false; return route.fulfill({ status: 503, json: { error: "QA transfer unavailable" } }); }
@@ -204,10 +209,53 @@ try {
   await page.getByRole("combobox", { name: "Look library" }).selectOption(collectionId);
   await page.waitForFunction(() => document.querySelectorAll(".look-tile").length === 2);
   await page.getByRole("checkbox", { name: "Select visible looks", exact: true }).check();
+  await page.locator(".look-select input").first().uncheck();
   await page.getByRole("button", { name: "Remove from collection", exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll(".look-tile").length === 0);
-  await page.getByRole("combobox", { name: "Look library" }).selectOption("all");
+  await page.waitForFunction(() => document.querySelectorAll(".look-tile").length === 1);
+  await page.getByRole("checkbox", { name: "Select visible looks", exact: true }).check();
+  const collectionBeforeDelete = (await library.userLibrary()).collections.find(item => item.id === collectionId);
+  const keptLook = await library.detail(collectionBeforeDelete.ids[0]);
+  const favoritesBeforeDelete = (await library.status()).favorites;
+  const deleteCollection = page.getByRole("button", { name: "Delete collection", exact: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.screenshot({ path: path.join(directory, `looks-delete-collection-${width}.png`) });
+    assert.ok(await page.locator(".looks-filters").evaluate(element => element.scrollWidth <= element.clientWidth + 1), "Collection controls fit the viewport");
+    assert.ok(await page.locator(".looks-library-controls").evaluate(element => {
+      const [select, button] = [...element.children].map(child => child.getBoundingClientRect());
+      return select.right <= button.left && button.right <= element.getBoundingClientRect().right + 1;
+    }), "Delete stays beside the selected collection without overlapping");
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const deletesBefore = lookMutations.filter(value => value === `/api/looks/collections/${collectionId}`).length;
+  page.once("dialog", native => { assert.match(native.message(), /QA collection/); assert.match(native.message(), /looks and image files will be kept/); native.dismiss(); });
+  await deleteCollection.click();
+  assert.equal(lookMutations.filter(value => value === `/api/looks/collections/${collectionId}`).length, deletesBefore, "Cancel never sends a deletion request");
+  assert.equal(await page.getByRole("combobox", { name: "Look library" }).inputValue(), collectionId);
+  assert.equal(await page.locator(".look-select input").first().isChecked(), true);
+  failNextCollectionDelete = true;
+  page.once("dialog", native => native.accept());
+  await deleteCollection.click();
+  await page.getByRole("alert").filter({ hasText: "QA collection deletion unavailable" }).waitFor();
+  assert.equal(await page.getByRole("combobox", { name: "Look library" }).inputValue(), collectionId);
+  assert.equal(await page.locator(".look-select input").first().isChecked(), true);
+  assert.deepEqual((await library.userLibrary()).collections.find(item => item.id === collectionId), collectionBeforeDelete);
+  page.once("dialog", native => native.accept());
+  await deleteCollection.evaluate(button => { button.click(); button.click(); });
+  assert.equal(await deleteCollection.isDisabled(), true);
+  assert.equal(await page.getByRole("combobox", { name: "Look library" }).isDisabled(), true);
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Look library"]')?.value === "all");
+  assert.equal(await deleteCollection.count(), 0);
+  assert.equal(await page.getByRole("combobox", { name: "Look library" }).locator(`option[value="${collectionId}"]`).count(), 0);
+  assert.equal(lookMutations.filter(value => value === `/api/looks/collections/${collectionId}`).length, deletesBefore + 2, "Failure and explicit retry each submit once; duplicate clicks do not");
+  assert.equal((await library.userLibrary()).collections.some(item => item.id === collectionId), false);
+  assert.deepEqual(await library.detail(keptLook.id), keptLook, "Deleting a collection keeps its look and image references");
+  assert.deepEqual((await library.status()).favorites, favoritesBeforeDelete);
   await page.waitForFunction(() => document.querySelector(".looks-grid")?.dataset.loaded === "48");
+  await page.locator(".look-select input").first().check();
+  assert.equal(await page.getByRole("combobox", { name: "Destination collection" }).inputValue(), "");
+  assert.equal(await page.getByRole("button", { name: "Add", exact: true }).isDisabled(), true);
+  await page.getByTitle("Clear selection", { exact: true }).click();
   await page.waitForFunction(() => { const images = [...document.querySelectorAll(".look-tile-image img")].filter(image => { const rect = image.getBoundingClientRect(); return rect.top < innerHeight && rect.left < innerWidth && rect.right > 0; }); return images.length >= 4 && images.every(image => image.complete && image.naturalWidth > 0); });
   await page.screenshot({ path: path.join(directory, "looks-desktop.png") });
   // Keep the image-analysis fixture stable while discovery deliberately varies.

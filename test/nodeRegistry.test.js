@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { nodeTypeDefinitions, nodeTypeLabel } from "../src/nodeRegistry.js";
+import { nodeMenuEntries, nodeTypeDefinitions, nodeTypeLabel } from "../src/nodeRegistry.js";
 import { utilityImageModelNames, utilityModelDescriptions } from "../src/modelOptions.js";
 import { myNewtDefaults } from "../src/myNewt/contract.js";
 import { clearStaleRunningState } from "../src/workflowState.js";
 import { migrateOpenAiImageSettings } from "../src/openAiImage26.js";
 import { migrateSeedreamSettings } from "../src/seedream55.js";
+import { migrateNanoBananaSettings } from "../src/nanoBanana3.js";
 
 test("Newt is first in the shared sidebar and context-menu catalog with its existing type", async () => {
   assert.deepEqual(nodeTypeDefinitions[0], { type: "myNewt", label: "Newt" });
@@ -25,7 +26,7 @@ test("new and saved Newt nodes use the new default without changing custom title
     assert.ok(start >= 0);
     const end = editor.indexOf("\nfunction ", start + 1);
     assert.ok(end > start);
-    return new Function("nodeTypeLabel", "myNewtDefaults", "clearStaleRunningState", "migrateOpenAiImageSettings", "migrateSeedreamSettings", `${editor.slice(start, end)}\nreturn ${name};`)(nodeTypeLabel, myNewtDefaults, clearStaleRunningState, migrateOpenAiImageSettings, migrateSeedreamSettings);
+    return new Function("nodeTypeLabel", "myNewtDefaults", "clearStaleRunningState", "migrateOpenAiImageSettings", "migrateSeedreamSettings", "migrateNanoBananaSettings", `${editor.slice(start, end)}\nreturn ${name};`)(nodeTypeLabel, myNewtDefaults, clearStaleRunningState, migrateOpenAiImageSettings, migrateSeedreamSettings, migrateNanoBananaSettings);
   };
   const create = load("createDefaultNodeData"), normalize = load("normalizeCurrentNode");
   assert.deepEqual(create("myNewt", "My Newt", 1), { title: "Newt", ...myNewtDefaults });
@@ -48,6 +49,17 @@ test("Coverage lives in Utility Image and Composer is removed from all node menu
 
 test("the Film Director node is presented as Director", () => {
   assert.equal(nodeTypeDefinitions.find(({ type }) => type === "skillDirector")?.label, "Director");
+});
+
+test("Image Editor follows Director in the shared node menus", () => {
+  for (const myNewt of [true, false]) {
+    const menu = nodeMenuEntries(nodeTypeDefinitions, { myNewt });
+    const directorIndex = menu.findIndex(({ type }) => type === "skillDirector");
+    assert.ok(directorIndex >= 0);
+    assert.deepEqual(menu[directorIndex + 1], { type: "imageEditor", label: "Image Editor" });
+    assert.deepEqual(menu[directorIndex + 2], { type: "editor", label: "Video Editor" });
+    assert.equal(menu.filter(({ type }) => type === "imageEditor").length, 1);
+  }
 });
 
 test("Auto Aspect lives inside Utility Image instead of the node catalog", () => {

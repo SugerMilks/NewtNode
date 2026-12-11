@@ -67,6 +67,7 @@ export function createVectorLayerService({ readSource, saveAssets, recordHistory
         const cost = { amountUsd: 0, currency: "USD", estimated: false, pricingBasis: "Local vector editing; no provider request." };
         const item = { ...output, type: "image", mimeType: "image/png", width: info.width, height: info.height, label,
           vectorWidth: edited.width, vectorHeight: edited.height, shapeCount: edited.shapeCount,
+          vectorFormat: edited.vectorFormat, rasterCount: edited.rasterCount,
           model: "Vector Layers", provider: "local", vectorSourceSvgUrl: body.svgUrl, vectorLayersPrepared: true, vectorGroupsPrepared: body.groupsPrepared === true, vectorBackgroundKeys: edited.backgroundKeys, vectorLockedKeys: edited.lockedKeys,
           cost, createdAt: new Date().toISOString() };
         let warning = "";

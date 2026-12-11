@@ -1,12 +1,9 @@
 import { myNewtActionSnapshot } from "./contract.js";
 
-export function myNewtGraphContext(snapshot, { nodeId, createdIds = [], brief = "", focusIds = [], offset = 0 } = {}) {
+export function myNewtGraphContext(snapshot, { nodeId, createdIds = [], focusIds = [], offset = 0 } = {}) {
   const nodes = snapshot?.nodes || [], edges = snapshot?.edges || [];
+  // Load task inputs and deliberately accessed nodes, not title matches in prose.
   const explicit = new Set([nodeId, ...createdIds.slice(-12), ...focusIds]);
-  for (const node of nodes) {
-    const name = node.data?.characterName || node.data?.title;
-    if (name?.length >= 3 && brief.toLowerCase().includes(name.toLowerCase())) explicit.add(node.id);
-  }
   const selected = new Set();
   for (const id of explicit) for (const node of myNewtActionSnapshot(snapshot, { payload: { nodeId: id } }).nodes) selected.add(node.id);
   const details = nodes.filter((node) => selected.has(node.id));
@@ -28,7 +25,7 @@ export function myNewtGraphContext(snapshot, { nodeId, createdIds = [], brief = 
     edges: edges.filter((edge) => includedIds.has(edge.from.nodeId) || includedIds.has(edge.to.nodeId)),
     omittedDetailIds: details.filter((node) => !includedIds.has(node.id)).map((node) => node.id),
     catalog: snapshot.catalog, presets: snapshot.presets,
-    retrieval: "Index and details are paged, not the full project. Use read {nodeIds:[...]} for other nodes, read {offset:N} for the next index page, or read {nodeIds:[id],field:fieldName,itemOffset:N} for array details. Truncated strings have an explicit omittedCharacters count."
+    retrieval: "Details are scoped to Newt's connected inputs, task-created nodes and deliberately read nodes. Other nodes appear only in the paged index; their presence is not an instruction to use them. Read other nodes only when needed for this task: read {nodeIds:[...]}, read {offset:N} for the next index page, or read {nodeIds:[id],field:fieldName,itemOffset:N} for array details. Truncated strings have an explicit omittedCharacters count."
   };
 }
 
@@ -53,7 +50,7 @@ export function myNewtReadDetails(snapshot, { nodeIds = [], field, itemOffset = 
   });
 }
 
-export function myNewtConversation(messages = [], { maxCharacters = 70000, modelChanged = false } = {}) {
+export function myNewtConversation(messages = [], { maxCharacters = 70000, modelChanged = false, portable = false } = {}) {
   // Keep recent complete call/result pairs. Current plan and graph carry durable task state.
   const groups = [];
   for (const item of messages) {
@@ -63,10 +60,10 @@ export function myNewtConversation(messages = [], { maxCharacters = 70000, model
   const kept = [];
   let characters = 0;
   for (const group of groups.reverse()) {
-    const filtered = group.filter((item) => item.type !== "reasoning" || (!modelChanged && characters < 20000)).map((item) => {
-      if (!modelChanged) return item;
-      const { id, ...portable } = item;
-      return portable;
+    const filtered = group.filter((item) => item.type !== "reasoning" || (!modelChanged && !portable && characters < 20000)).map((item) => {
+      if (!modelChanged && !portable) return item;
+      const { id, ...portableItem } = item;
+      return portableItem;
     });
     if (filtered.some((item) => item.type === "function_call") && !filtered.some((item) => item.type === "function_call_output")) continue;
     const size = JSON.stringify(filtered).length;

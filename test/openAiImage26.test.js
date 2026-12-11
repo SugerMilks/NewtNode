@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import * as image25 from "../src/openAiImage26.js";
 import * as seedream55 from "../src/seedream55.js";
-import * as nanoBanana21 from "../src/nanoBanana21.js";
+import * as nanoBanana3 from "../src/nanoBanana3.js";
 import * as modelOptions from "../src/modelOptions.js";
 import { imageModelNames, imageModelOptions, normalizeModelPreferences, openAiImageAspectRatios } from "../src/modelOptions.js";
 import { normalizeOpenAiImage2Quality } from "../src/openAiImage2.js";
@@ -23,7 +23,7 @@ function serverFunction(name) {
   return `${server.slice(start - 6, start) === "async " ? "async " : ""}${server.slice(start, server.indexOf("\n}", start) + 2)}`;
 }
 function serverHelpers(deps, names) {
-  deps = { ...seedream55, ...nanoBanana21, ...deps };
+  deps = { ...seedream55, ...nanoBanana3, ...deps };
   return new Function(...Object.keys(deps), `${names.map(serverFunction).join("\n")}\nreturn {${names.join(",")}};`)(...Object.values(deps));
 }
 const sizes = serverHelpers({}, ["normalizeOpenAiImageSize", "openAiImageSizeForAspectRatio", "aspectRatioNumber", "roundOpenAiImageDimension"]);
@@ -67,6 +67,16 @@ test("old backends cannot receive 2.6 generation or masked edit submissions", as
   assert.ok(calls.every(url => url.endsWith("/api/health")));
 });
 
+test("a backend with only legacy 2.6 support cannot silently downgrade Maximum quality", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async url => { calls.push(url); return Response.json({ routes: { gptImage26: true } }); });
+  await assert.rejects(nodeApi.generateImage({ model: models[0], prompt, quality: "max" }), /Restart NewtNode/);
+  const form = new FormData(); form.set("model", models[0]); form.set("quality", "max");
+  await assert.rejects(nodeApi.editImage(form), /Restart NewtNode/);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(url => url.endsWith("/api/health")));
+});
+
 test("Image 2.6 variants are registered without replacing Image 2 or saved preferences", () => {
   for (const model of models) {
     assert.ok(imageModelOptions.includes(model));
@@ -78,7 +88,8 @@ test("Image 2.6 variants are registered without replacing Image 2 or saved prefe
   assert.equal(image25.isOpenAiImage26Model(imageModelNames.openAiImage2), false);
   assert.equal(image25.normalizeOpenAiImage26Quality("MAX"), "max");
   assert.equal(image25.normalizeOpenAiImage26Quality("xhigh"), "xhigh");
-  assert.equal(image25.normalizeOpenAiImage26Quality("auto"), "high");
+  assert.equal(image25.normalizeOpenAiImage26Quality("auto"), "auto");
+  assert.equal(image25.normalizeOpenAiImage26Quality("auto", "krea"), "high");
 });
 
 test("backend resolves both 2.6 variants before the legacy OpenAI match", () => {
@@ -101,7 +112,13 @@ test("Fal 2.6 request builder preserves edits, mask, quality, alpha and all refe
     const base = { model, prompt, size: "1280x720", quality: "max", background: "transparent" };
     const generated = image25.buildOpenAiImage26FalRequest(base);
     assert.equal(generated.endpoint, `openai/gpt-image-2.6/${variant}/text-to-image`);
-    assert.deepEqual(generated.input, { prompt, image_size: { width: 1280, height: 720 }, quality: "high", background: "transparent", num_images: 1, output_format: "png", sync_mode: false });
+    assert.deepEqual(generated.input, { prompt, image_size: { width: 1280, height: 720 }, quality: "max", reasoning_effort: "high", background: "transparent", num_images: 1, output_format: "png", sync_mode: false });
+    for (const quality of ["auto", "low", "medium", "high", "xhigh", "max"]) for (const planningEffort of ["low", "medium", "high"]) {
+      const { input } = image25.buildOpenAiImage26FalRequest({ ...base, quality, planningEffort });
+      assert.equal(input.quality, quality);
+      assert.equal(input.reasoning_effort, planningEffort);
+    }
+    assert.throws(() => image25.buildOpenAiImage26FalRequest({ ...base, planningEffort: "max" }), /planning effort/);
     const imageUrls = Array.from({ length: 16 }, (_, i) => `https://example.com/${i}.png`);
     const edit = image25.buildOpenAiImage26FalRequest({ ...base, imageUrls, maskUrl: "https://example.com/mask.png" });
     assert.equal(edit.endpoint, `openai/gpt-image-2.6/${variant}/edit`);
@@ -141,7 +158,8 @@ test("Fal generation transport routes text and masked edits to the correct varia
       const call = calls.at(-1);
       const variant = image25.openAiImage26Variant(model);
       assert.equal(call.endpoint, variant ? `openai/gpt-image-2.6/${variant}/${edit ? "edit" : "text-to-image"}` : `openai/gpt-image-2${edit ? "/edit" : ""}`);
-      assert.equal(result.quality, "high");
+      assert.equal(result.quality, variant ? "xhigh" : "high");
+      assert.equal(call.input.reasoning_effort, variant ? "high" : undefined);
       if (edit) {
         assert.match(call.input.prompt, /@Park/);
         assert.deepEqual(call.input.image_urls, ["https://example.com/base.png"]);
@@ -210,7 +228,7 @@ test("Krea selection normalizes sizes and unsupported backgrounds without reduci
 
 test("Image Model and creative node controls share current Krea formats and preserve them on reload", async () => {
   const editor = await readFile(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
-  const deps = { ...modelOptions, ...image25, ...seedream55, ...nanoBanana21, isRetiredNanoBanana2Model: () => false };
+  const deps = { ...modelOptions, ...image25, ...seedream55, ...nanoBanana3, isRetiredNanoBanana2Model: () => false };
   const functions = (source, names, extra = {}) => {
     const scope = { ...deps, ...extra };
     const code = names.map(name => {
@@ -287,7 +305,7 @@ test("2.6 pricing is unknown, never legacy Image 2 pricing or a free Newt run", 
 
 test("batched Image Model runner preserves 2.6 settings, labels and full-resolution results", async (t) => {
   const mock = t.mock.method(nodeApi, "generateImage", async () => ({ response: { ok: true }, data: { image: { localUrl: "/outputs/full.png", thumbnailUrl: "/outputs/thumb.jpg" }, cost: image25.openAiImage26Cost() } }));
-  const node = { id: "image", data: { title: "Edit", model: models[0], aspectRatio: "Auto", resolution: "2K", quality: "max", background: "transparent" } };
+  const node = { id: "image", data: { title: "Edit", model: models[0], aspectRatio: "Auto", resolution: "2K", quality: "max", background: "transparent", planningEffort: "low" } };
   for (let index = 0; index < 4; index++) {
     const [result] = await runImageModelGeneration({ node, prompt, aspectRatio: "16:9", imagePromptItems: [{ url: "/uploads/park.png", label: "@Park" }], index });
     assert.equal(result.url, "/outputs/full.png");
@@ -298,6 +316,7 @@ test("batched Image Model runner preserves 2.6 settings, labels and full-resolut
   for (const { arguments: [body] } of mock.mock.calls) {
     assert.equal(body.model, models[0]);
     assert.equal(body.quality, "max");
+    assert.equal(body.planningEffort, "low");
     assert.equal(body.background, "transparent");
     assert.equal(body.requestedAspectRatio, "Auto");
     assert.deepEqual(body.imagePromptLabels, ["@Park"]);

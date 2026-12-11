@@ -1,5 +1,6 @@
 import { coverageJobState, isReframeNode } from "./cameraCoverage.js";
 import { isLayersNode } from "./imageLayers.js";
+import { remapImageEditorBindings } from "./imageEditor.js";
 
 export function cloneGraphState(state) {
   return {
@@ -92,6 +93,8 @@ export function dedupeEdges(edges) {
 export function clearStaleRunningState(node) {
   const original = node.data || {};
   let data = clearInterruptedMediaJob(original);
+  if (original.assistantRequestId || original.assistantBusy || original.assistantSetProgress) data = { ...data, assistantRequestId: "", assistantBusy: false, assistantSetProgress: null, assistantSetStop: false,
+    error: "Assistant work was interrupted. Check History before running again; no request was replayed." };
   if (original.coverageEnhancing) data = { ...data, coverageEnhancing: null,
     error: "Refinement was interrupted. Check History and the provider before running it again; no request was replayed." };
   if (original.coverageJob || original.coverageEnhancing || original.coverageShotJobs?.length) data = { ...data, ...coverageJobState(original, true) };
@@ -133,7 +136,7 @@ export function remapImportedGraph(graph = {}, offset = {}, stamp = Date.now()) 
     idMap.set(node.id, nextId);
     return {
       ...cloneNode(node),
-      data: node.type === "myNewt" ? { ...node.data, jobId: "", myNewtSummary: null } : (["editor", "output", "vector"].includes(node.type) || isReframeNode(node) || isLayersNode(node) || node.data?.layersJob || node.data?.coveragePoses) ? resetCopiedNodeRuntime(cloneNode(node).data) : cloneNode(node).data,
+      data: node.type === "myNewt" ? { ...node.data, jobId: "", myNewtSummary: null } : (["text", "editor", "imageEditor", "output", "vector"].includes(node.type) || node.data?.assistantRequestId || isReframeNode(node) || isLayersNode(node) || node.data?.layersJob || node.data?.coveragePoses) ? resetCopiedNodeRuntime(cloneNode(node).data) : cloneNode(node).data,
       id: nextId,
       x: Math.round(node.x + safeOffset.x),
       y: Math.round(node.y + safeOffset.y)
@@ -164,7 +167,10 @@ export function remapImportedGraph(graph = {}, offset = {}, stamp = Date.now()) 
   }));
 
   return {
-    nodes: remappedNodes,
+    nodes: remappedNodes.map(node => node.type === "imageEditor" ? { ...node, data: remapImageEditorBindings(node.data, idMap) } : node.type === "text"
+      ? { ...node, data: { ...node.data, assistantTargetId: idMap.get(node.data.assistantTargetId) || "",
+        ...(node.data.assistantLinkedSelection ? { assistantLinkedSelection: { ...node.data.assistantLinkedSelection,
+          targetId: idMap.get(node.data.assistantLinkedSelection.targetId) || "" } } : {}) } } : node),
     edges: remappedEdges,
     groups: remappedGroups
   };

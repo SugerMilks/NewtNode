@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
+import { createServer } from "vite";
+import { rasterSelectionBounds } from "../src/rasterLayerSelection.js";
+import { undoImageEditor, zoomImageEditor } from "../test/browser/imageEditorControls.mjs";
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const root = fileURLToPath(new URL("../", import.meta.url)), screenshots = await mkdtemp(path.join(tmpdir(), "newtnode-edge-snap-"));
+const picture = await readFile(path.join(root, "public/storyboard/MOOD_BOARD.png"));
+const background = await sharp(picture).resize(800, 450, { fit: "cover" }).png().toBuffer();
+const subject = await sharp(picture).resize(200, 280, { fit: "cover" }).png().toBuffer();
+const server = await createServer({ root, configFile: path.join(root, "test/browser/storyboard.config.js"), server: { host: "127.0.0.1", port: 0, hmr: false }, logLevel: "error" });
+let browser;
+try {
+  await server.listen(); browser = await chromium.launch({ headless: true, channel: "chrome" });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors = [], requests = [];
+  page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/uploads/editor-*.png", route => route.fulfill({ contentType: "image/png", body: route.request().url().endsWith("editor-bg.png") ? background : subject }));
+  await page.route(/^https?:\/\/[^/]+\/api\//, route => { requests.push(route.request().url()); return route.abort(); });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/test/browser/image-editor-node.html`);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const object = page.locator('.layers-object[aria-label="Subject"]');
+  const row = name => page.locator(".layers-list-row").filter({ has: page.getByLabel(`Name ${name}`, { exact: true }) });
+  const doc = async () => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return page.getByLabel("Editor state", { exact: true }).textContent().then(text => JSON.parse(text).imageEditorDocument);
+  };
+  const undo = () => undoImageEditor(page), redo = () => undoImageEditor(page, true);
+  const start = async (shift = false) => {
+    const box = await object.boundingBox(), before = await doc();
+    const scale = (await page.locator(".layers-artboard").boundingBox()).width / before.width;
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    if (shift) await page.keyboard.down("Shift");
+    await page.mouse.move(point.x, point.y); await page.mouse.down();
+    return { before, point, scale };
+  };
+  const move = (g, dx, dy) => page.mouse.move(g.point.x + dx * g.scale, g.point.y + dy * g.scale, { steps: 5 });
+  const finish = async () => {
+    await page.mouse.up(); await page.keyboard.up("Shift");
+    assert.equal(await page.locator(".layers-snap-guide").count(), 0, "guides clear on release");
+  };
+  const edge = async (name, screenshot = "") => {
+    const g = await start(), layer = g.before.layers.at(-1), near = 3 / g.scale;
+    const x = name.includes("left") ? near : name.includes("right") ? g.before.width - layer.width - near : layer.x;
+    const y = name.includes("top") ? near : name.includes("bottom") ? g.before.height - layer.height - near : layer.y;
+    await move(g, x - layer.x, y - layer.y);
+    const after = await doc(), actual = after.layers.at(-1);
+    assert.equal(actual.x, name.includes("left") ? 0 : name.includes("right") ? after.width - layer.width : layer.x);
+    assert.equal(actual.y, name.includes("top") ? 0 : name.includes("bottom") ? after.height - layer.height : layer.y);
+    assert.ok(await page.locator(".layers-snap-guide").count() > 0);
+    if (screenshot) await page.screenshot({ path: path.join(screenshots, screenshot) });
+    await finish(); await undo(); assert.deepEqual((await doc()).layers, g.before.layers);
+    await redo(); assert.deepEqual((await doc()).layers, after.layers); await undo();
+  };
+  await button("Open Editor").click();
+  console.log("All edges, corners, screen-space tolerance, release and single-step Undo/Redo");
+  for (const name of ["left", "right", "top", "bottom", "top-left", "bottom-right"]) await edge(name, name === "bottom-right" ? "desktop-guides.png" : "");
+  let g = await start(), layer = g.before.layers.at(-1);
+  await move(g, -layer.x + 3 / g.scale, 0); assert.equal((await doc()).layers.at(-1).x, 0);
+  await move(g, -layer.x + 12 / g.scale, 0); assert.equal((await doc()).layers.at(-1).x, Math.round(12 / g.scale));
+  assert.equal(await page.locator(".layers-snap-guide-x").count(), 0, "snap releases outside its tolerance");
+  await finish(); await undo();
+  await zoomImageEditor(page); await edge("top"); await zoomImageEditor(page, "0");
+  console.log("Shift locking, rotated bounds, groups and locked layers");
+  g = await start(true); layer = g.before.layers.at(-1);
+  await move(g, -layer.x + 3 / g.scale, -layer.y + 3 / g.scale);
+  assert.equal((await doc()).layers.at(-1).x, 0); assert.equal((await doc()).layers.at(-1).y, layer.y);
+  assert.equal(await page.locator(".layers-snap-guide-y").count(), 0);
+  await page.keyboard.up("Shift"); assert.equal((await doc()).layers.at(-1).y, 0);
+  await page.keyboard.down("Shift"); assert.equal((await doc()).layers.at(-1).y, layer.y);
+  await finish(); await undo();
+  await button("Rotate selected layers").focus(); await page.keyboard.press("Shift+ArrowRight"); await page.keyboard.press("Shift+ArrowRight");
+  g = await start(); let bounds = rasterSelectionBounds(g.before.layers, [g.before.layers.at(-1).id]);
+  await move(g, 0, -bounds.y + 3 / g.scale);
+  bounds = rasterSelectionBounds((await doc()).layers, [g.before.layers.at(-1).id]); assert.ok(Math.abs(bounds.y) <= .5);
+  await finish(); await undo(); await undo(); await undo();
+  await row("Background").click({ modifiers: ["Shift"] });
+  g = await start(); await move(g, 40, 30); await finish();
+  g = await start(); await move(g, -40 + 3 / g.scale, -30 + 3 / g.scale);
+  let after = await doc();
+  for (const [i, item] of after.layers.entries()) {
+    assert.equal(item.x, g.before.layers[i].x - 40); assert.equal(item.y, g.before.layers[i].y - 30);
+  }
+  await finish(); await undo(); await undo();
+  await button("Lock Background").click();
+  g = await start(); layer = g.before.layers.at(-1); await move(g, -layer.x + 3 / g.scale, 0);
+  after = await doc(); assert.deepEqual(after.layers[0], g.before.layers[0]); assert.equal(after.layers.at(-1).x, 0);
+  await finish(); await undo(); await undo(); await row("Subject").click();
+  console.log("Canceled gestures, click jitter and mobile layout");
+  for (const cancel of ["escape", "blur", "pointercancel"]) {
+    g = await start(); layer = g.before.layers.at(-1); await move(g, -layer.x + 3 / g.scale, 0);
+    if (cancel === "escape") await page.keyboard.press("Escape");
+    else if (cancel === "blur") await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    else await object.dispatchEvent("pointercancel", { pointerId: 1 });
+    await finish(); assert.deepEqual((await doc()).layers, g.before.layers);
+  }
+  await row("Background").click();
+  const bg = page.locator('.layers-object[aria-label="Background"]'), box = await bg.boundingBox(), beforeClick = await doc();
+  await page.mouse.move(box.x + 15, box.y + 15); await page.mouse.down(); await page.mouse.move(box.x + 16, box.y + 16);
+  assert.equal(await page.locator(".layers-snap-guide").count(), 0); await finish(); assert.deepEqual((await doc()).layers, beforeClick.layers);
+  await row("Subject").click();
+  await page.setViewportSize({ width: 390, height: 1000 }); await page.waitForTimeout(150);
+  await edge("top-left", "mobile-guides.png");
+  assert.equal(await page.locator(".image-editor-dialog").evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
+  assert.deepEqual(errors, []); assert.deepEqual(requests, []);
+  console.log(JSON.stringify({ ok: true, screenshots, paidCalls: 0 }));
+} finally { await browser?.close(); await server.close(); }

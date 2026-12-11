@@ -1,7 +1,7 @@
 import { systemApi } from "./api/newtApi.js";
 
-export async function chooseEditorExportPath({ title = "Editor", workflowContext = {} } = {}, selectSavePath = systemApi.selectSavePath) {
-  const name = String(title).replace(/\.mp4$/i, "").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim().slice(0, 100) || "Editor";
+export async function chooseEditorExportPath({ title = "Video Editor", workflowContext = {} } = {}, selectSavePath = systemApi.selectSavePath) {
+  const name = String(title).replace(/\.mp4$/i, "").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim().slice(0, 100) || "Video Editor";
   const { response, data } = await selectSavePath({
     title: "Name and save the edited sequence",
     defaultPath: workflowContext.workflowPackagePath || "",

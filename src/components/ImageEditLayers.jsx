@@ -1,19 +1,21 @@
 import React from "react";
 import { LoaderCircle, Play, Plus, Check, Pencil, RefreshCw, X, Layers } from "lucide-react";
 import ImageLayersWorkspace from "./ImageLayersDialog.jsx";
+import { RasterEditorHistory } from "../rasterEditorHistory.js";
 import LayerSeparationSettings from "./LayerSeparationSettings.jsx";
 import { useImageLayers } from "./useImageLayers.js";
 import { useLayersPsdExport } from "./useLayersPsdExport.js";
 import { layersOutputPatch, managedLayerUrl } from "../imageLayers.js";
 import { imageLayersInitialState, imageLayersResult, imageLayersSessionKey, readImageLayersSession, saveImageLayersSession, originalLayerSeparation } from "../imageEditLayers.js";
 
-export default function ImageEditLayers({ item, workflowContext, onAccept, onContinue, onClose, canApply, onActivityChange, showApiCosts, provider }) {
+export default function ImageEditLayers({ item, workflowContext, onAccept, onContinue, onClose, canApply, onActivityChange, showApiCosts, provider, acceptLabel = "Add Image to Canvas" }) {
   const key = imageLayersSessionKey(item, workflowContext);
   const [data, setData] = React.useState(() => imageLayersInitialState(item, readImageLayersSession(key, globalThis.localStorage)));
   const [error, setError] = React.useState(""), [persistenceError, setPersistenceError] = React.useState(""), [accepting, setAccepting] = React.useState(false);
   const [separationOpen, setSeparationOpen] = React.useState(false), [preparing, setPreparing] = React.useState(false);
   const [editingLayer, setEditingLayer] = React.useState(false);
   const submitting = React.useRef(false);
+  const historySession = React.useRef(new RasterEditorHistory());
   const current = React.useRef(data); current.current = data;
   const mounted = React.useRef(true);
   React.useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -64,7 +66,7 @@ export default function ImageEditLayers({ item, workflowContext, onAccept, onCon
     finally { if (mounted.current) setAccepting(false); }
   }
   const status = <div className="ies-layers-status">
-    {data.layersJob && <div className="layers-job" role="status"><span>{controller.working ? "Separating layers..." : data.layersJob.error || "Check the existing separation before starting another."}</span>{controller.working ? <LoaderCircle className="layers-export-spinner" size={18} /> : <><button type="button" title="Check existing separation without generating" aria-label="Check separation" onClick={controller.check}><RefreshCw size={16} /></button><button type="button" title="Release separation request" aria-label="Release separation request" onClick={() => { if (window.confirm("Check Atlas history first. The provider may still finish and charge this request. Release it without generating again?")) controller.release(); }}><X size={16} /></button></>}</div>}
+    {data.layersJob && <div className="layers-job" role="status"><span>{controller.working ? "Separating layers..." : data.layersJob.error || "Check the existing separation before starting another."}</span>{controller.working ? <LoaderCircle className="layers-export-spinner" size={18} /> : <><button type="button" title="Check existing separation without generating" aria-label="Check separation" onClick={controller.check}><RefreshCw size={16} /></button><button type="button" title="Release separation request" aria-label="Release separation request" onClick={() => { if (window.confirm("Check provider history first. The provider may still finish and charge this request. Release it without generating again?")) controller.release(); }}><X size={16} /></button></>}</div>}
     {data.layersPsdJob && !psd.busy && <div className="layers-job"><span>Check the existing PSD export before exporting again.</span><button type="button" title="Check PSD export" onClick={psd.check}><RefreshCw size={16} /></button><button type="button" title="Release PSD export" onClick={() => { if (window.confirm("Check your chosen destination first. Release this PSD export?")) psd.release(); }}><X size={16} /></button></div>}
     {persistenceError && <p role="alert" className="layers-error">{persistenceError}</p>}
   </div>;
@@ -74,11 +76,11 @@ export default function ImageEditLayers({ item, workflowContext, onAccept, onCon
   }}>{data.layersDocuments.map((doc, index) => <option key={doc.id} value={doc.id}>{doc.name || "Layers"} {index + 1}</option>)}</select></label></div>;
   const separationControls = <>
     <LayerSeparationSettings data={data} disabled={busy || Boolean(data.layersJob)} onChange={patch => update(node.id, patch)} />
-    <button type="button" className="layers-save" title="Generate a new separation of the original image using Atlas Cloud. This is a billed generation; existing versions are preserved." disabled={busy || Boolean(data.layersJob) || !managedLayerUrl(document?.sourceUrl || item.url)} onClick={separate}>{busy ? <LoaderCircle className="layers-export-spinner" size={17} /> : <Play size={17} />}Separate Layers</button>
+    <button type="button" className="layers-save" title="Generate a new separation using the selected model. This is a billed generation; existing versions are preserved." disabled={busy || Boolean(data.layersJob) || !managedLayerUrl(document?.sourceUrl || item.url)} onClick={separate}>{busy ? <LoaderCircle className="layers-export-spinner" size={17} /> : <Play size={17} />}Separate Layers</button>
     {showApiCosts && <small>Variable API cost</small>}
   </>;
   const separationPanel = separationOpen && <div className="ies-layers-separation"><div className="ies-layers-separation-heading"><strong>New Separation</strong><button type="button" title="Close separation settings" aria-label="Close separation settings" disabled={busy} onClick={() => setSeparationOpen(false)}><X size={16} /></button></div>{separationControls}</div>;
-  if (document) return <ImageLayersWorkspace key={document.id} document={document} originalSeparation={originalLayerSeparation(document, data.layersDocuments)} embedded sidebarHeader={<>{version}{separationPanel}</>}
+  if (document) return <ImageLayersWorkspace key={document.id} historySession={historySession.current} document={document} originalSeparation={originalLayerSeparation(document, data.layersDocuments)} embedded sidebarHeader={<>{version}{separationPanel}</>}
     workflowContext={workflowContext} nodeId={node.id} provider={provider} showApiCosts={showApiCosts} onEditActivityChange={setEditingLayer}
     toolbarActions={<button type="button" aria-expanded={separationOpen} disabled={busy || Boolean(data.layersJob)} onClick={() => setSeparationOpen(!separationOpen)} title="Set up another paid separation of the original image. Existing versions are kept."><Layers size={17} />New Separation</button>}
     initialDraft={draft} initialFolders={draftFolders} onDraftChange={(layers, changed, folders) => {
@@ -86,10 +88,10 @@ export default function ImageEditLayers({ item, workflowContext, onAccept, onCon
       if (JSON.stringify(current.current.layersDraft || null) !== JSON.stringify(next)) update(node.id, { layersDraft: next });
     }} saving={saving} exporting={psd.busy} exportPending={Boolean(data.layersPsdJob)} psdResult={data.layersPsdExport?.documentId === document.id ? data.layersPsdExport : null}
     onSave={save} onExportPsd={psd.start} onClose={onClose} error={error || data.error || psd.error}
-    actions={(document, changed) => <div className="ies-layers-delivery">{status}<button type="button" className="layers-save" disabled={busy} onClick={() => accept(document, changed, "copy")}><Plus size={16} />Add Image to Canvas</button>{canApply && <button type="button" disabled={busy} onClick={() => accept(document, changed, "apply")}><Check size={16} />Apply to Source</button>}<button type="button" disabled={busy} onClick={() => accept(document, changed, "continue")}><Pencil size={16} />Continue Editing</button></div>} />;
+    actions={(document, changed) => <div className="ies-layers-delivery">{status}<button type="button" className="layers-save" disabled={busy} onClick={() => accept(document, changed, "copy")}><Plus size={16} />{acceptLabel}</button>{canApply && <button type="button" disabled={busy} onClick={() => accept(document, changed, "apply")}><Check size={16} />Apply to Source</button>}<button type="button" disabled={busy} onClick={() => accept(document, changed, "continue")}><Pencil size={16} />Continue Editing</button></div>} />;
   return <div className="ies-workspace ies-layers-start">
     <div className="ies-layers-source"><img src={item.url} alt="Image to separate into layers" draggable={false} />{controller.working && <div className="ies-progress" role="status"><LoaderCircle className="ies-spinning" size={22} />Separating layers</div>}</div>
-    <aside className="ies-sidebar">{separationControls}<small>Seedream 5.5 Layers / Atlas Cloud</small>
+    <aside className="ies-sidebar">{separationControls}
       {!managedLayerUrl(item.url) && <p className="ies-warning">Save this image to the canvas before separating it into layers.</p>}
       {status}{(error || data.error) && <p className="ies-error" role="alert">{error || data.error}</p>}
     </aside>

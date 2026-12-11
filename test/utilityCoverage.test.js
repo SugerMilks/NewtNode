@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { imageModelOptions, videoModelOptions, creativeImageDefaultModel } from "../src/modelOptions.js";
+import { imageModelOptions, videoModelOptions, coverageImageDefaultModel, coverageModelOptions } from "../src/modelOptions.js";
 import { isCoverageNode, coverageShotsForMethod, normalizeCoverageMethod } from "../src/coveragePresets.js";
 import { migrateRetiredGraph } from "../src/retiredNodes.js";
 import { buildNewtPresetGraph } from "../src/myNewt/presets.js";
@@ -42,16 +42,30 @@ test("saved Coverage migrates to Utility with its model, images, selected result
   assert.deepEqual(original, copy);
 });
 
-test("selecting Coverage starts clean with the existing quality model and method", () => {
+test("selecting Coverage starts clean with Nano Banana 3 at 2K and the Standard method", () => {
   const previous = { ...createDefaultNodeData("utility", "My utility", 1), resultItems: items, resultUrl: items[0].url };
   const patch = utilityImageModelSelectionPatch(previous, "Coverage");
-  assert.equal(patch.model, creativeImageDefaultModel); assert.equal(patch.quality, "high");
+  assert.equal(coverageImageDefaultModel, "Nano Banana 3");
+  assert.equal(patch.model, coverageImageDefaultModel); assert.equal(patch.resolution, "2K");
+  assert.equal(patch.quality, "high");
   assert.equal(patch.title, "My utility"); assert.equal(patch.coverageMethod, "Standard");
   assert.equal(patch.resultUrl, ""); assert.deepEqual(patch.resultItems, []);
   const node = normalizeCurrentNode({ id: "new", type: "utility", data: patch });
-  assert.equal(isCoverageNode(node), true); assert.equal(node.data.model, creativeImageDefaultModel);
+  assert.equal(isCoverageNode(node), true); assert.equal(node.data.model, coverageImageDefaultModel);
   assert.equal(outputPortDefinitionsForNode(node)[0].disabled, true);
   assert.equal(isCoverageNode({ ...node, data: { ...node.data, utilityMode: "video" } }), false);
+});
+
+test("restored Coverage keeps explicit models and the legacy missing-model fallback", () => {
+  for (const type of ["coverage", "utility"]) {
+    for (const model of [undefined, ...coverageModelOptions]) {
+      const original = { ...coverage(), type, data: { ...coverage().data, utilityMode: "image", utilityImageModel: "Coverage", model } };
+      const restored = normalizeCurrentNode(original);
+      assert.equal(restored.data.model, model || "OpenAI Image 2");
+      assert.equal(restored.data.resultUrl, original.data.resultUrl);
+      assert.deepEqual(restored.data.resultItems.map(item => item.url), items.map(item => item.url));
+    }
+  }
 });
 
 test("legacy presets migrate before catalog filtering and agent discovery matches the inserted graph", () => {

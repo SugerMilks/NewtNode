@@ -49,7 +49,9 @@ export function useImagePreviewViewport({ stageRef, imageSize, enabled, sourceKe
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(clampToStage) : null;
     observer?.observe(stageRef.current);
     return () => observer?.disconnect();
-  }, [enabled, imageSize.width, imageSize.height, canPan]);
+  }, [enabled, imageSize.width, imageSize.height]);
+  // Tool changes must not restart ResizeObserver and cancel a newly started drag.
+  React.useLayoutEffect(() => { if (!canPan) finishPan(); }, [canPan]);
 
   React.useEffect(() => {
     const stage = stageRef.current;

@@ -2,10 +2,11 @@ import { estimateKreaImageCost, estimateKreaKlingCost, estimateKreaMiniMaxH3Cost
 import { estimateKreaSeedanceCost } from "./kreaSeedance.js";
 import { estimateMiniMaxH3FalCost } from "./minimaxH3.js";
 import { estimateKling4Cost, isKling4Model } from "./kling4.js";
+import { estimateHappyWanCost, isHappyWanModel } from "./happyWan.js";
 import { estimateOpenAiImage2Cost } from "./openAiImage2.js";
 import { isOpenAiImage26Model } from "./openAiImage26.js";
 import { isSeedream55Model, seedream55Cost } from "./seedream55.js";
-import { isNanoBanana21Model, nanoBanana21Cost } from "./nanoBanana21.js";
+import { isNanoBanana3Model } from "./nanoBanana3.js";
 import { estimateSeedance25FalCost } from "./seedance25.js";
 import { estimateAtlasImageCost, estimateAtlasVideoCost } from "./atlasPricing.js";
 import { getGenerationQuote, getPricingCatalog } from "./pricingCatalog.js";
@@ -65,7 +66,7 @@ export function estimateImageRunCost({
 } = {}) {
   const quote = getGenerationQuote({ kind: "image", model, resolution, aspectRatio, quality, referenceCount, batchCount, provider });
   if (quote) return quote.amountUsd;
-  if (isNanoBanana21Model(model)) return totalEstimate(provider === "krea" ? estimateKreaImageCost({ modelName: model, resolution, referenceCount }).amountUsd : nanoBanana21Cost({ resolution, referenceCount }).amountUsd, batchCount);
+  if (isNanoBanana3Model(model)) return null;
   if (provider === "atlas") return totalEstimate(estimateAtlasImageCost({ model, resolution, aspectRatio, quality, referenceCount }).amountUsd, batchCount);
   const normalizedProvider = provider === "krea" ? "krea" : "fal";
   const references = Math.max(0, Number(referenceCount) || 0);
@@ -117,6 +118,7 @@ export function estimateVideoRunCost({
   const quote = getGenerationQuote({ kind: "video", model, duration, resolution, aspectRatio, generateAudio, hasVideoReference, referenceImageCount, startFrameCount, endFrameCount, audioReferenceCount, batchCount, provider });
   if (quote) return quote.amountUsd;
   if (isKling4Model(model)) return totalEstimate(estimateKling4Cost({ provider, duration, resolution, hasVideoReference }).amountUsd, batchCount);
+  if (isHappyWanModel(model)) return totalEstimate(estimateHappyWanCost({ model, provider, duration, resolution, hasVideoReference }).amountUsd, batchCount);
   if (provider === "atlas") return totalEstimate(estimateAtlasVideoCost({ model, duration, resolution, aspectRatio, generateAudio, hasVideoReference, referenceImageCount, startFrameCount, ...(audioReferenceCount ? { refers: true } : {}) }).amountUsd, batchCount);
   const normalizedProvider = provider === "krea" ? "krea" : "fal";
   const seconds = durationSeconds(duration, model === "Seedance 2.5" ? 15 : 5);
@@ -160,11 +162,15 @@ export function formatPricedRunLabel(label, amountUsd) {
 export function generationEstimate(raw) {
   const options = generationQuoteSettings(raw);
   if (options.seedanceDraft) return { amountUsd: null, currency: "USD", estimated: true,
-    pricingStatus: "unavailable", pricingBasis: "Draft preview and 1080p completion are billed separately. No verified estimate is available." };
+    pricingStatus: "unavailable", pricingBasis: "Draft preview and final completion are billed separately. No verified estimate is available." };
   if (options.seedanceTask === "edit") return { amountUsd: null, currency: "USD", estimated: true,
     pricingStatus: "unavailable", pricingBasis: "Video editing cost depends on the source clip and provider usage." };
   const cached = getGenerationQuote(options);
   if (cached) return cached;
+  if (options.kind === "video" && isHappyWanModel(options.model)) {
+    const cost = estimateHappyWanCost(options);
+    return { ...cost, amountUsd: totalEstimate(cost.amountUsd, options.batchCount) };
+  }
   if (options.kind === "video" && isKling4Model(options.model)) {
     const cost = estimateKling4Cost(options);
     return { ...cost, amountUsd: totalEstimate(cost.amountUsd, options.batchCount) };

@@ -5,7 +5,7 @@ import { ValidationError } from "@fal-ai/client";
 import { creativeImageDefaultModel } from "../src/modelOptions.js";
 import { runCharacterSheetGeneration, runCharacterWardrobeEdit } from "../src/nodeRunners/mediaModels.js";
 import { normalizeCharacterWardrobeRequest } from "../server/character-wardrobe.js";
-import { isNanoBanana21Model } from "../src/nanoBanana21.js";
+import { isNanoBanana3Model } from "../src/nanoBanana3.js";
 import { isSeedream55Model } from "../src/seedream55.js";
 
 const server = await readFile(new URL("../server/index.js", import.meta.url), "utf8");
@@ -27,8 +27,8 @@ function rejectedContent() {
 function imageRoute(error) {
   let handler;
   const requests = [];
-  const deps = {
-    normalizeCharacterWardrobeRequest, isNanoBanana21Model, isSeedream55Model,
+  const deps = { isNanoBanana3Model,
+    normalizeCharacterWardrobeRequest, isSeedream55Model,
     app: { post: (_path, _limiter, callback) => { handler = callback; } },
     imageGenerationRequestLimiter: null,
     process: { env: { FAL_KEY: "test-only" } },
@@ -76,7 +76,7 @@ test("image route preserves validation details, status codes and body-less error
 test("all Character sheet stages display the upstream rejection without resubmitting", async (t) => {
   const api = imageRoute(rejectedContent());
   const fetch = t.mock.method(globalThis, "fetch", async (_url, options) => {
-    if (_url.endsWith("/api/health")) return Response.json({ routes: { gptImage26: true } });
+    if (_url.endsWith("/api/health")) return Response.json({ routes: { gptImage26: true, gptImage26Settings: true } });
     const { status, data } = await api.run(JSON.parse(options.body));
     return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
   });

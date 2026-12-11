@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createServer } from "vite";
+import { mixedVectorFixture } from "../test/fixtures/mixedVector.js";
+import { renderVectorPreview } from "../server/ideogram-vector.js";
+import { createVectorLayerService } from "../server/vector-layer-service.js";
+import { startVectorQaServer } from "./vectorQaServer.mjs";
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const directory = await mkdtemp(path.join(tmpdir(), "newtnode-nano-vector-qa-"));
+const artwork = await renderVectorPreview(await mixedVectorFixture(), { allowMixed: true });
+const assets = new Map(), history = [], errors = [], forbidden = [];
+const service = createVectorLayerService({ readSource: async url => assets.get(url) || Buffer.from(artwork.svg),
+  saveAssets: async (body, saved) => {
+    const base = `/outputs/vector-qa/local-${body.requestId}`;
+    assets.set(`${base}.svg`, Buffer.from(saved.svg)); assets.set(`${base}.png`, saved.png); assets.set(`${base}-alpha.png`, saved.alpha);
+    return { url: `${base}.png`, svgUrl: `${base}.svg`, alphaUrl: `${base}-alpha.png` };
+  }, recordHistory: async item => history.push(item) });
+const vite = await createServer({ server: { host: "127.0.0.1", port: 0 } });
+await vite.listen(); process.env.VECTOR_QA_URL = vite.resolvedUrls.local[0].replace(/\/$/, "");
+let fixture, browser;
+try {
+  fixture = await startVectorQaServer({ svg: artwork.svg, png: artwork.png, assets, service });
+  browser = await chromium.launch({ headless: true, channel: process.env.VECTOR_BROWSER_CHANNEL || "chrome" });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.on("pageerror", error => errors.push(error.message)); page.on("dialog", dialog => dialog.accept());
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.protocol.startsWith("http") && (url.hostname !== "127.0.0.1" || url.pathname.startsWith("/api/"))) { forbidden.push(url.href); return route.abort(); }
+    return route.continue();
+  });
+  await page.goto(`${fixture.url}/test/browser/vector.html?newNode=1`);
+  const state = () => page.getByLabel("Vector state").textContent().then(JSON.parse);
+  const calls = () => page.getByLabel("Provider calls").textContent().then(JSON.parse);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const model = page.getByLabel("Vector model", { exact: true });
+  const count = n => page.waitForFunction(n => JSON.parse(document.querySelector('[aria-label="Vector state"]').textContent).resultItems.length === n, n);
+  const ready = () => page.waitForFunction(() => document.querySelector('[aria-label="Vector layers"]')?.getAttribute("aria-busy") === "false");
+  const pixel = (selector, x, y) => page.locator(selector).evaluate(async (image, [x, y]) => {
+    await image.decode(); const canvas = document.createElement("canvas"); canvas.width = 240; canvas.height = 160;
+    const ctx = canvas.getContext("2d"); ctx.drawImage(image, 0, 0, 240, 160); return [...ctx.getImageData(x, y, 1, 1).data];
+  }, [x, y]);
+  assert.equal(await model.inputValue(), "OpenAI Image 2.6 Flare");
+  await model.selectOption("Nano Banana 3");
+  assert.equal(await page.getByLabel("Vector resolution").inputValue(), "2K");
+  assert.equal(await page.getByLabel("Vector thinking").inputValue(), "medium");
+  assert.equal(await page.getByLabel("Vector quality").count(), 0);
+  assert.equal(await button("Font Reference").isEnabled(), true); assert.equal(await button("Draw Layout").isEnabled(), true);
+  await page.getByLabel("Connect source", { exact: true }).check(); await page.getByLabel("Connect Mood Board", { exact: true }).check();
+  assert.equal(await page.locator(".vector-generate").isEnabled(), true);
+  await page.getByLabel("Vector resolution").selectOption("4K"); await page.getByLabel("Vector thinking").selectOption("high");
+  await page.locator(".vector-generate").click(); await count(1);
+  assert.equal((await calls()).last.model, "Nano Banana 3"); assert.equal((await calls()).last.images.length, 2);
+  assert.equal((await calls()).last.resolution, "4K"); assert.equal((await calls()).last.thinkingLevel, "high");
+  assert.deepEqual(await pixel(".vector-monitor img", 40, 40), [20, 184, 200, 255]);
+  await page.locator(".node-card.vector").screenshot({ path: path.join(directory, "desktop.png") });
+  await page.setViewportSize({ width: 390, height: 1000 });
+  assert.ok(await page.locator(".vector-settings").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await page.locator(".node-card.vector").screenshot({ path: path.join(directory, "mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await button("Save / Reopen").click(); assert.equal(await model.inputValue(), "Nano Banana 3");
+  assert.equal(await page.getByLabel("Vector resolution").inputValue(), "4K");
+  await button("Edit Artwork").click(); await ready();
+  assert.equal(await page.locator('[data-layer-key="photo"]').count(), 1);
+  assert.deepEqual(await pixel(".vle-artwork img", 40, 40), [20, 184, 200, 255]);
+  await page.locator('[data-layer-key="photo"]').click(); await page.waitForSelector(".vle-selection");
+  await page.keyboard.press("Shift+ArrowRight"); await ready();
+  await page.waitForFunction(() => JSON.parse(document.querySelector('[aria-label="Vector state"]').textContent).vectorLayerDrafts.some(draft => draft.operations.some(op => op.type === "transform")));
+  await ready(); assert.equal((await pixel(".vle-artwork img", 25, 40))[3], 0);
+  await button("Hide photo").click(); await ready(); assert.equal((await pixel(".vle-artwork img", 40, 40))[3], 0);
+  await button("Undo layer edit").click(); await ready(); assert.deepEqual(await pixel(".vle-artwork img", 40, 40), [20, 184, 200, 255]);
+  await page.getByRole("dialog").screenshot({ path: path.join(directory, "artwork.png") });
+  await page.getByRole("dialog").getByRole("button", { name: "Save Version", exact: true }).click(); await count(2);
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+  const saved = (await state()).resultItems[1];
+  assert.equal(saved.vectorFormat, "mixed-svg"); assert.ok(saved.alphaUrl);
+  assert.match(assets.get(saved.svgUrl).toString(), /data:image\/png;base64/);
+  assert.equal(history.length, 1); assert.equal(history[0].cost.amountUsd, 0);
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  await page.locator(".vector-variants button").last().dispatchEvent("dragstart", { dataTransfer: transfer });
+  await page.getByLabel("Canvas drop target").dispatchEvent("drop", { dataTransfer: transfer });
+  assert.match(await page.getByLabel("Dropped output").textContent(), /mixed-svg/);
+  await page.getByLabel("Connect source", { exact: true }).uncheck(); await page.getByLabel("Connect Mood Board", { exact: true }).uncheck();
+  await model.selectOption("OpenAI Image 2.6 Flare"); assert.equal(await page.getByLabel("Vector quality").count(), 1);
+  assert.equal(await button("Font Reference").isDisabled(), true); assert.equal(await page.getByLabel("Vector resolution").count(), 0);
+  await model.selectOption("Nano Banana 3"); await page.getByLabel("Vector task").selectOption("vectorize");
+  assert.equal((await state()).vectorModel, "Ideogram Vector"); assert.equal((await calls()).generate, 1);
+  assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
+  console.log(JSON.stringify({ ok: true, paidCalls: 0, screenshots: directory, checks: ["unchanged default/models", "settings/references", "desktop/mobile", "CSP and embedded image pixels", "layer picking/moving/hiding/undo", "save/reopen", "SVG/PNG/alpha preservation", "full-resolution drag"] }, null, 2));
+} finally { await browser?.close(); await fixture?.close(); await vite.close(); }

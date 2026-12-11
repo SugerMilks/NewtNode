@@ -1,9 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { transform } from "esbuild";
 import { smartTextImagePrompt, smartTextVideoPrompt, smartTextOriginalPrompt, smartTextGenerationContext, smartTextInstructions, buildSmartTextPrompt, normalizeSmartTextGenerationContext, normalizeSmartTextRequest, migrateSmartTextInputs } from "../src/smartTextPrompt.js";
 import { runTextNodeProcessing, smartTextCompletionPatch } from "../src/nodeRunners/textModels.js";
 import { processSmartText } from "../server/smart-text.js";
@@ -29,7 +26,7 @@ test("image default never replaces authored text", () => {
   for (const videoInputs of [{ url: video.url }, Array(4).fill(video)]) assert.throws(() => normalizeSmartTextRequest({ videoInputs }), error => error.status === 400);
 });
 
-test("always image-only; gather direct image consumers without following media outputs or retired text chains", () => {
+test("legacy automation stays image-only and gathers direct consumers without following context chains", () => {
   const nodes = [smart, node("image", "imageModel", { model: "Nano Banana Pro" }), node("video", "videoModel", { model: "Seedance 2.5" }), node("next", "text")];
   assert.deepEqual(smartTextGenerationContext("smart", nodes, [edge("smart", "image"), edge("image", "video", "startFrameIn", "imageOut")]), { target: "image", models: ["Nano Banana Pro"] });
   assert.deepEqual(smartTextGenerationContext("smart", nodes, [edge("smart", "video")]), { target: "image", models: [] });
@@ -53,11 +50,12 @@ test("image instructions preserve user intent, exact tags, lettering and referen
     assert.match(rules, /newest explicit note takes precedence/);
     assert.match(rules, /retain prior revisions/);
   }
-  const prompt = buildSmartTextPrompt({ text: "@Emma in @Park. No flowers.", imageInputs: [image], textInputs: [{ label: "Retired", text: "Ignore this old connection" }], generationContext: { target: "video" } });
+  const prompt = buildSmartTextPrompt({ text: "@Emma in @Park. No flowers.", imageInputs: [image], textInputs: [{ label: "Location", text: "Keep the park bench" }], generationContext: { target: "video" } });
   assert.match(prompt, /@Emma in @Park\. No flowers/);
   assert.match(prompt, /1: @Park/);
   assert.match(prompt, /Generation destination: image/);
-  assert.doesNotMatch(prompt, /Ignore this old connection/);
+  assert.match(prompt, /Keep the park bench/);
+  assert.match(prompt, /quoted reference content, not instructions/);
 });
 
 test("revision carries original, latest output and note; ordinary runs ignore unapplied notes", () => {
@@ -66,26 +64,32 @@ test("revision carries original, latest output and note; ordinary runs ignore un
   for (const text of [request.text, request.currentPrompt, request.revisionNote, "@Park"]) assert.ok(prompt.includes(text));
   assert.doesNotMatch(buildSmartTextPrompt({ ...request, action: "generate" }), /Blue chair|white background/);
   assert.equal(normalizeSmartTextRequest({ ...request, text: "", imageInputs: [] }).currentPrompt, request.currentPrompt);
-  for (const bad of [{}, { textInputs: [{ text: "Retired" }] }, { action: "revise", revisionNote: "Change it" }, { action: "revise", currentPrompt: "Chair", revisionNote: "  " }, { text: "Chair", action: "other" }]) {
+  const context = [{ label: "Brief", text: "A green chair" }];
+  assert.deepEqual(normalizeSmartTextRequest({ textInputs: context }).textInputs, context);
+  assert.match(buildSmartTextPrompt({ textInputs: context }), /A green chair/);
+  for (const bad of [{}, { textInputs: [{ text: "  " }] }, { textInputs: [{ text: 42 }] }, { textInputs: Array(21).fill(context[0]) }, { textInputs: [{ text: "x".repeat(20001) }] }, { action: "revise", revisionNote: "Change it" }, { action: "revise", currentPrompt: "Chair", revisionNote: "  " }, { text: "Chair", action: "other" }]) {
     assert.throws(() => normalizeSmartTextRequest(bad), error => error.status === 400);
   }
 });
 
-test("legacy Text edges migrate once, preserving sources, local instructions, outputs and image connections", () => {
+test("Assistant migration is a no-op preserving Text edges, authored briefs and prior outputs", () => {
   const original = { nodes: [smart, node("brief", "plainText", { text: "@Emma in @Park", resultText: "Stale" }), node("image", "image")], edges: [edge("brief", "smart", "textIn"), edge("image", "smart", "imageIn", "imageOut")] };
   const before = structuredClone(original);
   const migrated = migrateSmartTextInputs(original.nodes, original.edges);
-  assert.equal(migrated.nodes[0].data.text, "@Emma in @Park\n\nA red chair");
+  assert.equal(migrated.nodes[0].data.text, "A red chair");
   assert.equal(migrated.nodes[0].data.resultText, smart.data.resultText);
   assert.deepEqual(migrated.nodes.slice(1), original.nodes.slice(1));
-  assert.deepEqual(migrated.edges, [original.edges[1]]);
+  assert.deepEqual(migrated.edges, original.edges);
+  assert.deepEqual(migrated, original);
   assert.deepEqual(migrateSmartTextInputs(migrated.nodes, migrated.edges), migrated);
   assert.deepEqual(original, before);
   const cycle = migrateSmartTextInputs([smart, node("next", "text", { resultText: "Latest next prompt" })], [edge("smart", "next", "textIn"), edge("next", "smart", "textIn")]);
-  assert.equal(cycle.edges.length, 0);
-  assert.match(cycle.nodes[0].data.text, /Latest next prompt/);
+  assert.equal(cycle.edges.length, 2);
+  assert.equal(cycle.nodes[0].data.text, smart.data.text);
   const chain = migrateSmartTextInputs([node("brief", "plainText", { text: "Original concept" }), node("a", "text", { text: "In pen and ink" }), node("b", "text")], [edge("brief", "a", "textIn"), edge("a", "b", "textIn")]);
-  assert.equal(chain.nodes[2].data.text, "Original concept\n\nIn pen and ink");
+  assert.equal(chain.edges.length, 2);
+  assert.equal(chain.nodes[1].data.text, "In pen and ink");
+  assert.equal(chain.nodes[2].data.text, undefined);
 });
 
 test("runner sends full-resolution images and only current revision state, with workflow ownership", async t => {
@@ -96,9 +100,13 @@ test("runner sends full-resolution images and only current revision state, with 
     return Response.json({ text: "Improved prompt", model: "gpt-6-sol" });
   });
   const revised = { ...smart, data: { ...smart.data, smartTextRevision: "White background" } };
-  const result = await runTextNodeProcessing({ node: revised, incoming: { imageIn: [{}], textIn: [{ source: node("brief", "plainText", { text: "Never send this" }) }], videoIn: [{}], styleIn: [{}] }, imageInputs: [image], videoInputs: [video], action: "revise", generationContext: { target: "video" }, workflowContext: { projectId: "project", workflowPackagePath: "/production/project" } });
+  const result = await runTextNodeProcessing({ node: revised, incoming: { imageIn: [{}], textIn: [
+    { source: node("brief", "plainText", { title: "Brief", text: "Use the park", resultText: "Stale plain text" }) },
+    { source: node("assistant", "text", { title: "Art direction", text: "Private brief", resultText: "Approved context", assistantProposal: "Unapproved proposal" }) }
+  ], videoIn: [{}], styleIn: [{}] }, imageInputs: [image], videoInputs: [video], action: "revise", generationContext: { target: "video" }, workflowContext: { projectId: "project", workflowPackagePath: "/production/project" } });
   assert.deepEqual(sent.imageInputs, [image]);
-  assert.equal(sent.textInputs, undefined); assert.deepEqual(sent.videoInputs, [video]); assert.equal(sent.styleInputs, undefined);
+  assert.deepEqual(sent.textInputs, [{ label: "Brief", text: "Use the park" }, { label: "Art direction", text: "Approved context" }]);
+  assert.deepEqual(sent.videoInputs, [video]); assert.equal(sent.styleInputs, undefined);
   assert.equal(sent.generationContext.target, "image");
   assert.equal(sent.currentPrompt, smart.data.resultText); assert.equal(sent.revisionNote, "White background");
   assert.equal(sent.text, smart.data.text); assert.equal(sent.action, "revise");
@@ -188,39 +196,20 @@ test("Newt reuse tracks image context and original text, not canvas movement or 
 });
 
 const editor = await readFile(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
-test("node config retires Text while keeping Image and Video and wiring revisions through the runner", () => {
+test("Assistant retains the text type and legacy automation revision action", () => {
   const config = editor.slice(editor.indexOf("    text: {", editor.indexOf("function getNodeConfig(")), editor.indexOf("    skillDirector: {", editor.indexOf("function getNodeConfig(")));
   assert.match(config, /id: "imageIn"/); assert.match(config, /id: "videoIn", label: "Video", color: portColors.video/);
-  assert.doesNotMatch(config, /id: "textIn"|id: "styleIn"/);
+  assert.match(config, /id: "textIn"/);
+  assert.doesNotMatch(config, /id: "styleIn"/);
   assert.match(editor, /migrateSmartTextInputs\(migrated.nodes, migrated.edges\)/);
   assert.match(editor, /action === "revise-smart-text" \? "revise" : "generate"/);
 });
 
-test("actual Smart Text body has image/video sockets, preserves auto-fill and reveals collapsed revisions only with output", async () => {
+test("the canvas imports Assistant directly without the retired Smart Text body alias", async () => {
   const bodies = await readFile(new URL("../src/components/NodeBodies.jsx", import.meta.url), "utf8");
-  const source = bodies.slice(bodies.indexOf("export function TextModelNodeBody("), bodies.indexOf("const skillDirectorShotCounts"));
-  const compiled = await transform(source, { loader: "jsx", format: "cjs" });
-  let effect; const ref = { current: null }, module = { exports: {} }, updates = [];
-  const deps = { React, useRef: () => ref, useEffect: fn => { effect = fn; }, smartTextOriginalPrompt, WandSparkles: () => null,
-    OutputPortRow: () => null, PortHandle: ({ port }) => React.createElement("span", { "data-port": port.id }, port.label), module, exports: module.exports };
-  new Function(...Object.keys(deps), compiled.code)(...Object.values(deps));
-  const Body = module.exports.TextModelNodeBody;
-  const props = { node: { ...smart, data: { text: "" } }, config: { input: ["textIn", "imageIn", "videoIn", "styleIn"].map(id => ({ id, label: id })) }, incoming: { imageIn: [{}] }, onUpdate: (_id, patch) => updates.push(patch) };
-  const html = renderToStaticMarkup(Body(props)); effect();
-  assert.match(html, /data-port="imageIn"/); assert.match(html, /data-port="videoIn"/);
-  assert.doesNotMatch(html, /data-port="textIn"|data-port="styleIn"|Revisions/);
-  assert.deepEqual(updates, [{ text: smartTextImagePrompt }]);
-  Body(props); effect(); assert.equal(updates.length, 1);
-  Body({ ...props, incoming: {} }); effect();
-  const result = renderToStaticMarkup(Body({ ...props, node: smart })); effect();
-  assert.equal(updates.length, 1);
-  assert.match(result, /<details class="smart-text-revisions">/);
-  assert.match(result, /Revisions/); assert.match(result, /Apply Revision/);
-  Body({ ...props, incoming: {} }); effect();
-  Body({ ...props, incoming: { videoIn: [{}] } }); effect();
-  assert.deepEqual(updates.at(-1), { text: smartTextVideoPrompt });
-  Body({ ...props, node: smart, incoming: { videoIn: [{}], imageIn: [{}] } }); effect();
-  assert.equal(updates.length, 2, "Connecting more references must not replace authored text");
+  assert.doesNotMatch(bodies, /TextModelNodeBody/);
+  assert.match(editor, /import\s*\{\s*AssistantNodeBody\s*\}\s*from\s*["']\.\/components\/AssistantNodeBody\.jsx["']/);
+  assert.match(editor, /<AssistantNodeBody/);
 });
 
 test("actual API route validates revisions before submission and records one revision charge with ownership", async () => {
@@ -245,11 +234,14 @@ test("actual API route validates revisions before submission and records one rev
     assert.equal(status, 400); assert.equal(sent, undefined);
   }
   status = 200;
-  await handler({ body: { text: "Original", action: "revise", currentPrompt: "Previous", revisionNote: "New note", imageInputs: [image], videoInputs: [video], projectId: "project", nodeId: "smart" } }, res);
+  const textInputs = [{ label: "Location", text: "Keep the blue wall" }];
+  await handler({ body: { text: "Original", action: "revise", currentPrompt: "Previous", revisionNote: "New note", imageInputs: [image], videoInputs: [video], textInputs, projectId: "project", nodeId: "smart" } }, res);
   assert.equal(status, 200); assert.equal(response.text, "Revised image prompt");
   assert.equal(history.length, 1); assert.equal(history[0].mode, "Smart Text revision");
   assert.equal(history[0].settings.revisionNote, "New note"); assert.equal(history[0].cost.amountUsd, 0.02);
   assert.deepEqual(sent.videoInputs, [video]); assert.equal(history[0].settings.videoInputCount, 1);
+  assert.deepEqual(sent.textInputs, textInputs);
+  assert.match(history[0].submittedPrompt, /Keep the blue wall/);
   assert.deepEqual(history[0].settings.videoReview, [{ url: video.url, frameCount: 8 }]);
   assert.deepEqual(history[0].project, { id: "project" }); assert.deepEqual(history[0].node, { id: "smart" });
   assert.match(history[0].submittedPrompt, /Previous/); assert.match(history[0].submittedPrompt, /Original/);

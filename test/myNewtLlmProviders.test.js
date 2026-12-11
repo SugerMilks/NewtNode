@@ -40,7 +40,7 @@ for (const provider of ["fal", "atlas"]) test(`Newt can plan with ${provider} al
       calls++;
       assert.equal(key, "private-gateway-key"); assert.equal(url, llmResponseEndpoints[provider]);
       const input = JSON.parse(options.body);
-      assert.equal(input.model, "openai/gpt-6-astra");
+      assert.equal(input.model, "openai/gpt-6.2-sol");
       assert.equal(input.reasoning.effort, "high");
       assert.equal(input.tools[0].name, "project_action");
       assert.equal(input.include, undefined);
@@ -72,7 +72,7 @@ test("missing provider credentials and insufficient budget stop before a paid re
   const unavailable = await fixture(t, { getLlmConnection: () => ({ provider: "atlas", key: "" }), invoke: () => { calls++; } });
   await assert.rejects(unavailable.start(), /API key/);
   const limited = await fixture(t, { getLlmConnection: () => ({ provider: "atlas", key: "key", rates: atlasLlmRates }), invoke: () => { calls++; } });
-  const job = await limited.start({ budget: 0.01 });
+  const job = await limited.start({ budget: 0.25, reasoningMode: "best" });
   assert.equal(job.status, "paused"); assert.match(job.message, /budget/); assert.equal(calls, 0);
   assert.equal(Object.keys(job.reservations).length, 0);
 });
@@ -94,6 +94,47 @@ test("changing the selected provider clears incompatible reasoning and item IDs 
   const portable = myNewtConversation(messages, { modelChanged: true });
   assert.equal(portable.length, 2); assert.equal(portable[0].id, undefined);
   assert.equal(portable[0].call_id, portable[1].call_id);
+});
+
+test("Fal and Atlas drop opaque reasoning before context limits and budget reservation on every turn", async t => {
+  for (const provider of ["fal", "atlas"]) {
+    let calls = 0;
+    const { start } = await fixture(t, {
+      getLlmConnection: () => ({ provider, key: "mock", ...(provider === "atlas" ? { rates: atlasLlmRates } : {}) }),
+      invoke: async body => {
+        calls++;
+        assert.equal(body.input.some(item => item.type === "reasoning"), false);
+        if (calls === 1) return { ...response(), output: [
+          { type: "reasoning", encrypted_content: "opaque".repeat(12000) },
+          { type: "function_call", id: "provider-item", call_id: "read", name: "project_action",
+            arguments: JSON.stringify({ operation: "read", payload: "{}", reason: "Read task context" }) }
+        ] };
+        assert.ok(body.input.some(item => item.type === "function_call_output" && item.call_id === "read"));
+        assert.equal(body.input.find(item => item.call_id === "read").id, undefined);
+        return response();
+      }
+    });
+    const job = await start({ budget: 0.25 });
+    assert.equal(calls, 2); assert.equal(job.status, "waiting");
+    assert.equal(job.spent, 0.012); assert.deepEqual(job.reservations, {});
+  }
+});
+
+test("Auto escalation stays on Sol instead of upgrading to the expensive Best model", async t => {
+  let calls = 0;
+  const { start } = await fixture(t, {
+    getLlmConnection: () => ({ provider: "fal", key: "mock" }),
+    invoke: async body => {
+      calls++;
+      assert.equal(body.model, "gpt-6.2-sol");
+      if (calls === 1) return response("escalate");
+      const result = body.input.find(item => item.type === "function_call_output");
+      assert.equal(JSON.parse(result.output).model, "gpt-6.2-sol");
+      return response();
+    }
+  });
+  const job = await start();
+  assert.equal(calls, 2); assert.equal(job.profile.model, "gpt-6.2-sol");
 });
 
 test("Atlas-only audio inspection never sends an Atlas key to OpenAI transcription", async (t) => {

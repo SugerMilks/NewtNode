@@ -23,7 +23,7 @@ try {
   const videoTool = () => page.getByRole("combobox", { name: "Video utility tool" });
   await page.locator(".model-settings-drawer select").first().selectOption("ReFrame");
   await videoTool().waitFor();
-  assert.equal((await state()).data.model, "Nano Banana 2.1");
+  assert.equal((await state()).data.model, "Nano Banana 3");
   assert.equal(await page.getByRole("tab", { name: "Video", exact: true }).getAttribute("aria-selected"), "true");
   assert.equal(await page.locator('[data-port-role="input"]').getAttribute("data-port-id"), "imageIn");
   assert.equal(await page.locator('[data-port-role="output"]').getAttribute("data-port-id"), "utilityOut");

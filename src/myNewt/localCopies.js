@@ -1,5 +1,6 @@
 import { buildNewtPresetGraph, instantiateNewtPreset } from "./presets.js";
 import { graphBoundsForNodes, groupToRect } from "../nodeGeometry.js";
+import { copiedNodeTitle } from "../nodeRegistry.js";
 
 export function buildMyNewtDuplicateGraph(graph, nodeIds, count = 1) {
   if (!Number.isInteger(count) || count < 1 || count > 10 || !nodeIds.length || nodeIds.length * count > 100) throw new Error("Duplicate 1 to 10 copies, up to 100 new nodes at a time.");
@@ -9,17 +10,13 @@ export function buildMyNewtDuplicateGraph(graph, nodeIds, count = 1) {
   const clean = buildNewtPresetGraph(graph, nodeIds);
   const rects = [graphBoundsForNodes(clean.nodes), ...clean.groups.map(groupToRect)];
   const bounds = { left: Math.min(...rects.map((rect) => rect.left)), top: Math.min(...rects.map((rect) => rect.top)), right: Math.max(...rects.map((rect) => rect.right)) };
-  const selected = new Set(nodeIds), names = new Set(graph.nodes.map((node) => node.data?.title));
+  const selected = new Set(nodeIds);
   const groupNames = new Set((graph.groups || []).map((group) => group.name));
   const result = { nodes: [], edges: [], groups: [], externalEdges: [] };
   for (let i = 0; i < count; i++) {
     const copy = instantiateNewtPreset(clean, { x: -bounds.left + i * (bounds.right - bounds.left + 120), y: -bounds.top });
     const ids = new Map(clean.nodes.map((node, index) => [node.id, copy.nodes[index].id]));
-    for (const node of copy.nodes) {
-      const base = `${node.data.title || node.type} Copy`; let name = base, index = 2;
-      while (names.has(name)) name = `${base} ${index++}`;
-      names.add(name); node.data.title = name;
-    }
+    for (const node of copy.nodes) node.data.title = copiedNodeTitle(node);
     for (const group of copy.groups) {
       const base = `${group.name || "Group"} Copy`; let name = base, index = 2;
       while (groupNames.has(name)) name = `${base} ${index++}`;

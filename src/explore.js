@@ -1,3 +1,4 @@
+import { migrateNanoBananaSettings } from "./nanoBanana3.js";
 import { imageModelNames, imageModelOptions, stylePresetNames, stylePresetPrompts } from "./modelOptions.js";
 import { normalizedResultItems } from "./mediaResults.js";
 import { migrateOpenAiImageSettings } from "./openAiImage26.js";
@@ -25,7 +26,7 @@ export function exploreDefaults() {
 }
 
 export function normalizeExploreData(data = {}) {
-  data = migrateSeedreamSettings(migrateOpenAiImageSettings(data));
+  data = migrateNanoBananaSettings(migrateSeedreamSettings(migrateOpenAiImageSettings(data)));
   const defaults = exploreDefaults();
   const savedData = { ...data };
   delete savedData.advancedOutputsOpen;

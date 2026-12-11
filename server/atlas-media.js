@@ -4,30 +4,37 @@ import { estimateAtlasImageCost, estimateAtlasVideoCost } from "../src/atlasPric
 import { imageModelNames } from "../src/modelOptions.js";
 import { seedanceDraftCost } from "../src/seedanceDraft.js";
 import { isSeedream55Model } from "../src/seedream55.js";
+import { isOpenAiImage26Model } from "../src/openAiImage26.js";
+import { normalizeOpenAiEditMask } from "./openai-edit-mask.js";
 
 export function createAtlasMedia({ client, readLocalAsset, imageSize, labelPrompt, validateVideoAssets = async () => {}, quoteInput = async () => null }) {
   async function quotedCost(cost, input, key) {
     try { const quote = await quoteInput(input, key); return quote ? { ...cost, ...quote, unitRateUsd: cost.units > 0 ? quote.amountUsd / cost.units : null } : cost; }
     catch { return cost; }
   }
-  async function image({ model, prompt, imageInputs = [], aspectRatio, resolution = "2K", quality = "high", background = "auto", editMaskInput, size: explicitSize }, key) {
-    const openAi = model === imageModelNames.openAiImage2;
+  async function image({ model, prompt, imageInputs = [], aspectRatio, resolution = "2K", quality = "high", background = "auto", planningEffort, editMaskInput, size: explicitSize }, key) {
+    const image26 = isOpenAiImage26Model(model);
+    const openAi = model === imageModelNames.openAiImage2 || image26;
     const size = openAi ? explicitSize === undefined ? imageSize({ aspectRatio, resolution }) : explicitSize : undefined;
     if (!openAi) quality = "high";
-    if (!isSeedream55Model(model)) background = "auto";
+    if (!isSeedream55Model(model) && !image26) background = "auto";
     const submittedPrompt = labelPrompt(prompt, imageInputs);
-    const options = { model, prompt: submittedPrompt, aspectRatio, resolution, quality, size, background };
+    const options = { model, prompt: submittedPrompt, aspectRatio, resolution, quality, size, background, ...(image26 ? { planningEffort } : {}) };
     // Validate the complete request before sending even reference files to the provider.
     buildAtlasImageRequest({ ...options, images: imageInputs.map(() => "https://reference.invalid/image.png"), maskUrl: editMaskInput ? "https://reference.invalid/mask.png" : "" });
+    // Atlas expects transparent=edit, unlike Fal's white=edit mask. Retain alpha for local pixel restoration.
+    if (editMaskInput) editMaskInput = await normalizeOpenAiEditMask(editMaskInput, imageInputs[0]);
     let cost = estimateAtlasImageCost({ ...options, referenceCount: imageInputs.length });
     const images = [];
     for (const asset of imageInputs) images.push(await client.upload(asset, key));
-    const input = buildAtlasImageRequest({ ...options, images });
+    const maskUrl = editMaskInput ? await client.upload(editMaskInput, key) : "";
+    const input = buildAtlasImageRequest({ ...options, images, maskUrl });
     cost = await quotedCost(cost, input, key);
     const result = await client.generate({ mediaType: "image", input, key });
     return { ...result, endpoint: input.model, provider: "Atlas Cloud", cost,
       remoteImage: { url: result.url, content_type: "image/png" },
-      maskedEdit: null,
+      maskedEdit: editMaskInput ? { source: imageInputs[0].buffer, mask: editMaskInput.buffer } : null,
+      ...(image26 ? { planningEffort: input.complexity } : {}),
       size: input.size || size, quality: input.quality || quality, resolution, submittedPrompt, resultText: "" };
   }
 

@@ -1,5 +1,8 @@
+import { normalizeSpeakerVoices } from "./audioSpeakers.js";
+
 export const audioModes = Object.freeze([
   { value: "tts", label: "Text to Speech" },
+  { value: "dialogue", label: "Text to Dialogue" },
   { value: "sts", label: "Speech to Speech" },
   { value: "sfx", label: "Sound Effects" },
   { value: "music", label: "Music" }
@@ -13,6 +16,7 @@ export const audioModels = Object.freeze({
     { id: "eleven_flash_v2_5", name: "Flash v2.5", maxCharacters: 40000 },
     { id: "eleven_turbo_v2_5", name: "Turbo v2.5", maxCharacters: 40000 }
   ],
+  dialogue: [{ id: "eleven_v4", name: "Eleven v4", maxCharacters: 2000 }, { id: "eleven_v3", name: "Eleven v3", maxCharacters: 2000 }],
   sts: [{ id: "eleven_multilingual_sts_v2", name: "Multilingual Voice Changer v2" }, { id: "eleven_english_sts_v2", name: "English Voice Changer v2" }],
   sfx: [{ id: "eleven_text_to_sound_v2", name: "Sound Effects v2" }],
   music: [{ id: "music_v1", name: "Eleven Music v1" }, { id: "music_v2", name: "Eleven Music v2" }]
@@ -25,6 +29,7 @@ export const audioOutputFormats = Object.freeze([
 
 export const audioModelDefaults = Object.freeze({
   audioMode: "tts", ttsModel: "eleven_multilingual_v2", stsModel: "eleven_multilingual_sts_v2",
+  dialogueModel: "eleven_v4", speakerVoices: Object.freeze({}),
   musicModel: "music_v1", prompt: "", voiceId: "", voiceName: "", voiceGroup: "Default",
   sourceAudioUrl: "", sourceAudioName: "", durationSeconds: 5, musicDurationSeconds: 30,
   autoDuration: false, loop: false, forceInstrumental: true, promptInfluence: 0.3,
@@ -36,6 +41,7 @@ export const audioModelDefaults = Object.freeze({
 const bounded = (value, min, max, fallback) => Number.isFinite(Number(value)) && value !== "" && value != null
   ? Math.min(max, Math.max(min, Number(value))) : fallback;
 const choice = (value, options, fallback) => options.includes(value) ? value : fallback;
+const voiceIdPattern = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export function normalizeAudioModelData(value = {}) {
   const data = { ...audioModelDefaults, ...value };
@@ -43,6 +49,8 @@ export function normalizeAudioModelData(value = {}) {
     ...data,
     audioMode: choice(data.audioMode, audioModes.map((mode) => mode.value), "tts"),
     ttsModel: choice(data.ttsModel, audioModels.tts.map((model) => model.id), audioModelDefaults.ttsModel),
+    dialogueModel: choice(data.dialogueModel, audioModels.dialogue.map((model) => model.id), audioModelDefaults.dialogueModel),
+    speakerVoices: normalizeSpeakerVoices(data.speakerVoices),
     stsModel: choice(data.stsModel, audioModels.sts.map((model) => model.id), audioModelDefaults.stsModel),
     musicModel: choice(data.musicModel, audioModels.music.map((model) => model.id), audioModelDefaults.musicModel),
     outputFormat: choice(data.outputFormat, audioOutputFormats.map((format) => format.value), audioModelDefaults.outputFormat),
@@ -60,6 +68,7 @@ export function normalizeAudioModelData(value = {}) {
 }
 
 export function audioModelId(data) {
+  if (data.audioMode === "dialogue") return data.dialogueModel;
   return data.audioMode === "sts" ? data.stsModel : data.audioMode === "sfx" ? "eleven_text_to_sound_v2" : data.audioMode === "music" ? data.musicModel : data.ttsModel;
 }
 
@@ -76,13 +85,23 @@ export function buildAudioRequest(data, { prompt = data.prompt, sourceAudioUrl =
   const text = String(prompt || "").trim();
   const voiceMode = ["tts", "sts"].includes(d.audioMode);
   if (voiceMode && !/^[a-zA-Z0-9_-]{1,128}$/.test(d.voiceId)) throw new Error("Choose an ElevenLabs voice first.");
-  if (d.audioMode !== "sts" && !text) throw new Error("Add a text prompt before running the Audio Model.");
+  if (!["sts", "dialogue"].includes(d.audioMode) && !text) throw new Error("Add a text prompt before running the Audio Model.");
   const maxCharacters = d.audioMode === "tts" ? audioModels.tts.find((model) => model.id === modelId).maxCharacters : d.audioMode === "music" ? 4100 : 2500;
-  if (d.audioMode !== "sts" && [...text].length > maxCharacters) throw new Error(`This audio model accepts up to ${maxCharacters.toLocaleString()} characters per run.`);
+  if (!["sts", "dialogue"].includes(d.audioMode) && [...text].length > maxCharacters) throw new Error(`This audio model accepts up to ${maxCharacters.toLocaleString()} characters per run.`);
   if (d.audioMode === "sts" && !sourceAudioUrl) throw new Error("Connect or upload a speech recording first.");
-  const hasSeed = voiceMode && data.seed !== "" && data.seed != null;
+  const hasSeed = (voiceMode || d.audioMode === "dialogue") && data.seed !== "" && data.seed != null;
   if (hasSeed && (!Number.isInteger(Number(data.seed)) || Number(data.seed) < 0 || Number(data.seed) > 4294967295)) throw new Error("Seed must be a whole number from 0 to 4294967295, or blank for random.");
   const seed = hasSeed ? { seed: Number(data.seed) } : {};
+  if (d.audioMode === "dialogue") {
+    const inputs = data.dialogueInputs;
+    if (!Array.isArray(inputs) || !inputs.length || inputs.length > 100 || inputs.some(input => typeof input?.text !== "string" || !input.text.trim() || !voiceIdPattern.test(input.voice_id || ""))) {
+      throw new Error("Connect Text nodes and choose a voice for every dialogue turn.");
+    }
+    if (new Set(inputs.map(input => input.voice_id)).size > 10) throw new Error("A conversation supports up to 10 different voices per run.");
+    if (inputs.reduce((count, input) => count + [...input.text].length, 0) > 2000) throw new Error("Keep conversations to 2,000 spoken characters per run. Split a longer scene into separate Audio Model runs.");
+    return { mode: "dialogue", modelId, endpoint: "/v1/text-to-dialogue", outputFormat: d.outputFormat,
+      body: { inputs: inputs.map(({ text, voice_id }) => ({ text, voice_id })), model_id: modelId, ...seed } };
+  }
   if (d.audioMode === "music") return {
     mode: d.audioMode, modelId, endpoint: "/v1/music", outputFormat: d.outputFormat,
     body: { prompt: text, model_id: modelId, force_instrumental: d.forceInstrumental === true, ...(!d.autoDuration ? { music_length_ms: d.musicDurationSeconds * 1000 } : {}) }
@@ -116,9 +135,10 @@ export const elevenLabsPricing = Object.freeze({
 export function estimateAudioCost(data, { prompt = data.prompt, durationSeconds, rates = elevenLabsPricing, customVoiceRate = false, batchCount = 1 } = {}) {
   const d = normalizeAudioModelData(data);
   let units, rate, basis;
-  if (d.audioMode === "tts") {
-    units = [...String(prompt || "").trim()].length / 1000;
-    rate = d.ttsModel === "eleven_v4" ? rates.v4PerThousand : /flash|turbo/.test(d.ttsModel) ? rates.flashPerThousand : rates.ttsPerThousand;
+  if (["tts", "dialogue"].includes(d.audioMode)) {
+    const spokenText = d.audioMode === "dialogue" ? (data.dialogueInputs || data.speechInputs || []).map(input => input.text.trim()).join("") : String(prompt || "").trim();
+    units = [...spokenText].length / 1000;
+    rate = audioModelId(d) === "eleven_v4" ? rates.v4PerThousand : /flash|turbo/.test(audioModelId(d)) ? rates.flashPerThousand : rates.ttsPerThousand;
     basis = "text characters / 1,000";
   } else {
     const seconds = durationSeconds ?? (d.autoDuration || d.audioMode === "sts" ? null : d.audioMode === "music" ? d.musicDurationSeconds : d.durationSeconds);
@@ -129,7 +149,7 @@ export function estimateAudioCost(data, { prompt = data.prompt, durationSeconds,
   const count = Math.min(4, Math.max(1, Math.round(Number(batchCount) || 1)));
   const amountUsd = customVoiceRate || units == null || !Number.isFinite(rate) ? null : Number((units * rate * count).toFixed(6));
   return { amountUsd, currency: "USD", estimated: true, pricingSource: rates.pricingSource,
-    pricingBasis: customVoiceRate ? "Custom voice pricing; check ElevenLabs" : `${basis}; published standard API estimate, account pricing${d.audioMode === "tts" && d.ttsModel === "eleven_v4" ? " and promotions" : ""} may differ`,
+    pricingBasis: customVoiceRate ? "Custom voice pricing; check ElevenLabs" : `${basis}; published standard API estimate, account pricing${["tts", "dialogue"].includes(d.audioMode) && audioModelId(d) === "eleven_v4" ? " and promotions" : ""} may differ`,
     source: "ElevenLabs API estimate", ...(durationSeconds != null ? { durationSeconds } : {}) };
 }
 

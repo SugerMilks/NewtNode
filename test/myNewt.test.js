@@ -87,12 +87,12 @@ test("request scopes are node-local and removed even after failure", async () =>
   assert.equal(scopedMyNewtRequest("/api/node/generate-image", options), null);
 });
 
-test("agent uses Astra Responses tool calls and asks before a paid run", async (t) => {
+test("agent uses Sol Responses tool calls and asks before a paid run", async (t) => {
   let request;
   const instance = await service(t, { invoke: async (body) => { request = body; return call("run", { nodeId: "image-1" }); } });
   const job = await instance.start({ ...owner, brief: "Make an image", settings: { allowImages: true }, snapshot });
   await settle(instance);
-  assert.equal(request.model, "gpt-6-astra"); assert.equal(request.store, false);
+  assert.equal(request.model, "gpt-6.2-sol"); assert.equal(request.store, false);
   assert.equal(request.reasoning.effort, "high");
   const state = instance.public(instance.jobs.get(job.id));
   assert.equal(state.status, "approval");
@@ -139,7 +139,7 @@ test("restart pauses the task and does not repeat an interrupted action", async 
 test("budget blocks reasoning before contacting the model", async (t) => {
   let calls = 0;
   const instance = await service(t, { invoke: async () => { calls++; return call("finish", {}); } });
-  const job = await instance.start({ ...owner, brief: "test", settings: { budget: 0.25 }, snapshot }); await settle(instance);
+  const job = await instance.start({ ...owner, brief: "test", settings: { budget: 0.25, reasoningMode: "best" }, snapshot }); await settle(instance);
   assert.equal(calls, 0); assert.equal(instance.jobs.get(job.id).status, "paused");
   assert.match(instance.jobs.get(job.id).message, /budget/);
 });
@@ -180,7 +180,7 @@ test("uncertain paid submissions pause instead of retrying", async (t) => {
   assert.equal(submits, 1);
 });
 
-test("intelligence defaults preserve Astra high and map each slider level to its reasoning allowance", async (t) => {
+test("intelligence defaults use Sol high and map each slider level to its reasoning allowance", async (t) => {
   assert.equal(myNewtSettings().budget, 5);
   assert.equal(myNewtSettings().intelligence, "high");
   assert.equal(myNewtSettings({ intelligence: "invalid" }).intelligence, "high");
@@ -189,7 +189,7 @@ test("intelligence defaults preserve Astra high and map each slider level to its
     const instance = await service(t, { invoke: async (body) => { request = body; return call("finish", { message: "Finished" }); }, recordUsage: async (value) => { recorded = value; } });
     const job = await instance.start({ ...owner, brief: "test", settings: { intelligence: level.value }, snapshot });
     await settle(instance);
-    assert.equal(request.model, "gpt-6-astra");
+    assert.equal(request.model, "gpt-6.2-sol");
     assert.equal(request.reasoning.effort, level.value);
     assert.equal(request.max_output_tokens, level.maxOutputTokens);
     assert.deepEqual(recorded.intelligence, level);
@@ -200,10 +200,10 @@ test("intelligence defaults preserve Astra high and map each slider level to its
 test("lower reasoning allowance can fit a small budget without bypassing the budget guard", async (t) => {
   let calls = 0;
   const instance = await service(t, { invoke: async () => { calls++; return call("finish", {}); } });
-  const low = await instance.start({ ...owner, brief: "test", settings: { budget: 0.45, intelligence: "low" }, snapshot });
+  const low = await instance.start({ ...owner, brief: "test", settings: { budget: 0.45, intelligence: "low", reasoningMode: "best" }, snapshot });
   await settle(instance);
   assert.equal(calls, 1); assert.equal(instance.jobs.get(low.id).status, "complete");
-  const high = await instance.start({ ...owner, brief: "test", settings: { budget: 0.45, intelligence: "high" }, snapshot });
+  const high = await instance.start({ ...owner, brief: "test", settings: { budget: 0.45, intelligence: "high", reasoningMode: "best" }, snapshot });
   await settle(instance);
   assert.equal(calls, 1); assert.equal(instance.jobs.get(high.id).status, "paused");
 });

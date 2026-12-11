@@ -3,11 +3,13 @@ import { openAiImage26Models } from "./openAiImage26.js";
 import { appendedNodeResultState } from "./nodeRunner.js";
 import { normalizeVectorGuide, vectorReferences, vectorReferenceInstructions } from "./vectorGuidance.js";
 import { isOpenAiVectorModel, openAiVectorModels, openAiVectorQualities, openAiVectorComplexities, openAiVectorBackgrounds, openAiVectorAspectRatios, validateOpenAiVectorRequest, openAiVectorCost } from "./openAiVector.js";
+import { nanoBananaVectorModel, isNanoBananaVectorModel, nanoBananaVectorRatios, nanoBananaVectorResolutions, validateNanoBananaVectorRequest, nanoBananaVectorCost } from "./nanoBananaVector.js";
+import { nanoBanana3ThinkingLevels } from "./nanoBanana3.js";
 
 export const ideogramVectorModel = "Ideogram Vector";
-export const vectorModels = Object.freeze([ideogramVectorModel, ...openAiVectorModels]);
+export const vectorModels = Object.freeze([ideogramVectorModel, ...openAiVectorModels, nanoBananaVectorModel]);
 export const vectorQualities = model => isOpenAiVectorModel(model) ? openAiVectorQualities : ["low", "medium", "high"];
-export const vectorModelAspectRatios = model => isOpenAiVectorModel(model) ? openAiVectorAspectRatios : vectorAspectRatios;
+export const vectorModelAspectRatios = model => isNanoBananaVectorModel(model) ? nanoBananaVectorRatios : isOpenAiVectorModel(model) ? openAiVectorAspectRatios : vectorAspectRatios;
 export const vectorBatchOptions = Object.freeze(["1", "2", "3", "4", "5", "6"]);
 
 function vectorBatchCount(value) {
@@ -47,6 +49,8 @@ export function normalizeVectorData(value = {}, { restore = false } = {}) {
   return { ...data, vectorModel, resultItems, selectedResultIndex, resultUrl: resultItems[selectedResultIndex]?.url || "", resultType: "image", vectorJob,
     vectorComplexity: openAiVectorComplexities.includes(data.vectorComplexity) ? data.vectorComplexity : "high",
     vectorBackground: openAiVectorBackgrounds.includes(data.vectorBackground) ? data.vectorBackground : "auto",
+    vectorResolution: nanoBananaVectorResolutions.includes(data.vectorResolution) ? data.vectorResolution : "2K",
+    vectorThinkingLevel: nanoBanana3ThinkingLevels.includes(data.vectorThinkingLevel) ? data.vectorThinkingLevel : "medium",
     title: typeof data.title !== "string" || !data.title.trim() ? "Vector Model"
       : /^Vector(?: Node)?(?: \d+)?(?: Copy)*$/.test(data.title) ? data.title.replace(/^Vector(?: Node)?/, "Vector Model") : data.title,
     fontReference: normalizeVectorGuide(data.fontReference, "font"), layoutReference: normalizeVectorGuide(data.layoutReference, "layout"),
@@ -67,6 +71,7 @@ export function normalizeVectorData(value = {}, { restore = false } = {}) {
 function invalid(message) { throw Object.assign(new Error(message), { status: 400 }); }
 
 export function validateVectorRequest(body = {}) {
+  if (isNanoBananaVectorModel(body.model)) return validateNanoBananaVectorRequest(body);
   if (isOpenAiVectorModel(body.model)) return validateOpenAiVectorRequest(body);
   if (body.model != null && body.model !== ideogramVectorModel) invalid("Choose a supported Vector model.");
   // Keep legacy requests byte-for-byte compatible with their saved receipt fingerprints.
@@ -74,6 +79,7 @@ export function validateVectorRequest(body = {}) {
 }
 
 export function vectorGenerationCost(options = {}, rates) {
+  if (isNanoBananaVectorModel(options.model)) return nanoBananaVectorCost(options);
   return isOpenAiVectorModel(options.model) ? openAiVectorCost(options) : ideogramVectorCost(options, rates);
 }
 
@@ -116,7 +122,8 @@ export function buildVectorRequest(data, { prompt = data.prompt, images = [], mo
   if (data.vectorMode !== "vectorize" && !String(prompt || "").trim()) invalid("Add a design brief before generating a vector.");
   return validateVectorRequest({ mode: data.vectorMode, prompt: composed, images: references, quality: data.quality,
     aspectRatio: data.aspectRatio, vectorizeMode: data.vectorizeMode,
-    ...(isOpenAiVectorModel(data.vectorModel) ? { model: data.vectorModel, complexity: data.vectorComplexity, background: data.vectorBackground } : { seed: data.seed }) });
+    ...(isNanoBananaVectorModel(data.vectorModel) ? { model: data.vectorModel, resolution: data.vectorResolution, thinkingLevel: data.vectorThinkingLevel, seed: data.seed }
+      : isOpenAiVectorModel(data.vectorModel) ? { model: data.vectorModel, complexity: data.vectorComplexity, background: data.vectorBackground } : { seed: data.seed }) });
 }
 
 export function buildVectorBatchRequests(data, inputs) {

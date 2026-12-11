@@ -95,6 +95,10 @@ test("collections persist membership, deduplicate, and remove without deleting o
   await f.library.removeCollection(collection.id);
   assert.equal((await f.library.userLibrary()).collections.length, 0);
   assert.equal((await f.library.detail(look.id)).name, look.name);
+  assert.equal((await createLooksLibrary(f.options).userLibrary()).customCount, 1);
+  assert.equal((await f.library.search({ source: "custom" })).styles[0].id, look.id);
+  assert.equal((await readdir(f.options.assetDirectory)).length, 2, "Deleting a collection keeps all image assets");
+  assert.deepEqual(await f.options.readAsset(look.examples[0].localUrl), f.red);
   const other = await f.library.createCollection("Keep files");
   await f.library.updateCollection(other.collection.id, { ids: [look.id], action: "add" });
   await f.library.removeCustom(look.id);

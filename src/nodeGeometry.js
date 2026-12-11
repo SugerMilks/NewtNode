@@ -51,6 +51,8 @@ export function resizePlainTextNode(startSize = {}, delta = {}) {
 }
 
 export function estimatedNodeWidth(type) {
+  if (type === "imageEditor") return 430;
+  if (type === "text") return 680;
   if (type === "imageLayers") return 580;
   if (type === "cameraCoverage") return 780;
   if (type === "output") return 420;
@@ -71,6 +73,8 @@ export function estimatedNodeWidth(type) {
 }
 
 export function estimatedNodeHeight(type) {
+  if (type === "imageEditor") return 430;
+  if (type === "text") return 300;
   if (type === "imageLayers") return 880;
   if (type === "cameraCoverage") return 1040;
   if (type === "output") return 590;

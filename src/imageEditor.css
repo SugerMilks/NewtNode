@@ -1,0 +1,50 @@
+.node-card.imageEditor { width: 430px; }
+.image-editor-body .node-row { grid-template-columns: 95px minmax(0, 1fr); }
+.image-editor-preview { position: relative; display: grid; place-items: center; padding: 0; margin-inline: auto; overflow: hidden; border: 1px solid #3b3b3b; border-radius: 6px; background: #141414; color: #858585; }
+.image-editor-preview img { position: absolute; object-fit: fill; pointer-events: none; }
+.image-editor-preview-layers { position: absolute; inset: 0; isolation: isolate; pointer-events: none; }
+.image-editor-preview > svg { pointer-events: none; }
+.image-editor-drag-progress { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: #ddc631; background: #171717; pointer-events: none; }
+.image-editor-preview.drag-over { border-color: #ddc631; outline: 1px solid #ddc631; color: #ddc631; }
+.image-editor-preview[aria-busy="true"] { cursor: progress; }
+.image-editor-node-actions { display: grid; gap: 6px; margin: 12px 0; }
+.image-editor-node-actions .run-node-button { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 0; }
+.image-editor-node-actions .run-node-button:disabled { cursor: default; }
+.image-editor-node-actions .run-node-button > svg { flex-shrink: 0; color: currentColor; }
+.image-editor-node-actions small { color: #aaa; }
+.image-editor-dialog { width: calc(100vw - 32px); max-width: 1900px; height: calc(100dvh - 32px); max-height: none; padding: 0; overflow: hidden; color: #eee; background: #171717; border: 1px solid #484848; border-radius: 8px; }
+.image-editor-dialog[open] { display: flex; flex-direction: column; }
+.image-editor-dialog::backdrop { background: #0009; }
+.image-editor-header { display: grid; grid-template-columns: minmax(0, 1fr) auto 34px; align-items: center; gap: 16px; padding: 12px 16px; border-bottom: 1px solid #363636; flex: 0 0 auto; }
+.image-editor-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.image-editor-header strong { font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.image-editor-heading > svg { flex-shrink: 0; color: #aaa; }
+.image-editor-header-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.image-editor-header-select { position: relative; display: block; width: 128px; min-width: 0; height: 34px; color: #aaa; }
+.image-editor-header-select select { appearance: none; -webkit-appearance: none; color-scheme: dark; box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 0 28px 0 34px; background: #242424; border: 1px solid #454545; border-radius: 5px; color: #e7e7e4; font: 600 12px system-ui, sans-serif; letter-spacing: 0; cursor: pointer; }
+.image-editor-header-select select:hover:not(:disabled) { background: #303030; border-color: #656565; }
+.image-editor-header-select > svg { position: absolute; top: 0; bottom: 0; margin-block: auto; pointer-events: none; }
+.image-editor-select-icon { left: 10px; }
+.image-editor-select-chevron { right: 9px; }
+.image-editor-header-select:has(select:disabled) { opacity: .5; }
+.image-editor-header-select select:disabled { cursor: default; }
+.image-editor-close { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; background: transparent; border: 0; color: #aaa; border-radius: 5px; cursor: pointer; }
+.image-editor-close:hover:not(:disabled) { color: #eee; background: #303030; }
+.image-editor-close:disabled { opacity: .5; cursor: default; }
+.image-editor-header-select select:focus-visible, .image-editor-close:focus-visible { outline: 2px solid #ddc631; outline-offset: 2px; }
+.image-editor-dialog > .ies-layer-workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; height: auto; margin: 0; border: 0; border-radius: 0; }
+.image-editor-dialog .layers-separate-action { margin-inline-end: 12px; }
+.image-editor-delivery { padding: 12px; border-top: 1px solid #383838; }
+.image-editor-delivery > button { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.image-editor-dialog .layers-properties { max-height: min(280px, max(44px, calc(100cqh - 244px))); }
+@media (max-width: 760px) {
+  .image-editor-dialog { width: calc(100vw - 12px); height: calc(100dvh - 12px); }
+  .image-editor-header { padding: 10px; gap: 10px; }
+}
+@media (max-width: 600px) {
+  .image-editor-header { grid-template-columns: minmax(0, 1fr) 34px; }
+  .image-editor-heading { grid-column: 1; grid-row: 1; }
+  .image-editor-close { grid-column: 2; grid-row: 1; }
+  .image-editor-header-actions { grid-column: 1 / -1; grid-row: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .image-editor-header-select { width: 100%; }
+}

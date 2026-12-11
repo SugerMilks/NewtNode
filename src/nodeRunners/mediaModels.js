@@ -1,4 +1,5 @@
 import { nodeApi } from "../api/newtApi.js";
+import { isNanoBanana3Model } from "../nanoBanana3.js";
 import { characterSheetGenerationSettings } from "../characterSheetModels.js";
 import { storyboardCharacterImageSettings } from "../storyboardImageModels.js";
 import { isOpenAiImage26Model, openAiImage26KreaSelection } from "../openAiImage26.js";
@@ -15,7 +16,9 @@ export async function runImageModelGeneration({ node, prompt, aspectRatio, image
     aspectRatio: aspectRatio || node.data.aspectRatio,
     requestedAspectRatio: node.data.aspectRatio,
     resolution: node.data.resolution,
+    ...(isNanoBanana3Model(node.data.model) ? { thinkingLevel: node.data.thinkingLevel } : {}),
     quality: node.data.quality,
+    ...(isOpenAiImage26Model(node.data.model) ? { planningEffort: node.data.planningEffort } : {}),
     background: node.data.background,
     imagePromptUrls,
     imagePromptLabels,

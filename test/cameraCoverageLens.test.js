@@ -183,7 +183,7 @@ test("lens edit uses one reference through the existing image route with workflo
   const result = await runImageModelGeneration({ node: { id: "reframe", data: { ...cameraCoverageDefaults(), title: "ReFrame - Shot A - 18mm", aspectRatio: "Auto" } }, prompt,
     aspectRatio: "9:16", imagePromptItems: [{ url: "/outputs/selected-version.png", label: "Selected shot: scene and identity reference for the requested lens change" }],
     workflowContext: { projectId: "lens-project", projectName: "Lens test" }, index: 0 });
-  assert.equal(requests.length, 1); assert.equal(requests[0].prompt, prompt); assert.equal(requests[0].model, "Nano Banana 2.1");
+  assert.equal(requests.length, 1); assert.equal(requests[0].prompt, prompt); assert.equal(requests[0].model, "Nano Banana 3");
   assert.deepEqual(requests[0].imagePromptUrls, ["/outputs/selected-version.png"]);
   assert.equal(requests[0].requestedAspectRatio, "Auto"); assert.equal(requests[0].aspectRatio, "9:16");
   assert.equal(requests[0].nodeId, "reframe"); assert.equal(requests[0].projectId, "lens-project");

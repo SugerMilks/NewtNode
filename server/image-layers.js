@@ -4,10 +4,14 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import sharp from "sharp";
+import { readLayerMask, applyLayerMask } from "./image-layer-mask.js";
+import { applyLayerAdjustments } from "./image-layer-adjustments.js";
 import { writeJsonAtomic } from "./json-store.js";
 import { rasterLayerVisible } from "../src/rasterLayerFolders.js";
+import { sharpLayerBlend } from "../src/rasterLayerBlend.js";
+import { renderLayerComposite } from "./image-layer-composite.js";
 import { confineLayerAlpha, prepareIsolatedLayer } from "./image-layer-separation.js";
-import { layersEndpoint, layersModel, layersCost, validateLayersRequest, layersProviderInput, providerLayerName, providerLayerBounds, validateLayerDocument } from "../src/imageLayers.js";
+import { layersSettings, layersModel, layersCost, validateLayersRequest, layersProviderInput, providerLayerName, providerLayerBounds, validateLayerDocument } from "../src/imageLayers.js";
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const hash = value => createHash("sha256").update(value).digest("hex");
@@ -51,7 +55,10 @@ export async function raster(buffer, maximum = 32 * 1024 * 1024) {
 }
 
 export async function transformedLayerPixels(source, layer) {
-  let pixels = await sharp(source.buffer).resize(layer.width, layer.height, { fit: "fill" }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const width = source.contentBounds ? Math.round(layer.width * source.width / source.contentBounds.width) : layer.width;
+  const height = source.contentBounds ? Math.round(layer.height * source.height / source.contentBounds.height) : layer.height;
+  if (width * height > 64000000) throw fail("The expanded blurred layer is too large to render safely.");
+  let pixels = await sharp(source.buffer).resize(width, height, { fit: "fill" }).flip(layer.flipY === true).flop(layer.flipX === true).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   // Materialize resize first: rotating before resize would stretch the expanded bounds.
   if (layer.rotation) pixels = await sharp(pixels.data, { raw: { width: pixels.info.width, height: pixels.info.height, channels: 4 } })
     .rotate(layer.rotation, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).raw().toBuffer({ resolveWithObject: true });
@@ -73,7 +80,9 @@ export async function placedLayerPixels(source, layer, width, height, transforme
   return { input: await sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer(), left: Math.max(0, pixels.x), top: Math.max(0, pixels.y) };
 }
 
-export function createLayersService({ directory, client, getKey, resolveAsset, createTarget, recordHistory, readGenerated = readLayerDownload }) {
+export function createLayersService({ directory, client, getKey, falClient, getFalKey, falCharge, resolveAsset, createTarget, recordHistory, readGenerated = readLayerDownload }) {
+  const isFal = request => layersSettings(request.model).provider === "Fal";
+  const keyFor = request => String((isFal(request) ? getFalKey?.() : getKey()) || "").trim();
   const active = new Map(), reservations = new Map(), preparing = new Set();
   const receiptPath = id => { if (!validId(id)) throw fail("A valid Layers request ID is required."); return path.join(directory, `${id}.json`); };
   const write = job => writeJsonAtomic(receiptPath(job.id), job, { mode: 0o600 });
@@ -89,7 +98,14 @@ export function createLayersService({ directory, client, getKey, resolveAsset, c
     return { url: target.publicPath, fileName: target.fileName, bytes: buffer.length, type: "image", mimeType: "image/png", label: name };
   }
   async function placedPixels(layer, width, height) {
-    return placedLayerPixels(await localImage(layer.url), layer, width, height);
+    let source = await applyLayerAdjustments(await localImage(layer.url), layer, { width, height });
+    if (layer.maskUrl) {
+      const { filePath } = await resolveAsset(layer.maskUrl);
+      if ((await stat(filePath)).size > 32 * 1024 * 1024) throw fail("Layer masks must be no larger than 32 MB.");
+      const mask = await readLayerMask(await readFile(filePath), source);
+      if (layer.maskEnabled !== false) source = await applyLayerMask(source, mask);
+    }
+    return placedLayerPixels(source, layer, width, height);
   }
   const blank = (width, height) => sharp({ create: { width, height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } });
 
@@ -102,9 +118,9 @@ export function createLayersService({ directory, client, getKey, resolveAsset, c
       const buffer = await blank(doc.width, doc.height).composite(pixels ? [pixels] : []).png().toBuffer();
       const item = await savePng(context, buffer, `layers-${String(index + 1).padStart(2, "0")}`);
       items.push({ ...item, label: layer.name, layerId: layer.id, width: doc.width, height: doc.height, alphaUrl: item.url });
-      if (pixels && rasterLayerVisible(layer, doc.folders)) composites.push(pixels);
+      if (pixels && rasterLayerVisible(layer, doc.folders)) composites.push({ ...pixels, blend: sharpLayerBlend(layer) });
     }
-    const composite = await savePng(context, await blank(doc.width, doc.height).composite(composites).png().toBuffer(), "layers-composite");
+    const composite = await savePng(context, await renderLayerComposite(doc.width, doc.height, composites), "layers-composite");
     return { ...doc, id: randomUUID(), createdAt: new Date().toISOString(),
       items: [{ ...composite, label: "Composite", width: doc.width, height: doc.height, alphaUrl: composite.url }, ...items] };
   }
@@ -112,24 +128,43 @@ export function createLayersService({ directory, client, getKey, resolveAsset, c
   async function finish(job) {
     if (!job.document) {
       const outputs = job.remote?.outputs, metadata = job.remote?.layers;
-      if (!Array.isArray(outputs) || outputs.length < 2 || outputs.length > job.request.limit || !Array.isArray(metadata) || metadata.length !== outputs.length) throw fail("Atlas returned incomplete layer data. No new generation was submitted.", 502);
+      if (!Array.isArray(outputs) || outputs.length < layersSettings(job.request.model).minimum || outputs.length > job.request.limit || !Array.isArray(metadata) || metadata.length !== outputs.length) throw fail("The provider returned incomplete layer data. No new generation was submitted.", 502);
+      const depths = metadata.map(layer => layer?.z_index);
+      if (depths[0] !== 0 || depths.some(z => !Number.isInteger(z) || z < 0) || new Set(depths).size !== depths.length) throw fail("The provider returned an invalid layer order.", 502);
+      // Keep download/cache indices stable; use depth metadata only for the paint stack.
+      const stackOrder = depths.map((_, index) => index).sort((a, b) => depths[a] - depths[b]);
       job.savedLayers ||= [];
       // A resumed, unfinished separation may have cached names from an older server.
       job.savedLayers = job.savedLayers.map((layer, index) => ({ ...layer, name: providerLayerName(metadata[index], index) }));
       for (let index = job.savedLayers.length; index < outputs.length; index++) {
         const image = await raster(await readGenerated(outputs[index]));
         if (!index) { job.width = image.width; job.height = image.height; }
+        if (isFal(job.request)) {
+          if (image.width !== job.width || image.height !== job.height) throw fail("Fal returned layers with mismatched canvas dimensions.", 502);
+        }
         const bounds = providerLayerBounds(metadata[index], job.width, job.height, index, image.width, image.height);
-        const z = metadata[index]?.z_index;
-        if (!Number.isInteger(z) || z < 0 || (index === 0 && z !== 0) || (index > 0 && z <= metadata[index - 1]?.z_index)) throw fail("Atlas returned an invalid layer order.", 502);
         const item = await savePng(job.context, image.buffer, `layers-source-${index + 1}`);
         job.savedLayers.push({ id: `${job.id}-${index}`, url: item.url, name: providerLayerName(metadata[index], index),
           ...bounds, visible: true, locked: false, opacity: 1 });
         await write(job);
       }
-      let layers = job.savedLayers, width = job.width, height = job.height;
+      let layers = stackOrder.map(index => job.savedLayers[index]), width = job.width, height = job.height;
+      if (isFal(job.request)) {
+        const opaque = [];
+        for (const [index, layer] of layers.entries()) {
+          const image = await localImage(layer.url);
+          if (image.width !== width || image.height !== height) throw fail("Fal returned layers with mismatched canvas dimensions.", 502);
+          if ((await sharp(image.buffer).stats()).isOpaque) opaque.push(index);
+        }
+        if (opaque.length > 1) throw fail("Fal returned multiple opaque layers instead of one background and transparent foreground cutouts.", 502);
+        // Fal can return the background last. Move only the unambiguous opaque base;
+        // preserve foreground order and the receipt's original download order for recovery.
+        const order = [...stackOrder];
+        if (opaque.length === 1) order.unshift(...order.splice(opaque[0], 1));
+        layers = order.map((sourceIndex, index) => ({ ...job.savedLayers[sourceIndex], name: providerLayerName(metadata[sourceIndex], index) }));
+      }
       if (job.request.layerOnly) {
-        if (!job.protectedLayers) {
+        if (!job.protectedLayers || job.protectedLayersVersion !== 2) {
           const source = await localImage(job.sourceSnapshot);
           width = source.width; height = source.height;
           const sourcePixels = await sharp(source.buffer).ensureAlpha().raw().toBuffer();
@@ -143,12 +178,13 @@ export function createLayersService({ directory, client, getKey, resolveAsset, c
             const item = await savePng(job.context, await sharp(data, { raw: { width, height, channels: 4 } }).png().toBuffer(), "layer-separation-source");
             protectedLayers.unshift({ ...layer, url: item.url, x: 0, y: 0, width, height });
           }
-          job.protectedLayers = protectedLayers; job.nativeWidth = width; job.nativeHeight = height; await write(job);
+          job.protectedLayers = protectedLayers; job.protectedLayersVersion = 2;
+          job.nativeWidth = width; job.nativeHeight = height; await write(job);
         }
         layers = job.protectedLayers; width = job.nativeWidth; height = job.nativeHeight;
       }
       job.document = await saveDocument({ name: "Separation", sourceUrl: job.request.sourceUrl, width, height, layers }, job.context);
-      if (job.request.layerOnly) job.document.layerSeparation = { sourceUrl: job.request.sourceUrl, sourceOpacity: job.request.sourceOpacity, alphaProtected: true };
+      if (job.request.layerOnly) job.document.layerSeparation = { sourceUrl: job.request.sourceUrl, sourceOpacity: job.request.sourceOpacity, alphaProtected: true, ...(job.request.sourceAppearance ? { sourceAppearance: job.request.sourceAppearance } : {}) };
       job.document.id = job.id;
       await write(job);
     }
@@ -159,34 +195,40 @@ export function createLayersService({ directory, client, getKey, resolveAsset, c
     job.status = "completed"; job.error = ""; await write(job);
   }
   async function history(job, status) {
-    await recordHistory({ id: job.id, createdAt: job.createdAt, mediaType: "image", provider: "Atlas Cloud", modelName: layersModel,
-        endpoint: layersEndpoint, requestId: job.providerId, mode: "Layers", prompt: job.request.prompt,
+    const settings = layersSettings(job.request.model);
+    await recordHistory({ id: job.id, createdAt: job.createdAt, mediaType: "image", provider: settings.provider, modelName: job.request.model || layersModel,
+        endpoint: settings.endpoint, requestId: job.providerId, mode: "Layers", prompt: job.request.prompt,
         project: { id: job.context.projectId, name: job.context.projectName }, node: { id: job.context.nodeId, title: job.context.nodeTitle || "Layers" },
-        settings: { ...job.request, ...(job.submittedPrompt ? { submittedPrompt: job.submittedPrompt } : {}), outputCount: job.savedLayers?.length || 0 }, cost: layersCost(), status,
+        settings: { ...job.request, ...(job.submittedPrompt ? { submittedPrompt: job.submittedPrompt } : {}), outputCount: job.savedLayers?.length || 0 }, cost: { ...layersCost(job.request.model, job.request), ...job.charge }, status,
         error: status === "completed" ? undefined : job.error,
         localImage: job.document?.items[0]?.url, outputFileName: job.document?.items[0]?.fileName,
         localLayers: job.document?.items.slice(1).map(item => item.url) || [] });
   }
   function launch(job, key, submit = false, source) {
     const task = (async () => {
+      const settings = layersSettings(job.request.model), providerClient = isFal(job.request) ? falClient : client;
       try {
         if (submit) {
-          const image = await client.upload({ buffer: source.buffer, mimeType: "image/png", fileName: "layers-reference.png" }, key);
+          const image = await providerClient.upload({ buffer: source.buffer, mimeType: "image/png", fileName: "layers-reference.png" }, key);
           const input = layersProviderInput(job.request, image);
           job.submittedPrompt = input.prompt;
           job.status = "submitting"; job.submissionAttempted = true; await write(job);
-          const submitted = await client.submit({ mediaType: "image", key, input });
+          const submitted = await providerClient.submit({ mediaType: "image", key, input });
           job.providerId = submitted.requestId; job.status = "running"; await write(job);
         }
         if (!job.remote) {
-          const result = await client.waitForResult({ mediaType: "image", model: layersEndpoint, requestId: job.providerId, key });
+          const result = await providerClient.waitForResult({ mediaType: "image", model: settings.endpoint, requestId: job.providerId, key });
           job.remote = { outputs: result.job.outputs, layers: result.job.layers }; job.status = "saving"; await write(job);
+        }
+        if (isFal(job.request) && !job.charge && key && hash(key) === job.credential && falCharge) {
+          job.charge = await falCharge(job.providerId, settings.endpoint, key).catch(() => null);
+          await write(job);
         }
         await finish(job);
       } catch (error) {
         job.status = "uncertain";
-        job.error = job.remote ? `Atlas completed the separation, but local saving needs attention. Check again to retry saving without generating. ${error.message}`
-          : `Layers could not confirm completion. Check this request or Atlas history before generating again. ${error.message}`;
+        job.error = job.remote ? `${settings.provider} completed the separation, but local saving needs attention. Check again to retry saving without generating. ${error.message}`
+          : `Layers could not confirm completion. Check this request or ${settings.provider} history before generating again. ${error.message}`;
         if (job.providerId || job.remote || job.submissionAttempted) await history(job, "uncertain").catch(() => {});
         await write(job).catch(() => {});
       } finally { active.delete(job.id); }
@@ -208,9 +250,9 @@ export function createLayersService({ directory, client, getKey, resolveAsset, c
       if (active.size + preparing.size >= 2) throw fail("Two layer separations are already running. Wait for one to finish.", 429);
       preparing.add(body.requestId);
       try {
-      const key = String(getKey() || "").trim();
-      if (!key) throw fail("Enable Atlas Cloud in Settings to use Layers. No generation was submitted.");
-      let source = await localImage(request.sourceUrl);
+      const key = keyFor(request), settings = layersSettings(request.model);
+      if (!key || (isFal(request) && !falClient)) throw fail(`Enable ${settings.provider} in Settings to use ${request.model || layersModel}. No generation was submitted.`);
+      let source = await applyLayerAdjustments(await localImage(request.sourceUrl), request.sourceAppearance);
       if (source.buffer.length > 30 * 1024 * 1024 || (!request.layerOnly && source.width * source.height < 512 * 512) || source.width / source.height < 1 / 16 || source.width / source.height > 16) throw fail("Layers requires a source of at least 262,144 pixels, within 30 MB and a 1:16 to 16:1 aspect ratio.");
       const job = { id: body.requestId, digest, request, context, credential: hash(key), status: "preparing", createdAt: new Date().toISOString() };
       if (request.layerOnly) {
@@ -226,13 +268,14 @@ export function createLayersService({ directory, client, getKey, resolveAsset, c
     try { return await promise; } finally { reservations.delete(body.requestId); }
   }
   return { start,
-    async inspect(id) {
+    async inspect(id, { resume = false } = {}) {
       const job = await read(id);
-      if (!job) throw fail("This Layers request is not confirmed. Check Atlas history before starting another.", 404);
+      if (!job) throw fail("This Layers request is not confirmed. Check provider history before starting another.", 404);
       if (!active.has(id) && job.status !== "completed") {
-        if (!job.remote && !job.providerId) return { ...publicJob(job), status: "uncertain", error: job.error || "Submission was interrupted. Check Atlas history; this request will not be resubmitted." };
-        const key = String(getKey() || "").trim();
-        if (!job.remote && (!key || hash(key) !== job.credential)) throw fail("Restore the original enabled Atlas key to check this request.", 409);
+        if (!resume) return { ...publicJob(job), status: "uncertain", error: job.error || "Waiting was interrupted. Check the existing request to resume without generating again." };
+        if (!job.remote && !job.providerId) return { ...publicJob(job), status: "uncertain", error: job.error || "Submission was interrupted. Check provider history; this request will not be resubmitted." };
+        const key = keyFor(job.request);
+        if (!job.remote && (!key || hash(key) !== job.credential)) throw fail(`Restore the original enabled ${layersSettings(job.request.model).provider} key to check this request.`, 409);
         if (active.size + preparing.size >= 2) throw fail("Two layer jobs are running. Check again when one finishes.", 429);
         active.set(id, null);
         try { job.status = job.remote ? "saving" : "running"; await write(job); launch(job, key); }
