@@ -14,6 +14,23 @@ import { assistantResponseSchema } from "../src/assistantConversation.js";
 export const creativeOpenAiModel = "gpt-6-astra";
 export const creativeFalModel = `openai/${creativeOpenAiModel}`;
 
+const directorAstraModel = "gpt-6.3-astra";
+
+export function directorLlmModels(env = process.env) {
+  const openAiOverride = env.FILM_DIRECTOR_OPENAI_MODEL || env.SKILL_DIRECTOR_OPENAI_MODEL;
+  const text = {
+    falModel: env.FILM_DIRECTOR_FAL_MODEL || env.SKILL_DIRECTOR_FAL_MODEL || `openai/${directorAstraModel}`,
+    openAiModel: openAiOverride || directorAstraModel,
+    // Atlas does not list 6.3 yet. Preserve its existing model and legacy shared overrides.
+    atlasModel: env.FILM_DIRECTOR_ATLAS_MODEL || openAiOverride || "gpt-6-astra"
+  };
+  const vision = {
+    ...text,
+    falModel: env.FILM_DIRECTOR_VISION_FAL_MODEL || env.SKILL_DIRECTOR_VISION_FAL_MODEL || text.falModel
+  };
+  return { text, vision };
+}
+
 const text = { type: "string" };
 const nonempty = { type: "string", minLength: 1, pattern: "\\S" };
 const number = { type: "integer", minimum: 1 };
@@ -97,7 +114,7 @@ export function openAiLlmBody({ model, prompt, systemPrompt, input = prompt, rea
   const schema = creativeSchemas[route];
   return {
     model, instructions: systemPrompt, input,
-    reasoning: { effort: model === creativeOpenAiModel && ["none", "minimal"].includes(reasoningEffort) ? "low" : reasoningEffort },
+    reasoning: { effort: [creativeOpenAiModel, directorAstraModel].includes(model) && ["none", "minimal"].includes(reasoningEffort) ? "low" : reasoningEffort },
     ...(schema ? { max_output_tokens: creativeOutputBudget(route), store: false } : {}),
     ...(responseMimeType === "application/json" ? { text: { format: schema
       ? { type: "json_schema", name: route.replaceAll("-", "_"), strict: true, schema }

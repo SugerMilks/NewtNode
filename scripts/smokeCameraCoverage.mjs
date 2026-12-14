@@ -31,16 +31,19 @@ try {
     await new Promise(r => setTimeout(r, 100));
   }
   assert.equal(health?.routes?.cameraCoverage, true, logs);
-  assert.equal(health?.routes?.cameraCoverageTravel, true, logs);
-  assert.equal(health?.routes?.cameraCoverageFraming, true, logs);
   const smoke = await promisify(execFile)(process.execPath, [path.join(root, "scripts/smokeApp.mjs"), process.env.NEWT_SMOKE_CLIENT_URL || "http://127.0.0.1:5176/", `${base}/api/health`], { cwd: temporary, env });
   console.log(smoke.stdout.trim());
   const post = async (route, body) => {
     const response = await fetch(`${base}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, data: await response.json() };
   };
-  const noKey = await post("/api/node/camera-coverage", { requestId: randomUUID(), kind: "pass", sourceUrl: "/uploads/master.png", duration: 10, resolution: "768P",
-    poses: [{ azimuth: 0, elevation: 0, distance: 1 }, { azimuth: 30, elevation: 0, distance: 1 }] });
+  const retired = await post("/api/node/camera-coverage", { requestId: randomUUID(), kind: "pass", sourceUrl: "/uploads/master.png" });
+  for (const model of ["Unavailable model", ""]) {
+    const blocked = await post("/api/node/generate-video", { model, prompt: "No generation" });
+    assert.equal(blocked.status, 400); assert.match(blocked.data.error, /Unsupported video model/);
+  }
+  assert.equal(retired.status, 400); assert.match(retired.data.error, /no longer supported/);
+  const noKey = await post("/api/node/camera-coverage", { requestId: randomUUID(), kind: "upscale", sourceUrl: "/outputs/saved.png", upscaleFactor: 2 });
   assert.equal(noKey.status, 400); assert.match(noKey.data.error, /Enable your Fal/);
   await mkdir(path.join(temporary, "outputs"), { recursive: true });
   await promisify(execFile)(ffmpeg, ["-y", "-f", "lavfi", "-i", "testsrc2=size=960x540:rate=24", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", path.join(temporary, "outputs/pass.mp4")]);

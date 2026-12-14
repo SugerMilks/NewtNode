@@ -9,11 +9,8 @@ export const kreaPricingModels = [
   ["/generate/image/google/nano-banana-pro", ["resolution"]],
   ["/generate/video/bytedance/seedance-2", ["resolution", "hasVideoReference", "duration"]],
   ["/generate/video/bytedance/seedance-2-5", ["resolution", "hasVideoReference", "duration"]],
-  ["/generate/video/kling/kling-3.0", ["mode", "generateAudio", "duration"]],
-  ["/generate/video/kling/kling-4", ["duration", "resolution"]],
   ["/generate/video/alibaba/happywan", ["duration", "resolution"]],
   ["/generate/video/alibaba/happywan-prime", ["duration", "resolution"]],
-  ["/generate/video/minimax/hailuo-3", ["billableSeconds", "referenceImageCount"]],
   ["/generate/image/openai/gpt-image-2", null],
   ["/generate/image/openai/gpt-image-2.6-sunburst", null],
   ["/generate/image/openai/gpt-image-2.6-flare", null],
@@ -54,9 +51,9 @@ export function parseKreaPricing(schema) {
       if (entry.points?.some((point) => Object.keys(point.dimensions || {}).sort().join() !== [...dimensions].sort().join())) throw new Error("Pricing dimensions changed; review required.");
       for (const point of entry.points || []) for (const [key, value] of Object.entries(point.dimensions)) {
         const maxValue = key === "duration" && /^\/generate\/video\/alibaba\/happywan(?:-prime)?$/.test(endpoint) ? 45 : 30;
-        if (["duration", "billableSeconds", "referenceImageCount"].includes(key) && (!Number.isInteger(value) || value < 0 || value > maxValue)) throw new Error("Numeric billing dimensions changed; review required.");
-        if (["hasVideoReference", "generateAudio"].includes(key) && typeof value !== "boolean") throw new Error("Audio/reference billing dimensions changed; review required.");
-        if (["resolution", "resolutionTier", "mode"].includes(key) && (typeof value !== "string" || value.length > 40)) throw new Error("Invalid pricing dimension.");
+        if (key === "duration" && (!Number.isInteger(value) || value < 0 || value > maxValue)) throw new Error("Numeric billing dimensions changed; review required.");
+        if (key === "hasVideoReference" && typeof value !== "boolean") throw new Error("Audio/reference billing dimensions changed; review required.");
+        if (key === "resolution" && (typeof value !== "string" || value.length > 40)) throw new Error("Invalid pricing dimension.");
       }
       return { ...result, entry: validatePricingEntry(entry) };
     } catch (error) { return { ...result, issue: error.message }; }
@@ -68,14 +65,27 @@ export function parseOpenAiPricing(markdown) {
   const heading = tokens.findIndex((token) => token.type === "heading" && token.text === "Standard pricing data");
   if (heading < 0 || !/Prices per 1M tokens\./.test(markdown.slice(0, markdown.indexOf("### Standard pricing data")))) throw new Error("OpenAI Standard pricing table unavailable.");
   const table = tokens[heading + 1]?.type === "table" ? tokens[heading + 1] : tokens.slice(heading + 1).find((token) => token.type !== "space");
-  const headers = ["Model", ...["Short", "Long"].flatMap((context) => ["input", "cached input", "cache writes", "output"].map((metric) => `${context} context ${metric}`))];
-  if (table?.type !== "table" || JSON.stringify(table.header.map((cell) => cell.text)) !== JSON.stringify(headers)) throw new Error("OpenAI pricing columns changed; review required.");
-  const results = ["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-6-sol", "gpt-6.2-sol", "gpt-6-astra"].map((model) => {
+  const headers = table?.type === "table" ? table.header.map(cell => cell.text) : [];
+  const contexts = ["Short", "Long"];
+  // Only the default 30-minute cache write price applies to NewtNode's requests.
+  const formats = [
+    ["input", "output", "cached input", "30m write", "12h write"],
+    ["input", "cached input", "cache writes", "output"]
+  ];
+  const format = formats.find(columns => {
+    const expected = ["Model", ...contexts.flatMap(context => columns.map(column => `${context} context ${column}`))];
+    return headers.length === expected.length && expected.every((name, i) => headers[i] === name);
+  });
+  if (!format) throw new Error("OpenAI pricing columns changed; review required.");
+  const metrics = { input: "input", cached: "cached input", writes: format.includes("30m write") ? "30m write" : "cache writes", output: "output" };
+  const results = ["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-6-sol", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.3-astra"].map((model) => {
     const rows = table.rows.filter((row) => row[0].text === model);
     const result = { id: `openai:${model}`, label: model, source: OPENAI_PRICING_URL };
     if (rows.length !== 1) return { ...result, issue: "Model missing from Standard price table." };
-    const points = ["short", "long"].flatMap((context, index) => ["input", "cached", "writes", "output"].map((metric, column) =>
-      ({ dimensions: { context, metric }, amount: money(rows[0][1 + index * 4 + column].text) })));
+    const points = contexts.flatMap(context => Object.entries(metrics).map(([metric, column]) => ({
+      dimensions: { context: context.toLowerCase(), metric },
+      amount: money(rows[0][headers.indexOf(`${context} context ${column}`)].text)
+    })));
     return { ...result, entry: { currency: "USD", unit: "million tokens", source: OPENAI_PRICING_URL, points } };
   });
   const voiceRows = tokens.filter((token) => token.type === "table").flatMap((table) => table.rows).filter((row) => row[0]?.text === "gpt-transcribe");

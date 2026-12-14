@@ -7,11 +7,12 @@ import { buildSync } from "esbuild";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseFragment } from "parse5";
+import { filmDirectorDraftPatch, filmDirectorPlan } from "../src/filmDirectorPlan.js";
 import { videoDefaultModel, videoModelNames, videoModelOptions, enabledVideoModelOptions, firstEnabledVideoModel, normalizeModelPreferences } from "../src/modelOptions.js";
 
 const source = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
 const compiled = buildSync({
-  stdin: { contents: `${source}\nexport { NodeBody, connectedAssetItems, buildVideoModelPrompt, runVideoModelGeneration, videoModelSelectionPatch, normalizeCurrentNode, createDefaultNodeData, isVideoModelUnsupportedInput };`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "jsx" },
+  stdin: { contents: `${source}\nexport { NodeBody, connectedAssetItems, connectedDirectorPackageText, expandVideoDirectorPackageIncoming, buildVideoModelPrompt, runVideoModelGeneration, videoModelSelectionPatch, normalizeCurrentNode, createDefaultNodeData, isVideoModelUnsupportedInput };`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "jsx" },
   bundle: true, write: false, platform: "node", format: "cjs", packages: "external", jsx: "automatic",
   define: { "import.meta.env": "{}" }, external: ["/newt-mark.png"], loader: { ".css": "empty" }
 });
@@ -43,10 +44,10 @@ test("video creation prefers Seedance 2.5 while respecting disabled models", () 
   const start = source.indexOf("  function createNodeData(");
   const end = source.indexOf("\n  function ", start + 1);
   assert.ok(start >= 0 && end > start);
-  const onlyKling = { video: Object.fromEntries(videoModelOptions.map(model => [model, model === videoModelNames.klingO3Pro])) };
+  const onlyHappyWan = { video: Object.fromEntries(videoModelOptions.map(model => [model, model === "HappyWan"])) };
   const disabled25 = { video: { [videoDefaultModel]: false } };
   const allDisabled = { video: Object.fromEntries(videoModelOptions.map(model => [model, false])) };
-  for (const [preferences, expected] of [[{}, videoDefaultModel], [disabled25, videoModelNames.seedance], [onlyKling, videoModelNames.klingO3Pro], [allDisabled, videoDefaultModel]]) {
+  for (const [preferences, expected] of [[{}, videoDefaultModel], [disabled25, videoModelNames.seedance], [onlyHappyWan, "HappyWan"], [allDisabled, videoDefaultModel]]) {
     const enabled = enabledVideoModelOptions(preferences);
     const create = new Function("createDefaultNodeData", "enabledVideoModels", "videoDefaultModel", "videoModelSelectionPatch", `${source.slice(start, end)}\nreturn createNodeData;`)(module.exports.createDefaultNodeData, enabled, videoDefaultModel, module.exports.videoModelSelectionPatch);
     assert.equal(create("videoModel", "Video Model", 1).model, expected);
@@ -72,11 +73,11 @@ test("new video defaults do not migrate saved models or legacy missing-model cho
   assert.equal(normalizeCurrentNode({ id: "old-frame", type: "frameIt", data: {} }).data.frameItVideoModel, videoModelNames.seedance);
 });
 
-function renderVideo(model, { provider = "atlas", data = {}, incoming = {} } = {}) {
+function renderVideo(model, { provider = "atlas", data = {}, incoming = {}, incomingByNode = {} } = {}) {
   const saved = { model, prompt: "A quiet scene.", duration: "5 seconds", resolution: "720p", aspectRatio: "16:9", settingsOpen: true, ...data };
   const before = structuredClone(saved);
   const html = renderToStaticMarkup(React.createElement(NodeBody, {
-    node: { id: "video", type: "videoModel", data: saved }, incoming, incomingByNode: {}, connectedPortKeys: new Set(), generationProvider: provider, videoModelOptions,
+    node: { id: "video", type: "videoModel", data: saved }, incoming, incomingByNode, connectedPortKeys: new Set(), generationProvider: provider, videoModelOptions,
     onUpdate: () => assert.fail("Rendering must not change saved selections"), onRun: () => {}, sam3SegmentationModelsEnabled: true
   }));
   assert.deepEqual(saved, before);
@@ -91,95 +92,164 @@ const text = (node) => node.nodeName === "#text" ? node.value : (node.childNodes
 const option = (view, label) => view.elements.find((node) => node.tagName === "option" && text(node) === label);
 const sourceFrame = { startFrameIn: [{ source: { id: "frame", type: "image", data: { resultUrl: "/uploads/frame.png" } } }] };
 
-test("Kling 4 UI offers supported choices and hides unsupported O3 and audio controls", () => {
-  for (const provider of ["fal", "krea", "atlas"]) {
-    const view = renderVideo("Kling 4", { provider, data: { duration: "30 seconds", resolution: "720p", aspectRatio: "21:9" } });
-    for (const label of ["3 seconds", "30 seconds", "720p", "1080p", "21:9"]) assert.ok(option(view, label), label);
-    assert.equal(option(view, "4K"), undefined);
-    assert.equal(hasAttr(option(view, "720p").parentNode, "disabled"), false);
-    assert.doesNotMatch(view.html, /Generate Audio|Prompt Strength|Reference Audio|Optional negative prompt/);
-    assert.match(view.html, /Audio controls unavailable/);
-    assert.doesNotMatch(view.html, /[Nn]ative audio/);
-    assert.match(view.html, /Director uses the complete scene prompt/);
-    const collapsed = renderVideo("Kling 4", { provider, data: { settingsOpen: false } });
-    assert.doesNotMatch(collapsed.html, /referenceAudioIn/);
+test("reopening an unavailable model retains results and requires a new choice before generation", async t => {
+  const data = { model: "Unavailable model", settingsOpen: false, prompt: "A scene", resultUrl: "/outputs/saved.mp4",
+    resultItems: [{ type: "video", url: "/outputs/saved.mp4" }] };
+  const old = { id: "video", type: "videoModel", data };
+  const reopened = module.exports.normalizeCurrentNode(module.exports.normalizeCurrentNode(old));
+  assert.equal(reopened.data.model, "");
+  assert.equal(reopened.data.resultUrl, data.resultUrl);
+  assert.deepEqual(reopened.data.resultItems, data.resultItems);
+  t.mock.method(globalThis, "fetch", () => assert.fail("No network request expected"));
+  await assert.rejects(module.exports.runVideoModelGeneration({ node: reopened, incoming: {}, incomingByNode: {}, prompt: data.prompt, index: 0 }), /Select an available video model/);
+  for (const provider of ["fal", "atlas", "krea"]) {
+    const view = renderVideo("", { provider, data: reopened.data });
+    assert.match(view.html, /Select a video model/);
+    assert.equal(hasAttr(view.elements.find(el => attr(el, "class") === "run-node-button"), "disabled"), true);
   }
-  for (const provider of ["fal", "atlas", "krea"]) assert.equal(hasAttr(option(renderVideo("Kling 4", { provider, incoming: sourceFrame }), "Source frame").parentNode, "disabled"), true);
-  const node = { type: "videoModel", data: { model: "Kling 4" } };
-  assert.equal(module.exports.isVideoModelUnsupportedInput(node, "referenceAudioIn"), true);
-  for (const port of ["directorIn", "characterIn", "startFrameIn", "endFrameIn", "referenceImageIn", "referenceVideoIn"]) assert.equal(module.exports.isVideoModelUnsupportedInput(node, port), false, port);
 });
 
-test("Kling 4 selection and reopening preserve valid settings, results, and existing model defaults", () => {
-  const original = { id: "video", type: "videoModel", data: { model: "Kling 4", duration: "30 seconds", resolution: "720p", aspectRatio: "21:9", generateAudio: false, negativePrompt: "old setting", resultUrl: "/outputs/existing.mp4", resultItems: [{ type: "video", url: "/outputs/existing.mp4" }] } };
-  const restored = module.exports.normalizeCurrentNode(JSON.parse(JSON.stringify(original)));
-  for (const key of Object.keys(original.data)) assert.deepEqual(restored.data[key], original.data[key], key);
-  assert.deepEqual(module.exports.videoModelSelectionPatch({ model: "Kling O3 4K", resolution: "4K", duration: "15 seconds" }, "Kling 4"), { model: "Kling 4", duration: "5 seconds", resolution: "1080p", aspectRatio: "16:9" });
-  assert.equal(module.exports.createDefaultNodeData("videoModel", "Video Model", 1).model, "Seedance 2.5");
+test("a pending Director blocks fallback text, draft and video requests even with Settings closed", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("Pending Director cannot submit or check a provider"));
+  const original = { resultText: "Previous final.", skillDirectorBuilt: true };
+  const source = { id: "dir", type: "skillDirector", data: original };
+  const incoming = {
+    directorIn: [{ source, edge: { from: { port: "directorOut" } } }],
+    promptIn: [{ source: { id: "text", type: "plainText", data: { text: "Unrelated text" } } }]
+  };
+  const node = { id: "video", type: "videoModel", data: { model: "Seedance 2.5", prompt: "Local fallback", settingsOpen: false } };
+  for (const [patch, message] of [
+    [filmDirectorDraftPatch(original, { sceneOverview: "Change the action" }), /Update Final Prompt/],
+    [{ skillDirectorOutputStale: true }, /Update Final Prompt/],
+    [{ status: "running" }, /Waiting for Director/],
+    [{ skillDirectorActiveSceneId: "new", skillDirectorBuilt: false, resultText: "" }, /Build Final Prompt/],
+    [{ resultText: "  " }, /Build Final Prompt/]
+  ]) {
+    source.data = { ...original, ...patch, skillSeedanceDraft: true };
+    const view = renderVideo(node.data.model, { incoming, data: node.data });
+    const run = view.elements.find(item => attr(item, "class") === "run-node-button");
+    assert.equal(hasAttr(run, "disabled"), true);
+    assert.match(attr(run, "title"), message);
+    assert.match(text(view.elements.find(item => attr(item, "role") === "status")), message);
+    await assert.rejects(module.exports.runVideoModelGeneration({ node, incoming, incomingByNode: {}, prompt: "Unrelated text", index: 0 }), message);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  const standalone = renderVideo(node.data.model, { data: node.data });
+  assert.equal(hasAttr(standalone.elements.find(item => attr(item, "class") === "run-node-button"), "disabled"), false);
 });
 
-test("Kling 4 actual runner keeps Character images while excluding automatic Character voices", async (t) => {
-  const calls = [];
+test("live asset changes block a hidden Director until the same scene is rebuilt", async t => {
+  const submitted = [];
   t.mock.method(globalThis, "fetch", async (url, options = {}) => {
-    calls.push({ url, body: options.body && JSON.parse(options.body) });
-    return Response.json(String(url).endsWith("/api/health") ? { routes: { kling4: true } } : { video: { localUrl: "/outputs/kling4.mp4" } });
+    if (options.body) submitted.push(JSON.parse(options.body));
+    return Response.json(String(url).endsWith("/api/health") ? { routes: { seedance25: true } } : { video: { localUrl: "/outputs/test.mp4" } });
   });
-  const node = { id: "video", type: "videoModel", data: { model: "Kling 4", duration: "5 seconds", resolution: "1080p", aspectRatio: "16:9", generateAudio: false } };
-  const incoming = { characterIn: [{ source: { id: "actor", type: "character", data: { locked: true, activated: true, characterName: "Actor", resultUrl: "/uploads/actor.png", activeVoiceId: "voice", characterVoices: [{ id: "voice", localUrl: "/uploads/voice.wav" }] } } }] };
-  const before = structuredClone({ node, incoming });
-  const prompt = module.exports.buildVideoModelPrompt(node, "@Actor walks forward.", incoming, {});
-  assert.match(prompt, /visual identity/);
-  assert.doesNotMatch(prompt, /@Audio\d|dialogue reference|voice reference/);
-  const view = renderVideo("Kling 4", { provider: "krea", incoming });
-  assert.match(view.html, /Character identity instructions applied/);
-  assert.doesNotMatch(view.html, /selected voice instructions applied/);
-  const result = await module.exports.runVideoModelGeneration({ node, incoming, incomingByNode: {}, prompt, index: 0 });
-  assert.equal(result.url, "/outputs/kling4.mp4");
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1].body.characterReferenceUrls, ["/uploads/actor.png"]);
-  assert.deepEqual(calls[1].body.referenceAudioUrls, []);
-  assert.equal(Object.hasOwn(calls[1].body, "generateAudio"), false);
-  assert.equal(calls[1].body.prompt, prompt);
-  assert.deepEqual({ node, incoming }, before);
-  calls.length = 0;
-  incoming.referenceAudioIn = [{ source: { id: "audio", type: "audio", data: { resultUrl: "/uploads/explicit.wav" } } }];
-  await assert.rejects(module.exports.runVideoModelGeneration({ node, incoming, incomingByNode: {}, prompt: "A scene.", index: 0 }), /does not accept reference audio/);
-  assert.equal(calls.length, 0);
+  const board = { id: "board", type: "transfer", data: { title: "Style", resultUrl: "/outputs/style.png" } };
+  const incomingByNode = { dir: { styleIn: [{ source: board, edge: { from: { port: "transferOut" } } }] } };
+  const data = { skillDirectorBuilt: true, resultText: "Original.", styleDirection: "Paint", shotList: "CUT 1: Street.", skillDirectorLocks: { style: true } };
+  const incoming = { directorIn: [{ source: { id: "dir", type: "skillDirector", data }, edge: { from: { port: "directorOut" } } }] };
+  const node = { id: "video", type: "videoModel", data: { model: "Seedance 2.5", duration: "5 seconds", resolution: "720p", aspectRatio: "16:9" } };
+  const build = () => Object.assign(data, filmDirectorPlan(data, incomingByNode.dir).patch);
+  const blocked = () => hasAttr(renderVideo(node.data.model, { incoming, incomingByNode }).elements.find(item => attr(item, "class") === "run-node-button"), "disabled");
+  build();
+  assert.equal(blocked(), false);
+  data.skillDirectorVisualStyle = true;
+  data.skillResolution = "1080p";
+  assert.equal(blocked(), false, "Output-only changes do not require a rebuild");
+  board.data.resultUrl = "/outputs/updated.png";
+  assert.equal(blocked(), true);
+  const run = () => module.exports.runVideoModelGeneration({ node, incoming, incomingByNode, prompt: data.resultText, index: 0 });
+  await assert.rejects(run(), /Update Final Prompt/);
+  assert.equal(submitted.length, 0);
+  build();
+  data.resultText = "Rebuilt scene.";
+  assert.equal(blocked(), false);
+  await run();
+  assert.equal(submitted.length, 1);
+  assert.match(submitted[0].prompt, /Rebuilt scene/);
 });
 
-test("full video prompt and runner honor Director model overrides for Character voices", async (t) => {
+test("Director restyles a full cast and set only in visual mode without changing the saved plan", async t => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, options = {}) => {
     if (options.body) calls.push(JSON.parse(options.body));
-    return Response.json(String(url).endsWith("/api/health") ? { routes: { kling4: true } } : { video: { localUrl: "/outputs/test.mp4" } });
+    return Response.json(String(url).endsWith("/api/health") ? { routes: { seedance25: true } } : { video: { localUrl: "/outputs/test.mp4" } });
+  });
+  const node = { id: "video", type: "videoModel", data: { model: "Seedance 2.5", duration: "5 seconds", resolution: "720p", aspectRatio: "16:9" } };
+  const board = { id: "board", type: "transfer", data: { title: "Paint", activated: true, resultUrl: "/outputs/full.png", thumbnailUrl: "/thumb.jpg" } };
+  const asset = (title, type = "image") => ({
+    source: { id: title, type, data: { title, locked: true, activated: true, resultUrl: "/uploads/" + title + ".jpg" } },
+    edge: { from: { port: type === "character" ? "characterOut" : "imageOut" } }
+  });
+  const incomingByNode = { dir: {
+    styleIn: [{ source: board, edge: { from: { port: "transferOut" } } }],
+    characterIn: [asset("Jo", "character")], locationIn: [asset("Station")], imageIn: [asset("Case")]
+  } };
+  const resultText = "Scene Overview:\n@Jo carries @Case through @Station.\n\nStyle Direction:\nFlat animation.";
+  const data = { skillDirectorBuilt: true, skillApproach: "cinematic", resultText };
+  Object.assign(data, filmDirectorPlan(data, incomingByNode.dir).patch);
+  const { connectedDirectorPackageText, expandVideoDirectorPackageIncoming, buildVideoModelPrompt } = module.exports;
+  for (const enabled of [false, true, false]) {
+    data.skillDirectorVisualStyle = enabled;
+    const directorIn = [{ source: { id: "dir", type: "skillDirector", data }, edge: { from: { port: "directorOut" } } }];
+    const incoming = expandVideoDirectorPackageIncoming({ directorIn }, incomingByNode);
+    const plan = connectedDirectorPackageText(directorIn, incomingByNode);
+    const prompt = buildVideoModelPrompt(node, plan, incoming, incomingByNode);
+    await module.exports.runVideoModelGeneration({ node, incoming, incomingByNode, prompt, index: 0 });
+    const request = calls.at(-1);
+    assert.deepEqual(request.referenceImageUrls, ["/uploads/Station.jpg", "/uploads/Case.jpg", "/uploads/Jo.jpg", ...(enabled ? [board.data.resultUrl] : [])]);
+    assert.equal(request.prompt.includes("@StyleGuide1"), enabled);
+    assert.equal(request.prompt.includes("premium live-action realism"), !enabled);
+    assert.equal(request.prompt.includes("redraw even photographic faces"), enabled);
+    assert.equal(request.prompt.includes("The connected character sheet defines"), !enabled);
+    if (enabled) {
+      assert.match(request.prompt, /^Visual Style: use @StyleGuide1/);
+      assert.match(request.prompt, /Rebuild @Jo in the style of @StyleGuide1/);
+      assert.match(request.prompt, /Restyle @Case and @Station/);
+    }
+    assert.ok(request.prompt.includes(resultText));
+    assert.match(request.prompt, /Audio policy: Production sound only/);
+    assert.equal(request.filmDirector.finalPrompt, plan);
+    if (!enabled) assert.equal(request.prompt, prompt);
+    assert.equal(data.resultText, resultText);
+  }
+  assert.equal(calls.length, 3);
+});
+
+test("retired Director bindings do not override connected model or Character voice support", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    if (options.body) calls.push(JSON.parse(options.body));
+    return Response.json({ video: { localUrl: "/outputs/test.mp4" } });
   });
   const character = { source: { id: "actor", type: "character", data: { locked: true, activated: true, characterName: "Actor", resultUrl: "/uploads/actor.png", activeVoiceId: "voice", characterVoices: [{ id: "voice", localUrl: "/uploads/voice.wav" }] } } };
-  for (const [model, directorModel, voiceExpected] of [["Seedance 2.5", "Kling 4", false], ["Kling 4", "Seedance 2.5", true], ["Seedance 2.5", "", true]]) {
+  for (const [model, directorModel, voiceExpected] of [["Seedance 2.5", "Unavailable model", true], ["Seedance 2.5", "", true]]) {
     const node = { id: "video", data: { model, duration: "5 seconds", resolution: "1080p", aspectRatio: "16:9" } };
     const incoming = { characterIn: [character], directorIn: directorModel ? [{ source: { id: "director", type: "skillDirector", data: { skillDirectorBuilt: true, resultText: "@Actor enters.", skillVideoModel: directorModel, skillApproach: "cinematic" } }, edge: { from: { port: "directorOut" } } }] : [] };
     const prompt = module.exports.buildVideoModelPrompt(node, "@Actor enters.", incoming, {});
     assert.equal(prompt.includes("@Audio1"), voiceExpected, `${model} with ${directorModel}`);
     await module.exports.runVideoModelGeneration({ node, incoming, incomingByNode: {}, prompt, index: 0 });
-    assert.equal(calls.at(-1).model, directorModel || model);
+    assert.equal(calls.at(-1).model, model);
     assert.equal(calls.at(-1).prompt, prompt);
     assert.deepEqual(calls.at(-1).referenceAudioUrls, voiceExpected ? ["/uploads/voice.wav"] : []);
   }
 });
 
-test("Kling 4 preserves every same-media alias for server binding while other models retain deduplication", async (t) => {
+test("Seedance deduplicates same-media aliases while HappyWan preserves them", async (t) => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, options = {}) => {
     if (options.body) calls.push(JSON.parse(options.body));
-    return Response.json(String(url).endsWith("/api/health") ? { routes: { kling4: true } } : { video: { localUrl: "/outputs/test.mp4" } });
+    if (String(url).endsWith("/api/health")) return Response.json({ routes: { happyWan: true } });
+    return Response.json({ video: { localUrl: "/outputs/test.mp4" } });
   });
   const item = (id, type, url) => ({ source: { id, type, data: { title: id, resultUrl: url } } });
   const incoming = { referenceImageIn: [item("Plate", "image", "/uploads/same.png"), item("Setting", "image", "/uploads/same.png")], referenceVideoIn: [item("Motion", "video", "/uploads/same.mp4"), item("Action", "video", "/uploads/same.mp4")] };
-  for (const model of ["Kling 4", "Seedance 2.5"]) {
+  for (const model of ["HappyWan", "Seedance 2.5"]) {
     const node = { id: "video", data: { model, duration: "5 seconds", resolution: "1080p", aspectRatio: "16:9" } };
     const prompt = module.exports.buildVideoModelPrompt(node, "Use @Plate and @Setting with @Motion and @Action.", incoming, {});
     await module.exports.runVideoModelGeneration({ node, incoming, incomingByNode: {}, prompt, index: 0 });
-    assert.deepEqual(calls.at(-1).referenceImageLabels, model === "Kling 4" ? ["@Plate", "@Setting"] : ["@Plate"]);
-    assert.deepEqual(calls.at(-1).referenceVideoLabels, model === "Kling 4" ? ["@Motion", "@Action"] : ["@Motion"]);
+    assert.deepEqual(calls.at(-1).referenceImageLabels, model === "HappyWan" ? ["@Plate", "@Setting"] : ["@Plate"]);
+    assert.deepEqual(calls.at(-1).referenceVideoLabels, model === "HappyWan" ? ["@Motion", "@Action"] : ["@Motion"]);
   }
 });
 
@@ -222,22 +292,8 @@ test("draft results retain Finish after model changes and save/reopen", () => {
     resultItems: [{ url: "/outputs/preview.mp4", type: "video", seedanceDraft: draft }], selectedResultIndex: 0, resolution: "1080p" } };
   const normalized = module.exports.normalizeCurrentNode(JSON.parse(JSON.stringify(node)));
   assert.equal(normalized.data.seedanceDraft, true); assert.deepEqual(normalized.data.resultItems[0].seedanceDraft, draft);
-  const view = renderVideo("MiniMax H3", { provider: "fal", data: { ...normalized.data, model: "MiniMax H3" } });
+  const view = renderVideo("Seedance 2.0", { provider: "fal", data: { ...normalized.data, model: "Seedance 2.0" } });
   assert.match(view.html, /Finish at 1080p/); assert.match(view.html, /Draft \/ 480p/);
-});
-
-test("Atlas grays unsupported video models and blocks their run without replacing the selected model", () => {
-  const atlas = renderVideo("Kling O3 Pro");
-  for (const model of ["Kling O3 Pro", "Kling O3 4K"]) assert.equal(hasAttr(option(atlas, model), "disabled"), true);
-  assert.equal(hasAttr(option(atlas, "Kling O3 Pro"), "selected"), true);
-  for (const model of ["Seedance 2.0", "Seedance 2.5", "MiniMax H3"]) assert.equal(hasAttr(option(atlas, model), "disabled"), false);
-  const run = atlas.elements.find((node) => node.tagName === "button" && attr(node, "class") === "run-node-button");
-  assert.equal(hasAttr(run, "disabled"), true);
-  for (const provider of ["fal", "krea"]) {
-    const view = renderVideo("Kling O3 Pro", { provider });
-    assert.equal(hasAttr(option(view, "Kling O3 Pro"), "disabled"), false);
-    assert.equal(hasAttr(view.elements.find((node) => node.tagName === "button" && attr(node, "class") === "run-node-button"), "disabled"), false);
-  }
 });
 
 test("Atlas enables native Seedance 2.5 4K but retains invalid legacy 1920p", () => {
@@ -250,34 +306,18 @@ test("Atlas enables native Seedance 2.5 4K but retains invalid legacy 1920p", ()
   assert.equal(hasAttr(option(renderVideo("Seedance 2.0", { data: { resolution: "4k" } }), "4k"), "disabled"), false);
 });
 
-test("Atlas H3 disables 480P, 4K, seed and safety controls but preserves their saved values", () => {
+test("Atlas start frames display disabled Source frame aspect only for Seedance 2.5", () => {
+  const model = "Seedance 2.5";
   for (const provider of ["atlas", "fal", "krea"]) {
-    const view = renderVideo("MiniMax H3", { provider, data: { resolution: "4K", seed: "123", enableSafetyChecker: false } });
-    for (const resolution of ["480P", "4K"]) assert.equal(hasAttr(option(view, resolution), "disabled"), provider === "atlas");
-    assert.equal(hasAttr(option(view, "4K"), "selected"), true);
-    for (const resolution of ["768P", "2K"]) assert.equal(hasAttr(option(view, resolution), "disabled"), false);
-    const seed = view.elements.find((node) => node.tagName === "input" && attr(node, "placeholder") === "Random");
-    assert.equal(attr(seed, "value"), "123");
-    assert.equal(hasAttr(seed, "disabled"), provider === "atlas");
-    const safety = view.elements.find((node) => node.tagName === "button" && attr(node, "class")?.startsWith("node-toggle"));
-    assert.equal(hasAttr(safety, "disabled"), provider === "atlas");
-    assert.equal(attr(safety, "class").includes("enabled"), false);
-  }
-});
-
-test("Atlas start frames display disabled Source frame aspect only for Seedance 2.5 and H3", () => {
-  for (const model of ["Seedance 2.5", "MiniMax H3"]) {
-    for (const provider of ["atlas", "fal", "krea"]) {
-      const view = renderVideo(model, { provider, incoming: sourceFrame });
-      const frameOption = option(view, "Source frame");
-      assert.equal(Boolean(frameOption), provider === "atlas");
-      if (frameOption) {
-        assert.equal(hasAttr(frameOption, "selected"), true);
-        assert.equal(hasAttr(frameOption.parentNode, "disabled"), true);
-      }
+    const view = renderVideo(model, { provider, incoming: sourceFrame });
+    const frameOption = option(view, "Source frame");
+    assert.equal(Boolean(frameOption), provider === "atlas");
+    if (frameOption) {
+      assert.equal(hasAttr(frameOption, "selected"), true);
+      assert.equal(hasAttr(frameOption.parentNode, "disabled"), true);
     }
-    assert.equal(Boolean(option(renderVideo(model), "Source frame")), false);
   }
+  assert.equal(Boolean(option(renderVideo(model), "Source frame")), false);
   assert.equal(Boolean(option(renderVideo("Seedance 2.0", { incoming: sourceFrame }), "Source frame")), false);
 });
 

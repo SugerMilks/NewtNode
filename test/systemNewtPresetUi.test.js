@@ -79,6 +79,24 @@ test("direct preset actions pass explicit IDs and do not reuse a prior selection
   assert.match(hook, /window\.confirm/);
 });
 
+test("Newt starts compact with one gray References control and one anchor for every typed connection", () => {
+  const input = ["imageIn", "videoIn", "audioIn", "characterIn", "transferIn"].map(id => ({ id }));
+  const html = renderToStaticMarkup(React.createElement(module.exports.MyNewtNodeBody, {
+    node: { id: "newt", data: {} }, config: { input }, incoming: {}, connectedPortKeys: new Set(["newt:imageIn"]),
+    controller: { learning: {}, history: [{ id: "task", brief: "Earlier task", startedAt: 0 }] }
+  }));
+  const [main, settings] = html.split('<div class="my-newt-settings"');
+  assert.match(main, /Newt brief.*my-newt-mic.*Start task/);
+  assert.match(main, /inline-port input connected.*#929292.*Expand references/);
+  assert.equal(main.match(/data-port-key=/g).length, input.length);
+  for (const { id } of input) assert.ok(main.includes(`data-port-key="newt:${id}"`));
+  assert.doesNotMatch(main, /data-port-role="input"|Task history|Watch Me|Newt budget/);
+  assert.match(settings, /^ id="newt-settings" hidden="".*References.*Task history.*Watch Me.*Budgets.*Advanced/);
+  for (const name of ["LLM task", "Image task", "Video task", "Audio task", "Overall project"]) {
+    assert.ok(settings.includes(`aria-label="${name} budget"`));
+  }
+});
+
 test("Newt Advanced presents Auto Review and disables individual approval controls only while enabled", () => {
   for (const autoReview of [undefined, false, true]) {
     const html = renderToStaticMarkup(React.createElement(module.exports.MyNewtNodeBody, {
@@ -106,7 +124,7 @@ test("Newt favorite dropdowns show saved selections and keep disabled models una
     const video = html.match(/<select aria-label="Favorite video model"[\s\S]*?<\/select>/)[0];
     assert.match(image, /No preference/); assert.match(video, /No preference/);
     assert.match(image, /<option value="Nano Banana Pro" disabled=""/);
-    assert.match(video, /<option value="Kling O3 Pro" disabled=""/);
+    assert.match(video, /<option value="HappyWan" disabled=""/);
     if (data.favoriteImageModel) {
       assert.match(image, /<option value="Nano Banana Pro" disabled="" selected=""/);
       assert.match(video, /<option value="Seedance 2.5" selected=""/);

@@ -7,6 +7,7 @@ import * as style from "../src/filmDirectorStyle.js";
 import * as scenes from "../src/filmDirectorScenes.js";
 import * as revision from "../src/filmDirectorRevision.js";
 import * as detail from "../src/filmDirectorShotDetail.js";
+import * as direction from "../src/filmDirectorDirection.js";
 import * as limits from "../src/filmDirectorLimits.js";
 import { filmDirectorShotListSourceSignature, filmDirectorStageNeedsDraft } from "../src/filmDirectorStageLocks.js";
 import { runSkillDirectorNode } from "../src/nodeRunners/skillDirector.js";
@@ -100,8 +101,26 @@ test("revision contracts preserve approach unless explicitly changed and validat
 // Evaluate the actual server planning functions without starting the app or calling paid APIs.
 const server = await readFile(new URL("../server/index.js", import.meta.url), "utf8");
 const planningSource = server.slice(server.indexOf("const skillDirectorFinalPromptMaxChars ="), server.indexOf("async function runFilmDirector(input)"));
-const dependencies = { ...approaches, ...audio, ...style, ...scenes, ...revision, ...detail, ...limits, skillDirectorDurationLabel: (duration) => `${duration}-second` };
+const dependencies = { httpError: (status, message) => Object.assign(new Error(message), { status }), ...direction, ...approaches, ...audio, ...style, ...scenes, ...revision, ...detail, ...limits, skillDirectorDurationLabel: (duration) => `${duration}-second` };
 const planning = new Function(...Object.keys(dependencies), `${planningSource}\nreturn { buildSkillDirectorPrompt, composeSkillDirectorFinalPrompt };`)(...Object.values(dependencies));
+
+test("the board defines the medium while the approach controls motion and coverage stays reusable", () => {
+  const args = { approach: "cinematic", sceneOverview: "@Jo enters.", visualStyle: true,
+    imageDescriptions: ["Graphic cel shapes, irregular outlines."], referenceVideoMode: "extend" };
+  const style = planning.buildSkillDirectorPrompt({ ...args, action: "style" });
+  assert.match(style, /name the specific observed medium first/);
+  assert.match(style, /Graphic cel shapes/);
+  assert.doesNotMatch(style, /High-end cinematic scene|Derive the visual style from the attached reference video/);
+  for (const action of ["motion", "shotList"]) {
+    const coverage = planning.buildSkillDirectorPrompt({ ...args, action, styleDirection: "Drawn in ink." });
+    assert.match(coverage, /Keep rendering medium, palette, surface finish and shading in Style Direction only/);
+    assert.match(coverage, /Drawn in ink/);
+    assert.match(coverage, /ending/);
+  }
+  const off = planning.buildSkillDirectorPrompt({ ...args, visualStyle: false, action: "style" });
+  assert.match(off, /High-end cinematic scene/);
+  assert.doesNotMatch(off, /Visual Style is enabled/);
+});
 
 test("Montage music policy survives formatting and disappears when the live connection is inactive", () => {
   const input = { approach: "montage", referenceLines: ["@Subject = Character."], audioMode: "production", shotList: "CUT 1: @Subject enters." };
@@ -132,6 +151,24 @@ test("all planning stages receive the selected approach without changing Cinemat
       assert.doesNotMatch(prompt, /High-end cinematic scene, shot on cinema camera/);
     }
   }
+});
+
+test("dense plans retain every cut, action, tag and final line or fail without truncating", () => {
+  const cuts = Array.from({ length: 25 }, (_, i) =>
+    `CUT ${i + 1} — shot frame: MS; camera movement: Dolly; shot type: Two Shot:\n@Kim walks past the window as @Alex folds the newspaper and slides it across the table. The camera follows her from the doorway toward the counter and finally holds as she turns to face him. Beat${i + 1}.`);
+  const input = { videoModel: "Seedance 2.5", durationSeconds: "30", sceneOverview: "@Kim meets @Alex.",
+    referenceLines: ["@Kim = Character.", "@Alex = Character."], shotList: cuts.join("\n\n") + ' “Until tomorrow.”',
+    shotListNotes: "Continuity ledger: Kim left. Must-have shots or actions: Return the paper." };
+  const final = planning.composeSkillDirectorFinalPrompt(input);
+  assert.ok(final.length <= 7000);
+  assert.match(final, /Return the paper/);
+  assert.match(final, /Cut lengths in order/);
+  assert.equal(direction.directorCuts(final).length, 25);
+  assert.match(final, /Beat25. “Until tomorrow.”$/);
+  assert.equal((final.match(/@Kim walks/g) || []).length, 25);
+  const long = { ...input, shotList: input.shotList + "x".repeat(3000) };
+  assert.throws(() => planning.composeSkillDirectorFinalPrompt(long), /No shots or dialogue were truncated/);
+  assert.ok(planning.composeSkillDirectorFinalPrompt({ ...long, videoModel: "HappyWan" }).endsWith("x".repeat(3000)));
 });
 
 test("final assembly keeps tags first, uses approach rules and retains those rules under the context cap", () => {

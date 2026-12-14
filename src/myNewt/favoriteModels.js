@@ -26,7 +26,7 @@ const modelFields = {
 };
 
 // Fresh-node defaults; preset copies use the compatibility checks below.
-export function myNewtFavoriteCreationPatch(type, settings, catalog = [], explicitPatch = {}, { musicRequired = false } = {}) {
+export function myNewtFavoriteCreationPatch(type, settings, catalog = [], explicitPatch = {}, { musicRequired = false, directorRequired = false } = {}) {
   const config = modelFields[type];
   if (!config) return {};
   const [preference, field, modelType] = config;
@@ -34,7 +34,7 @@ export function myNewtFavoriteCreationPatch(type, settings, catalog = [], explic
   const model = normalizeMyNewtFavoriteModels(settings)[preference];
   if (!model || !catalog.find((entry) => entry.type === modelType)?.options?.model?.includes(model)) return {};
   if (!(catalog.find((entry) => entry.type === type) || (type === "coverage" && catalog.find((entry) => entry.type === "utility")))?.options?.[field]?.includes(model)) return {};
-  if (modelType === "videoModel" && (musicRequired || explicitPatch.skillApproach === "music-video") && !filmDirectorVideoModelSupportsMusic(model)) return {};
+  if (modelType === "videoModel" && (directorRequired || type === "skillDirector" || musicRequired || explicitPatch.skillApproach === "music-video") && !filmDirectorVideoModelSupportsMusic(model)) return {};
   return { [field]: model };
 }
 

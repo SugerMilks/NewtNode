@@ -9,26 +9,20 @@ import { PricingRefresh } from "../server/pricing-refresh.js";
 import { setPricingCatalog, getPricingCatalog, recordedCostAmount } from "../src/pricingCatalog.js";
 
 const banana = "google/nano-banana-pro/text-to-image";
-const h3 = "minimax/h3/reference-to-video";
 const version = `sha256:${"a".repeat(64)}`;
 
 // Public catalog field shapes and billing explanations observed on 2026-09-10.
 function modelFixture(endpoint = banana) {
   const spec = atlasPricingSpecs[endpoint];
-  const params = spec.kind === "image" ? ["resolution", "num_images", "enable_web_search", ...(spec.imageSearch ? ["enable_image_search"] : [])]
-    : ["duration", "resolution", "prompt_expansion", ...(spec.reference ? ['refers.#(type=="video")#.url', 'refers.#(type=="image")#.url'] : [])];
-  const lines = spec.kind === "image" ? [
+  const params = ["resolution", "num_images", "enable_web_search", ...(spec.imageSearch ? ["enable_image_search"] : [])];
+  const lines = [
     spec.imageSearch ? "Resolution base prices per image: 1K $0.08, 2K $0.12, 4K $0.16." : "Resolution base prices per image: 1K $0.14, 4K $0.24.",
     "Web Search adds $0.014 when enabled.", ...(spec.imageSearch ? ["Image Search adds $0.014 when enabled."] : []),
     "Total price = selected resolution price \u00d7 output image count + optional formula add-ons."
-  ] : spec.reference ? [
-    "Output duration and reference-video duration use the rate for the selected resolution.",
-    "The first five reference images are included; each additional reference image is charged separately.",
-    "Prompt expansion adds a fixed per-request charge when enabled.", "Use View to calculate the combined total for a request."
-  ] : ["Output duration uses the rate for the selected resolution.", "Prompt expansion adds a fixed per-request charge when enabled."];
+  ];
   const rows = atlasPriceRows(endpoint).map((row) => ({ ...row, our_price: "0.001", account_price: "0.0001" }));
   return { id: endpoint, display: true, type: spec.kind, price_version: version, price_count: rows.length,
-    billing_category: "composite", pricing_mode: spec.kind === "image" ? "default_estimate" : "per_second",
+    billing_category: "composite", pricing_mode: "default_estimate",
     requires_runtime_quote: true, pricing_params: params, billing_explanation: { lines }, price_rows: rows, discount: "0.01" };
 }
 const catalogFixture = () => ({ code: 200, data: Object.keys(atlasPricingSpecs).map(modelFixture) });
@@ -65,43 +59,18 @@ test("unsupported, ambiguous, promotional and token-billed image requests stay u
   assert.equal(estimateAtlasImageCost({ model: "Nano Banana Pro", resolution: "1K", enableImageSearch: true }).amountUsd, null);
 });
 
-test("MiniMax H3 uses duration plus one prompt surcharge and images beyond five", () => {
-  const base = { model: "MiniMax H3", resolution: "768P", duration: "5 seconds" };
-  assert.equal(estimateAtlasVideoCost(base).amountUsd, 0.4);
-  assert.equal(estimateAtlasVideoCost({ ...base, resolution: "2K", duration: 4 }).amountUsd, 0.52);
-  assert.equal(estimateAtlasVideoCost({ ...base, prompt_expansion: true }).amountUsd, 0.517);
-  assert.equal(estimateAtlasVideoCost({ ...base, routeKind: "image-to-video", referenceImageCount: 0 }).amountUsd, 0.4);
-  const startFrameCost = estimateAtlasVideoCost({ ...base, startFrameCount: 1, referenceImageCount: 0 });
-  assert.equal(startFrameCost.amountUsd, 0.4);
-  assert.equal(startFrameCost.endpoint, "minimax/h3/image-to-video");
-  assert.equal(estimateAtlasVideoCost({ ...base, routeKind: "i2v", referenceImageCount: 2 }).amountUsd, 0.4);
-  for (const [referenceImageCount, expected] of [[1, 0.4], [5, 0.4], [6, 0.44], [16, 0.84]]) {
-    assert.equal(estimateAtlasVideoCost({ ...base, routeKind: "r2v", referenceImageCount }).amountUsd, expected);
-  }
-  assert.equal(estimateAtlasVideoCost({ ...base, routeKind: "r2v", referenceImageCount: 6, promptExpansion: true }).amountUsd, 0.557);
-});
-
-test("video price summaries, token estimates and missing reference durations never become fixed prices", () => {
-  const base = { modelName: "MiniMax H3", resolution: "768P", duration: 5 };
-  for (const change of [{ resolution: "480P" }, { resolution: "1080p" }, { resolution: "4k" }, { duration: "auto" },
-    { duration: 3 }, { duration: 16 }, { duration: "5garbage" }, { duration: 5.5 }, { duration: null },
-    { hasVideoReference: true }, { hasVideoReference: "false" }, { referenceVideoDuration: 2 }, { refers: [] },
-    { startFrameCount: 2 }, { startFrameCount: -1 }, { startFrameCount: 1, routeKind: "t2v" },
-    { promptExpansion: "true" }, { promptExpansion: false, prompt_expansion: true }, { referenceImageCount: -1 },
-    { routeKind: "t2v", referenceImageCount: 1 }, { referenceImageCount: 17 },
-    { modelName: "Seedance 2.0" }, { modelName: "Seedance 2.5" }, { modelName: "minimax/h3-developer/text-to-video" }]) {
-    assert.equal(estimateAtlasVideoCost({ ...base, ...change }).amountUsd, null, JSON.stringify(change));
-  }
+test("unavailable video models do not receive a quote", () => {
+  assert.equal(estimateAtlasVideoCost({ model: "Unavailable model", resolution: "720p", duration: 5 }).amountUsd, null);
 });
 
 test("public adapter applies standard rows only, ignoring discounts, account quotes and generic summaries", () => {
   const results = parseAtlasPricing(catalogFixture());
-  assert.equal(results.filter((row) => row.entry).length, 5);
+  assert.equal(results.filter((row) => row.entry).length, Object.keys(atlasPricingSpecs).length);
   for (const row of results.filter((row) => row.entry)) {
     assert.deepEqual(row.entry.points, atlasPricingEntry(row.id.slice(6)).points);
     assert.equal(row.entry.priceKind, "standard");
   }
-  const model = modelFixture(h3);
+  const model = modelFixture();
   model.pricing = { resolutions: [{ resolution: "480p", video: "0.038" }, { resolution: "4k", video: "0.08" }] };
   assert.ok(parsed(model).entry);
   assert.ok(!parsed(model).entry.points.some((point) => point.dimensions.resolution === "480p"));
@@ -124,8 +93,8 @@ test("adapter rejects changed rules, units, dimensions, missing tiers and unusua
     assert.ok(parsed(model).issue);
     assert.equal(parsed(model).entry, undefined);
   }
-  const model = modelFixture(h3);
-  model.price_rows.find((row) => row.row_id === "768p-reference-video").official_price = "1000";
+  const model = modelFixture();
+  model.price_rows[0].official_price = "1000";
   assert.ok(parsed(model).issue);
   assert.throws(() => parseAtlasPricing({ code: 200, data: {} }));
   assert.ok(parseAtlasPricing({ code: 200, data: [modelFixture(), modelFixture()] })[0].issue);
@@ -165,7 +134,7 @@ test("daily adapter uses existing persistence, no auth or paid requests, and sur
   };
   const service = new PricingRefresh({ filePath, enableAtlasPricing: true, fetchImpl, now: () => Date.parse("2026-09-14T08:00:00Z") });
   await service.ready; await service.refresh();
-  assert.equal(service.status().sources.atlas.applied, 5);
+  assert.equal(service.status().sources.atlas.applied, Object.keys(atlasPricingSpecs).length);
   assert.equal(service.catalog().entries[`atlas:${banana}`].priceKind, "standard");
   assert.equal(calls.filter((call) => call.url === ATLAS_PRICING_URL).length, 1);
   assert.ok(calls.every(({ init }) => (init.method || "GET") === "GET" && !init.headers.Authorization));

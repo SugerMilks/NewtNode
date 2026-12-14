@@ -1,12 +1,8 @@
+import { videoRecipe } from "../generationRecipes.js";
 import { workflowContextPayload } from "../workflowContext.js";
-import { isKling4Model, kling4DurationOptions, kling4ResolutionOptions, kling4AspectRatioOptions } from "../kling4.js";
 import { isHappyWanModel, happyWanDurationOptions, happyWanResolutionOptions, happyWanAspectRatioOptions, validateHappyWanRequest } from "../happyWan.js";
 import { normalizeUtilityOutpaintSettings } from "../videoOutpaint.js";
 import {
-  klingO3ProAspectRatioOptions,
-  klingO3ProDurationOptions,
-  klingO34kResolutionOptions,
-  klingO3ProResolutionOptions,
   seedance25DurationOptions,
   seedance25AspectRatioOptions,
   seedance25ResolutionOptions,
@@ -14,20 +10,16 @@ import {
   seedanceVideoDurationOptions,
   seedanceVideoResolutionOptions
 } from "../modelOptions.js";
+import { seedanceImageReferenceLimit, seedance25ImageReferenceLimit } from "../seedanceDirectorReferences.js";
 import { isSeedance25Model, validateSeedance25Task } from "../seedance25.js";
 import { filmDirectorGenerateAudio, normalizeFilmDirectorAudioMode } from "../filmDirectorAudio.js";
-import { filmDirectorMusicVideoError, filmDirectorUsesMusic } from "../filmDirectorApproaches.js";
+import { filmDirectorMusicVideoError, filmDirectorSceneRules, filmDirectorUsesMusic, filmDirectorVisualStyleTreatment } from "../filmDirectorApproaches.js";
+import { filmDirectorExtendInstructionForApproach } from "../filmDirectorScenes.js";
 import {
   normalizeFilmDirectorVideoModel,
   validateFilmDirectorModelSettings,
   videoModelSupportsFilmDirector
 } from "../filmDirectorVideoModels.js";
-import {
-  isMiniMaxH3Model,
-  minimaxH3AspectRatioOptions,
-  minimaxH3DurationOptions,
-  minimaxH3ResolutionOptions
-} from "../minimaxH3.js";
 import { normalizeVideoGenerateAudio } from "../videoAudio.js";
 import { validateCharacterVoiceReferences } from "../characterVoice.js";
 
@@ -35,17 +27,9 @@ export { videoModelSupportsFilmDirector };
 
 export function filmDirectorVideoDuration(model, durationSeconds, fallback = "") {
   const normalizedModel = String(model || "").toLowerCase();
-  const options = isHappyWanModel(model) ? happyWanDurationOptions : isKling4Model(model)
-    ? kling4DurationOptions
-    : isMiniMaxH3Model(model)
-    ? minimaxH3DurationOptions
-    : isSeedance25Model(model)
-      ? seedance25DurationOptions.filter((option) => option !== "Auto")
-    : normalizedModel.includes("kling") && (normalizedModel.includes("o3") || normalizedModel.includes("03"))
-      ? klingO3ProDurationOptions
-      : normalizedModel.includes("seedance")
-        ? seedanceVideoDurationOptions
-        : [];
+  const options = isHappyWanModel(model) ? happyWanDurationOptions
+    : isSeedance25Model(model) ? seedance25DurationOptions.filter((option) => option !== "Auto")
+    : normalizedModel.includes("seedance") ? seedanceVideoDurationOptions : [];
   if (!options.length) return fallback;
 
   const requestedSeconds = Number.parseInt(String(durationSeconds || "").match(/\d+/)?.[0] || "", 10);
@@ -67,17 +51,9 @@ export function filmDirectorVideoDuration(model, durationSeconds, fallback = "")
 
 export function filmDirectorVideoResolution(model, resolution, fallback = "") {
   const normalizedModel = String(model || "").toLowerCase();
-  const options = isHappyWanModel(model) ? happyWanResolutionOptions : isKling4Model(model)
-    ? kling4ResolutionOptions
-    : isMiniMaxH3Model(model)
-    ? minimaxH3ResolutionOptions
-    : isSeedance25Model(model)
-      ? seedance25ResolutionOptions
-    : normalizedModel.includes("kling") && (normalizedModel.includes("o3") || normalizedModel.includes("03"))
-      ? normalizedModel.includes("4k") ? klingO34kResolutionOptions : klingO3ProResolutionOptions
-      : normalizedModel.includes("seedance")
-        ? seedanceVideoResolutionOptions
-        : [];
+  const options = isHappyWanModel(model) ? happyWanResolutionOptions
+    : isSeedance25Model(model) ? seedance25ResolutionOptions
+    : normalizedModel.includes("seedance") ? seedanceVideoResolutionOptions : [];
   if (!options.length) return fallback;
 
   const requested = String(resolution || "").trim().toLowerCase();
@@ -90,17 +66,9 @@ export function filmDirectorVideoResolution(model, resolution, fallback = "") {
 
 export function filmDirectorVideoAspectRatio(model, aspectRatio, fallback = "") {
   const normalizedModel = String(model || "").toLowerCase();
-  const options = isHappyWanModel(model) ? happyWanAspectRatioOptions : isKling4Model(model)
-    ? kling4AspectRatioOptions
-    : isMiniMaxH3Model(model)
-    ? minimaxH3AspectRatioOptions.filter((option) => option !== "Adaptive")
-    : isSeedance25Model(model)
-      ? seedance25AspectRatioOptions.filter((option) => option !== "Auto")
-      : normalizedModel.includes("kling") && (normalizedModel.includes("o3") || normalizedModel.includes("03"))
-        ? klingO3ProAspectRatioOptions
-        : normalizedModel.includes("seedance")
-          ? seedanceVideoAspectRatioOptions
-          : [];
+  const options = isHappyWanModel(model) ? happyWanAspectRatioOptions
+    : isSeedance25Model(model) ? seedance25AspectRatioOptions.filter((option) => option !== "Auto")
+    : normalizedModel.includes("seedance") ? seedanceVideoAspectRatioOptions : [];
   if (!options.length) return fallback;
 
   const ratioFor = (value) => String(value || "").match(/\d+(?:\.\d+)?:\d+(?:\.\d+)?/)?.[0] || "";
@@ -115,6 +83,84 @@ export function filmDirectorVideoAspectRatio(model, aspectRatio, fallback = "") 
 export function filmDirectorVideoGenerateAudio(audioMode, fallback = true) {
   if (!String(audioMode || "").trim()) return fallback !== false;
   return filmDirectorGenerateAudio(normalizeFilmDirectorAudioMode(audioMode));
+}
+
+// Match only lists of colors, and only change those assigned to the scene.
+// A single light cue, an outfit, an object or an action is not a palette.
+const colorTone = /(?:(?:deep|bright|pale|cool|warm|rich|soft|muted|saturated|vivid|electric|neon|pastel|dark|light|twilight)[ -])?(?:red|blue|green|yellow|orange|gold|pink|coral|magenta|violet|purple|cyan|teal|turquoise|mint|indigo|amber|white|black|gr[ae]y|brown)s?/i;
+const colorList = new RegExp("\\b" + colorTone.source + "(?:(?:,\\s*(?:and )?|/| and | (?:balanced )?against )" + colorTone.source + ")+\\b", "gi");
+
+function guidePalette(colors, index, text) {
+  const before = text.slice(0, index);
+  const after = text.slice(index + colors.length);
+  if (/^\s+(?:surroundings|lighting|palette|color scheme)\b/i.test(after)) return "guide-matched";
+  if (/\b(?:surround (?:@[\w-]+|the subject) with|(?:background|scene) palette:)\s*$/i.test(before) &&
+      /^\s*(?:[,;.]|$)/.test(after)) return "the guide's colors";
+  return colors;
+}
+
+// Older plans repeated a rendering preset in camera, continuity and shot
+// directions. Replace only explicit medium cues, never dialogue or story text.
+function visualStyleCoverage(section, guide) {
+  if (!/^(?:Camera Direction:|Scene Continuity:|Shot List:|CUT\s+\d+\b)/i.test(section)) return section;
+  const medium = /\b(in|using|rendered as|rendered in|\d+:\d+)\s+(?:(?:polished|stylized|realistic|cinematic|digital|flat|photorealistic|high-end|hand-drawn|[23]D)\s+)*(?:CGI|[23]D animation|cel animation|live[- ]action(?: realism)?|stop[- ]motion animation|photorealism)(?=\s*[,;:.]|$)/gim;
+  return section.split(/("[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)'[^'\n]*'(?!\w))/).map((part, i) => {
+    if (i % 2) return part;
+    return part.replace(colorList, guidePalette)
+      .replace(medium, (_, prefix) => prefix + (prefix.includes(":") ? " in" : "") + " the style of " + guide);
+  }).join("");
+}
+
+// Keep boards separate from scene assets until the actual video request. Both
+// providers resolve these aliases after ordering and deduplicating their media.
+function addDirectorVisualStyle({ director, model, prompt, images, labels, characters, otherLabels, hasFrames }) {
+  if (hasFrames) throw new Error("Visual Style requires reference-to-video. Move Start/End frames to Reference Images or turn off Visual Style in Director.");
+  const boards = [...new Set(director.styleReferences.map(item => item.url))];
+  const references = director.references || [];
+  const content = new Set([...images, ...characters, ...references.map(item => item.url)].filter(Boolean));
+  if (boards.some(url => !url || content.has(url))) {
+    throw new Error("Connect a completed Mood Board distinct from your scene images, or turn off Visual Style.");
+  }
+  const limit = isHappyWanModel(model) ? 50 : isSeedance25Model(model) ? seedance25ImageReferenceLimit : seedanceImageReferenceLimit;
+  if (content.size + boards.length > limit) throw new Error(`Visual Style needs room among the ${limit} image references for ${model}. Remove an image or turn off Visual Style. No references were dropped.`);
+  const used = new Set([...labels, ...otherLabels, ...references.map(item => item.tag), ...(String(prompt || "").match(/@[\w-]+/g) || [])]
+    .map(label => String(label).replace(/[^A-Za-z0-9_-]/g, "").toLowerCase()));
+  let index = 0;
+  const names = boards.map(() => {
+    do { index += 1; } while (used.has("styleguide" + index));
+    return "StyleGuide" + index;
+  });
+  const guide = names.map(name => "@" + name).join(", ");
+  const targets = type => [...new Set(references.filter(item => item.type === type && item.tag)
+    .map(item => "@" + item.tag.replace(/^@/, "")))].join(", ");
+  const cast = targets("character");
+  const sets = targets("location");
+  const props = targets("prop");
+  const extending = director.referenceVideoMode === "extend" && director.referenceVideo;
+  const direction = [
+    `Visual Style: use ${guide} as the sole rendering reference from frame one. Restyle every character, face, costume, prop, location and background. Match its contours, detail, shading, materials, lighting and palette across camera moves and cuts.`,
+    `Rebuild ${cast || "every character"} in the style of ${guide}, including faces, eyes, hair and clothing. Keep recognizable features and wardrobe, not the sheet's rendering. For a flat 2D guide, redraw even photographic faces as graphic shapes with simplified shadows.`,
+    `Restyle ${props || "all props"} and ${sets || "all environments"} in that same technique, including backgrounds, reflections and contact shadows. Preserve designs and geography. No pasted originals or filter-only treatment.`,
+    "The guide overrides competing looks. Read Camera, Continuity and cuts for staging, movement and timing only, never for rendering or grading.",
+    filmDirectorVisualStyleTreatment(director.approach),
+    extending
+      ? "Continue from the source video's exact ending pose, positions, action and camera motion without replay. Render the continuation in the guide's style from its first frame."
+      : "",
+    "Preserve recognizable identities, scripted action, blocking and camera. Never copy the guide's subjects, composition, panels, borders or text. Never show a board or character sheet as a frame. No unrequested text or subtitles."
+  ].filter(Boolean).join(" ");
+  // Lead with the board before asset declarations. Leave appended user and
+  // voice instructions, the saved plan and provider media indices unchanged.
+  const source = String(prompt || "");
+  const plan = director.finalPrompt && source.startsWith(director.finalPrompt) ? director.finalPrompt : source;
+  const rules = filmDirectorSceneRules(director.approach);
+  const extend = extending && filmDirectorExtendInstructionForApproach(director.approach);
+  const sections = plan.split(/\r?\n\r?\n/).filter(section => section !== rules && section !== extend)
+    .map(section => visualStyleCoverage(section, guide));
+  return {
+    prompt: [direction, ...sections].join("\n\n") + source.slice(plan.length),
+    referenceImageUrls: [...images, ...boards],
+    referenceImageLabels: [...images.map((_, i) => labels[i] || ""), ...names]
+  };
 }
 
 export function buildVideoGenerationRequest({
@@ -143,7 +189,7 @@ export function buildVideoGenerationRequest({
   if (activeFilmDirector) validateFilmDirectorModelSettings({ videoModel: model,
     durationSeconds: activeFilmDirector.durationSeconds ?? "15", resolution: activeFilmDirector.resolution ?? node.data.resolution ?? "720p" });
   const seedanceTask = isSeedance25Model(node.data.model) ? node.data.seedanceTask || "reference" : "reference";
-  if (isKling4Model(model) && referenceAudioUrls.length) throw new Error("Kling 4 does not accept reference audio files. Disconnect Reference Audio before generating.");
+  if (!model) throw new Error("Select an available video model before generating.");
   const editing = validateSeedance25Task({ model, seedanceTask, videos: referenceVideoUrls,
     startFrames: startFrameUrls, endFrames: endFrameUrls, filmDirector: activeFilmDirector });
   const usesMusic = filmDirectorUsesMusic(activeFilmDirector?.approach, [activeFilmDirector?.musicReference]);
@@ -154,9 +200,13 @@ export function buildVideoGenerationRequest({
     if (startFrameUrls.length || endFrameUrls.length) throw new Error("Director music uses reference-to-video. Move the start/end image to Reference Images so the music track is not ignored.");
     referenceAudioUrls = [music.url];
     referenceAudioLabels = [music.label || "Music"];
-    if (model === "MiniMax H3" && !referenceImageUrls.length && !characterReferenceUrls.length && !referenceVideoUrls.length && !filmDirector.references?.length) {
-      throw new Error("MiniMax H3 with Director music also needs a reference image or video.");
-    }
+  }
+  if (activeFilmDirector?.styleReferences?.length) {
+    ({ prompt, referenceImageUrls, referenceImageLabels } = addDirectorVisualStyle({
+      director: activeFilmDirector, model, prompt, images: referenceImageUrls, labels: referenceImageLabels,
+      characters: characterReferenceUrls, otherLabels: [...characterReferenceLabels, ...referenceAudioLabels, ...referenceVideoLabels],
+      hasFrames: startFrameUrls.length || endFrameUrls.length
+    }));
   }
   const generateAudio = usesMusic ? true : activeFilmDirector
     ? filmDirectorVideoGenerateAudio(activeFilmDirector.audioMode, normalizeVideoGenerateAudio(node.data.generateAudio))
@@ -182,13 +232,8 @@ export function buildVideoGenerationRequest({
     aspectRatio: editing ? "Auto" : activeFilmDirector
       ? filmDirectorVideoAspectRatio(model, activeFilmDirector.aspectRatio, node.data.aspectRatio)
       : node.data.aspectRatio,
-    ...(!isKling4Model(model) ? {
-      generateAudio,
-      klingCfgScale: node.data.klingCfgScale ?? 0.5,
-      negativePrompt: node.data.negativePrompt || "",
-      seed: node.data.seed || "",
-      enableSafetyChecker: node.data.enableSafetyChecker !== false
-    } : {}),
+    generateAudio,
+    seed: node.data.seed || "",
     startFrameUrls,
     endFrameUrls,
     referenceImageUrls,
@@ -218,8 +263,9 @@ export function buildVideoGenerationRequest({
   };
 }
 
-export function normalizeVideoGenerationResult(data, index) {
+export function normalizeVideoGenerationResult(data, index, request) {
   return {
+    ...(request ? { generationRecipe: videoRecipe(request, data) } : {}),
     url: data.video.localUrl,
     type: "video",
     label: data.seedanceDraft ? `Draft ${index + 1} (480p)` : data.seedanceDraftSource ? `Finished (${data.seedanceDraftResolution === "4k" ? "4K" : "1080p"})` : `Video ${index + 1}`,

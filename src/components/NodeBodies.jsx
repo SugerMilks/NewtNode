@@ -1,35 +1,27 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { Box, ChevronDown, ChevronRight, History, Lock, MessageSquareText, Plus, Unlock, WandSparkles, X } from "lucide-react";
 import { allowFileDrop, firstAcceptedFile, fullResolutionImageProps, mediaAccept, outputItemFromDataTransfer, previewImageUrl } from "../mediaAssets.js";
 import { updateFilmDirectorRevisionVersionSnapshot } from "../filmDirectorRevision.js";
 import { applyFilmDirectorAudioPolicyToPrompt, filmDirectorAudioModeOptions, normalizeFilmDirectorAudioMode } from "../filmDirectorAudio.js";
 import { filmDirectorAspectRatioOptions, normalizeFilmDirectorAspectRatio } from "../filmDirectorAspectRatios.js";
 import { filmDirectorDurationOptions } from "../filmDirectorDurations.js";
-import { isKling4Model } from "../kling4.js";
+import { directorReview } from "../filmDirectorDirection.js";
 import { isHappyWanModel, happyWanResolutionOptions, happyWanAspectRatioOptions } from "../happyWan.js";
-import { filmDirectorApproachChanged, filmDirectorApproachOptions, filmDirectorDefaultCameraDirection, filmDirectorMusicVideoError, filmDirectorSupportsMusic, filmDirectorUsesMusic, normalizeFilmDirectorApproach } from "../filmDirectorApproaches.js";
+import { filmDirectorApproachOptions, filmDirectorMusicVideoError, filmDirectorSupportsMusic, filmDirectorUsesMusic, normalizeFilmDirectorApproach } from "../filmDirectorApproaches.js";
 import { filmDirectorResolutionOptions, normalizeFilmDirectorResolution } from "../filmDirectorResolutions.js";
 import {
   filmDirectorVideoModelOptions,
   normalizeFilmDirectorVideoModel
 } from "../filmDirectorVideoModels.js";
-import {
-  applyFilmDirectorReferenceChanges,
-  filmDirectorInputSourceSignature,
-  filmDirectorSetupInputChanges,
-  filmDirectorSetupManifestChanges,
-  filmDirectorStageNeedsDraft,
-  markFilmDirectorStagesStale,
-  unlockFilmDirectorStages,
-  updateFilmDirectorStageLock
-} from "../filmDirectorStageLocks.js";
+import { directorBoardsReady, directorStageNames, filmDirectorApproachPatch, filmDirectorDirectionDefaults, filmDirectorDraftPatch, filmDirectorPlan } from "../filmDirectorPlan.js";
+import { updateFilmDirectorStageLock } from "../filmDirectorStageLocks.js";
 import {
   addFilmDirectorScene,
+  filmDirectorPreviousEnding,
   filmDirectorReferencedTags,
   filmDirectorReferenceVideoMode,
   filmDirectorSceneLimit,
   filmDirectorSceneTabs,
-  filmDirectorUsesReference,
   normalizeFilmDirectorReferenceVideoBlueprint,
   normalizeFilmDirectorReferenceVideoOptions,
   removeFilmDirectorScene,
@@ -38,6 +30,7 @@ import {
 } from "../filmDirectorScenes.js";
 import { MediaPreview, UploadIcon } from "./MediaViews.jsx";
 import { DirectorTaskStatus } from "./DirectorTaskStatus.jsx";
+import { DirectorContinueScene, DirectorFreedom, DirectorVideoOptions, DirectorVisualStyle } from "./DirectorSetupControls.jsx";
 import { NodeRow, OutputPortRow, PortHandle } from "./NodePorts.jsx";
 import { supportsSeedanceDraft, seedanceDraftHint } from "../seedanceDraft.js";
 import { seedance25Krea4kHint } from "../seedance25.js";
@@ -85,42 +78,6 @@ function connectedInputSummary(items = [], fallback = "Add input") {
   return String(label).replace(/\.[a-z0-9]+$/i, "").slice(0, 42);
 }
 
-function skillDirectorReferenceTag(label) {
-  const cleaned = String(label || "Reference")
-    .replace(/^@+/, "")
-    .replace(/\.[a-z0-9]+$/i, "")
-    .trim();
-  const compact = cleaned
-    .split(/[^A-Za-z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part.slice(0, 1).toUpperCase() + part.slice(1))
-    .join("");
-  return `@${compact || "Reference"}`;
-}
-
-function skillDirectorReferenceKey(source) {
-  return `${source?.id || "source"}:${source?.data?.resultUrl || source?.data?.fileName || ""}`;
-}
-
-function skillDirectorCharacterDescription(source) {
-  const tag = skillDirectorReferenceTag(source?.data?.characterName || source?.data?.title || "Character").slice(1);
-  const details = String(source?.data?.characterPhysicalDetails || "").trim().replace(/[.!?]+$/, "");
-  const traits = [
-    ...(Array.isArray(source?.data?.characterTraits) ? source.data.characterTraits : []),
-    ...String(source?.data?.customCharacterTraits || "")
-      .split(",")
-      .map((trait) => trait.trim())
-      .filter(Boolean)
-  ];
-  return [
-    `The ${tag} character identity sheet. Use this character's face, body proportions, selected wardrobe, and recognizable details consistently.`,
-    details ? `The character has ${details.charAt(0).toLowerCase()}${details.slice(1)}.` : "",
-    traits.length ? `Character traits: ${[...new Set(traits)].join(", ")}.` : ""
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
 function skillDirectorDefaultLocks(locks) {
   return {
     setup: false,
@@ -143,20 +100,9 @@ function skillDirectorDefaultCollapsed(collapsed) {
   };
 }
 
-function skillDirectorInvalidationPatch() {
-  return {
-    skillDirectorBuilt: false,
-    skillDirectorOutputStale: true,
-    resultText: "",
-    lastRunShotCount: "",
-    lastRunActualShotCount: 0,
-    skillPreviewOpen: false
-  };
-}
-
-function SkillDirectorLockButton({ locked, disabled, onClick, label }) {
+function SkillDirectorLockButton({ locked, disabled, onClick, label, title }) {
   return (
-    <button type="button" className={`skill-director-lock ${locked ? "locked" : ""}`} disabled={disabled} onClick={onClick} aria-label={label}>
+    <button type="button" className={`skill-director-lock ${locked ? "locked" : ""}`} disabled={disabled} onClick={onClick} aria-label={label} title={title}>
       {locked ? <Lock size={13} /> : <Unlock size={13} />}
     </button>
   );
@@ -194,76 +140,23 @@ export function SkillDirectorNodeBody({
   const referenceVideoInputPort = inputPorts.find((port) => port.id === "referenceVideoIn");
   const musicInputPort = inputPorts.find((port) => port.id === "musicIn");
   const connectedCount = connectedInputCount(incoming, inputPorts.filter((port) => port.id !== "musicIn" || filmDirectorSupportsMusic(node.data.skillApproach)).map((port) => port.id));
-  const styleInputSourceSignature = filmDirectorInputSourceSignature(incoming.styleIn, "style-inputs");
-  const assetInputSourceSignature = filmDirectorInputSourceSignature([
-    ...(incoming.characterIn || []),
-    ...(incoming.locationIn || []),
-    ...(incoming.imageIn || [])
-  ], "scene-assets");
   const sceneTabs = filmDirectorSceneTabs(node.data);
   const activeSceneId = node.data.skillDirectorActiveSceneId || sceneTabs.find((scene) => scene.active)?.id || sceneTabs[0]?.id || "scene-1";
   const referencedTags = filmDirectorReferencedTags(node.data);
-  const referencedTagSignature = [...referencedTags].sort().join("|");
   const locks = skillDirectorDefaultLocks(node.data.skillDirectorLocks);
   const collapsed = skillDirectorDefaultCollapsed(node.data.skillDirectorCollapsed);
-  const setupInputPort = (port) => locks.setup
+  const setupInputPort = (port) => running
+    ? { ...port, disabled: true, disabledReason: "Wait for the Director task to finish" }
+    : locks.setup
     ? { ...port, disabled: true, disabledReason: "Unlock Scene Setup before changing this input" }
     : port;
-  const referenceItems = [
-    ...(incoming.characterIn || []).map((entry) => {
-      const { source } = entry;
-      if (!source?.data?.resultUrl) return null;
-      const label = source.data.characterName || source.data.title || sourceLabel?.(source) || "Character";
-      return {
-        key: skillDirectorReferenceKey(source),
-        tag: skillDirectorReferenceTag(label),
-        label,
-        group: "Character",
-        type: "character",
-        sourceId: source.id,
-        sourceSignature: filmDirectorInputSourceSignature([entry], "character"),
-        defaultDescription: skillDirectorCharacterDescription(source)
-      };
-    }),
-    ...(incoming.locationIn || []).map((entry) => {
-      const { source } = entry;
-      if (!source?.data?.resultUrl) return null;
-      const label = source.data.title || sourceLabel?.(source) || source.data.fileName || source.data.resultUrl.split("/").pop() || "Location";
-      return {
-        key: skillDirectorReferenceKey(source),
-        tag: skillDirectorReferenceTag(label),
-        label,
-        group: "Location",
-        type: "location",
-        sourceId: source.id,
-        sourceSignature: filmDirectorInputSourceSignature([entry], "location"),
-        defaultDescription: "Scene location reference. Use this for environment, layout, production design, lighting, and geography."
-      };
-    }),
-    ...(incoming.imageIn || []).map((entry) => {
-      const { source } = entry;
-      if (!source?.data?.resultUrl) return null;
-      const label = source.data.title || sourceLabel?.(source) || source.data.fileName || source.data.resultUrl.split("/").pop() || "Props";
-      return {
-        key: skillDirectorReferenceKey(source),
-        tag: skillDirectorReferenceTag(label),
-        label,
-        group: "Props",
-        type: "element",
-        sourceId: source.id,
-        sourceSignature: filmDirectorInputSourceSignature([entry], "element"),
-        defaultDescription: "Scene prop reference. Use this as a specific object, product, set dressing, wardrobe item, or visual asset in the scene."
-      };
-    })
-  ].filter(Boolean);
-  const assetInputManifest = referenceItems.map((reference) => ({
-    sourceId: reference.sourceId,
-    category: reference.type,
-    tag: reference.tag,
-    label: reference.label,
-    signature: reference.sourceSignature
-  }));
+  const plan = filmDirectorPlan(node.data, incoming, sourceLabel);
+  const defaults = filmDirectorDirectionDefaults(node.data, incoming);
+  const referenceItems = plan.references;
   const styleConnected = Boolean(incoming.styleIn?.length);
+  const visualStyle = node.data.skillDirectorVisualStyle === true;
+  const continuing = node.data.skillDirectorContinue === true;
+  const previousEnding = filmDirectorPreviousEnding(node.data);
   const finalPromptOpen = node.data.skillPreviewOpen !== false;
   const shotValue = node.data.skillShotCount || node.data.shotCount || "3";
   const autoPlannedShotCount = Number.parseInt(node.data.lastRunActualShotCount || node.data.lastRunShotCount || "", 10);
@@ -282,20 +175,21 @@ export function SkillDirectorNodeBody({
     ? { ...musicInputPort, disabled: true, disabledReason: "Music is available for Music Video and Montage only" }
     : running ? { ...musicInputPort, disabled: true, disabledReason: "Wait for the Director task to finish" } : setupInputPort(musicInputPort);
   const musicError = filmDirectorMusicVideoError({ approach: approachValue, audioInputs: musicInputs, videoModel: videoModelValue });
-  const musicSetupSignature = musicAvailable ? filmDirectorInputSourceSignature(incoming.musicIn?.slice(-1), "music") : "";
-  const musicChanged = String(node.data.skillDirectorLockedMusicSignature || "") !== musicSetupSignature;
   const referenceVideoOptions = normalizeFilmDirectorReferenceVideoOptions(node.data.skillDirectorReferenceVideoOptions);
   const referenceVideoMode = filmDirectorReferenceVideoMode(referenceVideoOptions);
   const referenceVideoBlueprint = normalizeFilmDirectorReferenceVideoBlueprint(node.data.skillDirectorReferenceVideoBlueprint);
   const hasReferenceVideo = Boolean(incoming.referenceVideoIn?.length);
-  const referenceVideoSourceSignature = filmDirectorInputSourceSignature(incoming.referenceVideoIn, "reference-video");
-  const referenceVideoSetupSignature = `${referenceVideoMode}|${referenceVideoSourceSignature}`;
+  const hasVideoClip = (incoming.referenceVideoIn || []).some(entry => entry.url ?? entry.source?.data?.resultUrl);
   const sceneName = node.data.sceneName || "";
   const sceneOverview = node.data.sceneOverview ?? node.data.text ?? "";
   const styleDirection = node.data.styleDirection || "";
-  const motionDirection = node.data.motionDirection || node.data.motionBrief || "";
+  const motionDirection = node.data.motionDirection?.trim() ? node.data.motionDirection : node.data.motionBrief || "";
   const shotList = formatSkillDirectorShotListDisplay(node.data.shotList || "");
-  const built = Boolean(node.data.skillDirectorBuilt && node.data.resultText);
+  const built = Boolean(node.data.skillDirectorBuilt && node.data.resultText?.trim() && !node.data.skillDirectorOutputStale && !plan.inputsChanged);
+  const review = directorReview({ shotList: built || !plan.steps.includes("shotList") ? shotList : "", sceneOverview,
+    motionDirection, styleDirection, shotCount: shotValue,
+    durationSeconds: durationValue, referenceMode: referenceVideoMode, connectedMusic: usesMusic,
+    tags: referenceItems.map(item => item.tag), approach: approachValue });
   const revisionOpen = Boolean(node.data.skillDirectorRevisionOpen);
   const revisionNotes = node.data.skillDirectorRevisionNotes || "";
   const revisionHistory = Array.isArray(node.data.skillDirectorRevisionHistory) ? node.data.skillDirectorRevisionHistory : [];
@@ -306,18 +200,23 @@ export function SkillDirectorNodeBody({
   const styleReady = Boolean(styleDirection.trim());
   const sceneReady = Boolean(sceneOverview.trim());
   const shotListReady = Boolean(shotList.trim());
-  const styleStageEnabled = locks.setup && (!running || styleReady);
-  const canBuild = locks.setup && locks.style && locks.motion && locks.scene && locks.shotList;
+  const canBuild = sceneReady && !musicError && (!referenceVideoMode || hasVideoClip) &&
+    !plan.conflicts.length && !plan.reviewEdits.length;
   const taskAction = node.data.skillDirectorAction || "";
   const canRetryTask = Boolean({
-    style: locks.setup && !locks.style,
-    motion: locks.setup && locks.style && !locks.motion,
-    shotList: locks.scene && sceneReady && !locks.shotList,
+    style: !locks.style || plan.refreshBoardStyle,
+    motion: !locks.motion,
+    shotList: sceneReady && !locks.shotList,
     build: canBuild,
     revise: built && revisionNotes.trim()
   }[taskAction]);
-  const invalidate = skillDirectorInvalidationPatch();
-  const queuedRunRef = useRef("");
+  const pending = plan.steps.map(step => directorStageNames[step]);
+  const invalidate = { skillDirectorBuilt: false, skillDirectorOutputStale: true };
+
+  // Keep the last output and its edges, but never send a stale plan to the video model.
+  useEffect(() => {
+    if (!running && plan.inputsChanged && node.data.skillDirectorBuilt) onUpdate(node.id, invalidate);
+  }, [activeSceneId, running, plan.inputsChanged, node.data.skillDirectorBuilt]);
 
   const selectScene = (sceneId) => {
     if (running || sceneId === activeSceneId) return;
@@ -335,27 +234,12 @@ export function SkillDirectorNodeBody({
   };
 
   const updateUnlocked = (patch, affectedStages = []) => {
-    const shotListChanged = Object.prototype.hasOwnProperty.call(patch, "shotList");
-    const rebuildAfterShotList = (affectedStages.includes("shotList") || shotListChanged) && Boolean(
-      node.data.skillDirectorBuilt || node.data.skillDirectorRebuildAfterShotList
-    );
-    const rebuildAfterStyle = Object.prototype.hasOwnProperty.call(patch, "styleDirection") && Boolean(
-      node.data.skillDirectorBuilt || node.data.skillDirectorOutputStale || node.data.resultText || node.data.skillDirectorRebuildAfterStyle
-    );
-    onUpdate(node.id, {
-      ...patch,
-      ...invalidate,
-      ...(rebuildAfterShotList ? { skillDirectorRebuildAfterShotList: true } : {}),
-      ...(affectedStages.includes("shotList") && Object.prototype.hasOwnProperty.call(patch, "motionDirection")
-        ? { skillDirectorRefreshShotListAfterMotion: true }
-        : {}),
-      ...(rebuildAfterStyle ? { skillDirectorRebuildAfterStyle: true } : {}),
-      ...(affectedStages.length ? {
-        skillDirectorLocks: unlockFilmDirectorStages(locks, affectedStages),
-        skillDirectorCollapsed: unlockFilmDirectorStages(collapsed, affectedStages),
-        skillDirectorStaleStages: markFilmDirectorStagesStale(node.data.skillDirectorStaleStages, affectedStages)
-      } : {})
-    });
+    onUpdate(node.id, filmDirectorDraftPatch(node.data, patch, affectedStages));
+  };
+  const resolveEdit = (stage, refresh) => {
+    onUpdate(node.id, { ...invalidate, skillDirectorStaleStages: {
+      ...node.data.skillDirectorStaleStages, [stage]: refresh, [stage + "Edited"]: !refresh
+    } });
   };
   const isStageCollapsed = (key) => Boolean(locks[key] && collapsed[key]);
   const toggleStageCollapsed = (key) => {
@@ -367,21 +251,12 @@ export function SkillDirectorNodeBody({
     });
   };
   const runAction = (action, dataOverrides = {}) => {
+    if (running) return;
     onRun({
       ...node,
-      data: {
-        ...node.data,
-        motionDirection,
-        motionBrief: motionDirection,
-        ...dataOverrides,
-        skillDirectorAction: action
-      }
-    });
+      data: { ...node.data, motionDirection, motionBrief: motionDirection, ...dataOverrides, skillDirectorAction: action }
+    }, action === "revise" ? undefined : "director-plan");
   };
-  const queuedActionPatch = (action) => ({
-    skillDirectorQueuedAction: action,
-    skillDirectorQueueId: `${action}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  });
   const updateAudioMode = (value) => {
     const nextAudioMode = normalizeFilmDirectorAudioMode(value);
     onUpdate(node.id, {
@@ -406,309 +281,35 @@ export function SkillDirectorNodeBody({
       skillDirectorReferenceVideoBlueprint: normalizeFilmDirectorReferenceVideoBlueprint()
     }, ["style", "motion", "shotList"]);
   }, [hasReferenceVideo, referenceVideoMode, locks.setup]);
-  const queuedAction = node.data.skillDirectorQueuedAction || "";
-  const queuedRunKey = `${node.id}:${node.data.skillDirectorQueueId || ""}:${queuedAction}`;
-  useEffect(() => {
-    if (!queuedAction || running) return;
-    const readyToRun =
-      (queuedAction === "style" && locks.setup) ||
-      (queuedAction === "motion" && locks.setup && locks.style) ||
-      (queuedAction === "shotList" && locks.scene && Boolean(sceneOverview.trim())) ||
-      (queuedAction === "build" && canBuild);
-    if (!readyToRun) return;
-    if (queuedRunRef.current === queuedRunKey) return;
-    queuedRunRef.current = queuedRunKey;
-    onUpdate(node.id, { skillDirectorQueuedAction: "" });
-    runAction(queuedAction);
-  });
-
-  useEffect(() => {
-    if (!locks.setup || running || !node.data.skillDirectorLockedInputManifestInitialized) return;
-    const setupChanges = filmDirectorSetupInputChanges(node.data, {
-      style: styleInputSourceSignature,
-      assets: assetInputSourceSignature,
-      hasStyleInputs: styleConnected
-    });
-    const manifestChanges = filmDirectorSetupManifestChanges(
-      node.data.skillDirectorLockedInputManifest,
-      assetInputManifest,
-      referencedTags
-    );
-    const referenceVideoChanged = Boolean(
-      node.data.skillDirectorLockedInputManifestInitialized
-      && String(node.data.skillDirectorLockedReferenceVideoSignature || "") !== referenceVideoSetupSignature
-    );
-    const approachChanged = filmDirectorApproachChanged(node.data);
-    const styleInputsChanged = setupChanges.styleChanged || referenceVideoChanged || approachChanged;
-    const directionAssetsChanged = manifestChanges.characterChanged || manifestChanges.locationChanged || approachChanged || musicChanged;
-    const referencedAssetsChanged = directionAssetsChanged || manifestChanges.propsChanged;
-    if (!styleInputsChanged && !referencedAssetsChanged) return;
-
-    const canRefreshPlan = Boolean(sceneOverview.trim());
-    const refreshMotion = directionAssetsChanged && canRefreshPlan;
-    const refreshShotList = referencedAssetsChanged && canRefreshPlan;
-    const hadBuiltOutput = Boolean(node.data.skillDirectorBuilt && node.data.resultText);
-    const rebuildAfterStyle = styleInputsChanged && Boolean(
-      hadBuiltOutput || node.data.skillDirectorOutputStale || node.data.resultText || node.data.skillDirectorRebuildAfterStyle
-    );
-    const refreshAfterStyle = refreshMotion ? "motion" : refreshShotList ? "shotList" : rebuildAfterStyle ? "build" : "";
-    const firstRefreshAction = styleInputsChanged ? "style" : refreshMotion ? "motion" : refreshShotList ? "shotList" : "";
-    if (!firstRefreshAction) return;
-
-    const referenceChangePatch = ["sceneOverview", "text", "motionDirection", "motionBrief", "shotList", "shotListNotes", "resultText"]
-      .reduce((patch, key) => ({
-        ...patch,
-        [key]: applyFilmDirectorReferenceChanges(
-          key === "text" ? sceneOverview : node.data[key],
-          manifestChanges
-        )
-      }), {});
-    const staleStages = markFilmDirectorStagesStale(node.data.skillDirectorStaleStages, [
-      ...(styleInputsChanged ? ["style"] : []),
-      ...(directionAssetsChanged ? ["motion", "shotList"] : []),
-      ...(manifestChanges.propsChanged ? ["shotList"] : [])
-    ]);
-    onUpdate(node.id, {
-      skillDirectorLockedStyleInputSignature: styleInputSourceSignature,
-      skillDirectorLockedApproach: approachValue,
-      skillDirectorLockedMusicSignature: musicSetupSignature,
-      skillDirectorLockedAssetInputSignature: assetInputSourceSignature,
-      skillDirectorLockedReferenceVideoSignature: referenceVideoSetupSignature,
-      skillDirectorLockedInputManifest: assetInputManifest,
-      skillDirectorStaleStages: staleStages,
-      ...(manifestChanges.replacements.length || manifestChanges.disconnectedTags.length ? referenceChangePatch : {}),
-      skillDirectorLocks: {
-        ...locks,
-        ...(styleInputsChanged ? { style: false } : {}),
-        ...(refreshMotion ? { motion: false } : {}),
-        ...(refreshShotList ? { shotList: false } : {})
-      },
-      skillDirectorCollapsed: {
-        ...collapsed,
-        ...(styleInputsChanged ? { style: false } : {}),
-        ...(refreshMotion ? { motion: false } : {}),
-        ...(refreshShotList ? { shotList: false } : {})
-      },
-      ...(hadBuiltOutput ? { skillDirectorBuilt: false, skillDirectorOutputStale: true } : {}),
-      ...(rebuildAfterStyle ? { skillDirectorRebuildAfterStyle: true } : {}),
-      ...(styleInputsChanged && refreshAfterStyle ? { skillDirectorRefreshAfterStyle: refreshAfterStyle } : {}),
-      ...(refreshMotion && refreshShotList ? { skillDirectorRefreshShotListAfterMotion: true } : {}),
-      ...(refreshShotList && hadBuiltOutput ? { skillDirectorRebuildAfterShotList: true } : {}),
-      ...queuedActionPatch(firstRefreshAction)
-    });
-  }, [assetInputSourceSignature, referenceVideoSetupSignature, referencedTagSignature, styleInputSourceSignature, approachValue, musicSetupSignature, running]);
-
-  const handleSetupLock = () => {
-    if (locks.setup) {
-      onUpdate(node.id, {
-        skillDirectorLocks: updateFilmDirectorStageLock(locks, "setup", false),
-        skillDirectorCollapsed: { ...collapsed, setup: false },
-        skillDirectorLockedStyleInputSignature: node.data.skillDirectorLockedStyleInputSignature || styleInputSourceSignature,
-        skillDirectorLockedAssetInputSignature: node.data.skillDirectorLockedAssetInputSignature || assetInputSourceSignature,
-        skillDirectorLockedInputManifest: node.data.skillDirectorLockedInputManifestInitialized && Array.isArray(node.data.skillDirectorLockedInputManifest)
-          ? node.data.skillDirectorLockedInputManifest
-          : assetInputManifest,
-        skillDirectorLockedInputManifestInitialized: true
-      });
-      return;
-    }
-    const setupChanges = filmDirectorSetupInputChanges(node.data, {
-      style: styleInputSourceSignature,
-      assets: assetInputSourceSignature,
-      hasStyleInputs: styleConnected
-    });
-    const manifestChanges = filmDirectorSetupManifestChanges(
-      node.data.skillDirectorLockedInputManifest,
-      assetInputManifest,
-      referencedTags
-    );
-    const referenceVideoChanged = Boolean(
-      node.data.skillDirectorLockedInputManifestInitialized
-      && String(node.data.skillDirectorLockedReferenceVideoSignature || "") !== referenceVideoSetupSignature
-    );
-    const approachChanged = filmDirectorApproachChanged(node.data);
-    const styleInputsChanged = setupChanges.styleChanged || referenceVideoChanged || approachChanged;
-    const legacyAssetChange = setupChanges.assetsChanged && !node.data.skillDirectorLockedInputManifestInitialized;
-    const directionAssetsChanged = manifestChanges.characterChanged || manifestChanges.locationChanged || legacyAssetChange || approachChanged || musicChanged;
-    const referencedAssetsChanged = directionAssetsChanged || manifestChanges.propsChanged;
-    const referenceChangePatch = ["sceneOverview", "text", "motionDirection", "motionBrief", "shotList", "shotListNotes", "resultText"]
-      .reduce((patch, key) => ({
-        ...patch,
-        [key]: applyFilmDirectorReferenceChanges(
-          key === "text" ? sceneOverview : node.data[key],
-          manifestChanges
-        )
-      }), {});
-    const staleStages = markFilmDirectorStagesStale(node.data.skillDirectorStaleStages, [
-      ...(styleInputsChanged ? ["style"] : []),
-      ...(directionAssetsChanged ? ["motion", "shotList"] : []),
-      ...(manifestChanges.propsChanged ? ["shotList"] : [])
-    ]);
-    const needsStyleDraft = filmDirectorStageNeedsDraft("style", {
-      styleDirection,
-      skillDirectorStaleStages: staleStages
-    });
-    const hadBuiltOutput = Boolean(node.data.skillDirectorBuilt && node.data.resultText);
-    const canRebuildFromLockedStages = Boolean(locks.style && locks.motion && locks.scene && locks.shotList);
-    const canRefreshPlan = Boolean(sceneOverview.trim());
-    const refreshMotion = directionAssetsChanged && canRefreshPlan;
-    const refreshShotList = referencedAssetsChanged && canRefreshPlan;
-    const rebuildAfterStyle = styleInputsChanged && Boolean(
-      hadBuiltOutput || node.data.skillDirectorOutputStale || node.data.resultText || node.data.skillDirectorRebuildAfterStyle
-    );
-    const rebuildForAssetChange = setupChanges.assetsChanged && hadBuiltOutput && canRebuildFromLockedStages && !refreshShotList;
-    const refreshAfterStyle = refreshMotion ? "motion" : refreshShotList ? "shotList" : rebuildAfterStyle ? "build" : "";
-    const firstRefreshAction = needsStyleDraft ? "style" : refreshMotion ? "motion" : refreshShotList ? "shotList" : rebuildForAssetChange ? "build" : "";
-    const nextLocks = {
-      ...updateFilmDirectorStageLock(locks, "setup", true),
-      ...(needsStyleDraft ? { style: false } : {}),
-      ...(refreshMotion ? { motion: false } : {}),
-      ...(refreshShotList ? { shotList: false } : {})
-    };
-    const resetPatch = {
-      skillDirectorLocks: nextLocks,
-      skillDirectorCollapsed: { ...collapsed, setup: false, ...(needsStyleDraft ? { style: false } : {}) },
-      skillDirectorLockedApproach: approachValue,
-      skillDirectorLockedMusicSignature: musicSetupSignature,
-      skillDirectorLockedStyleInputSignature: styleInputSourceSignature,
-      skillDirectorLockedAssetInputSignature: assetInputSourceSignature,
-      skillDirectorLockedReferenceVideoSignature: referenceVideoSetupSignature,
-      skillDirectorLockedInputManifest: assetInputManifest,
-      skillDirectorLockedInputManifestInitialized: true,
-      ...(styleInputsChanged || referencedAssetsChanged ? { skillDirectorStaleStages: staleStages } : {}),
-      ...(manifestChanges.replacements.length || manifestChanges.disconnectedTags.length ? referenceChangePatch : {}),
-      ...(needsStyleDraft && refreshAfterStyle ? { skillDirectorRefreshAfterStyle: refreshAfterStyle } : {}),
-      ...(refreshMotion && refreshShotList ? { skillDirectorRefreshShotListAfterMotion: true } : {}),
-      ...(refreshShotList && hadBuiltOutput ? { skillDirectorRebuildAfterShotList: true } : {}),
-      ...(referencedAssetsChanged && hadBuiltOutput ? {
-        skillDirectorBuilt: false,
-        skillDirectorOutputStale: true
-      } : {}),
-      ...(rebuildAfterStyle ? {
-        skillDirectorBuilt: false,
-        skillDirectorOutputStale: true,
-        skillDirectorRebuildAfterStyle: true
-      } : {}),
-      ...(rebuildForAssetChange ? {
-        skillDirectorBuilt: false,
-        skillDirectorOutputStale: true
-      } : {}),
-      ...(firstRefreshAction
-        ? queuedActionPatch(firstRefreshAction)
-        : { skillDirectorQueuedAction: "", skillDirectorQueueId: "" })
-    };
-    onUpdate(node.id, resetPatch);
+  const changeApproach = value => {
+    const patch = filmDirectorApproachPatch(node.data, value, incoming, () =>
+      window.confirm("Refresh Style Direction from the Mood Board for the new Approach? This older scene has no edit history for the style. Cancel keeps the existing text."));
+    if (!patch.skillApproach) return;
+    onUpdate(node.id, patch);
+    if (!patch.skillDirectorStaleStages.refreshBoardStyle || !directorBoardsReady(incoming)) return;
+    if (filmDirectorMusicVideoError({ approach: patch.skillApproach, audioInputs: musicInputs, videoModel: videoModelValue })) return;
+    const next = filmDirectorPlan({ ...node.data, ...patch }, incoming, sourceLabel);
+    if (!next.conflicts.length && next.steps.includes("style")) runAction("style", patch);
   };
-  const handleStyleLock = () => {
-    if (locks.style) {
-      onUpdate(node.id, {
-        skillDirectorLocks: updateFilmDirectorStageLock(locks, "style", false),
-        skillDirectorCollapsed: { ...collapsed, style: false }
-      });
-      return;
-    }
-    const nextLocks = updateFilmDirectorStageLock(locks, "style", true);
-    const refreshAfterStyle = node.data.skillDirectorRefreshAfterStyle || "";
-    const rebuildAfterStyle = Boolean(
-      node.data.skillDirectorRebuildAfterStyle && locks.motion && locks.scene && locks.shotList
-    );
-    onUpdate(node.id, {
-      skillDirectorLocks: nextLocks,
-      skillDirectorCollapsed: { ...collapsed, style: true },
-      ...(refreshAfterStyle
-        ? {
-            ...queuedActionPatch(refreshAfterStyle),
-            skillDirectorRefreshAfterStyle: "",
-            ...(refreshAfterStyle === "build" ? { skillDirectorRebuildAfterStyle: false } : {})
-          }
-        : rebuildAfterStyle
-        ? {
-            ...queuedActionPatch("build"),
-            skillDirectorRebuildAfterStyle: false
-          }
-        : {
-            skillDirectorQueuedAction: "",
-            skillDirectorQueueId: ""
-          })
-    });
-  };
-  const handleMotionLock = () => {
-    if (locks.motion) {
-      onUpdate(node.id, {
-        skillDirectorLocks: updateFilmDirectorStageLock(locks, "motion", false),
-        skillDirectorCollapsed: { ...collapsed, motion: false }
-      });
-      return;
-    }
-    const nextLocks = updateFilmDirectorStageLock(locks, "motion", true);
-    const nextMotionDirection = motionDirection.trim() || filmDirectorDefaultCameraDirection(approachValue);
-    const refreshShotList = Boolean(node.data.skillDirectorRefreshShotListAfterMotion && locks.scene && sceneOverview.trim());
-    onUpdate(node.id, {
-      skillDirectorLocks: nextLocks,
-      skillDirectorCollapsed: { ...collapsed, motion: true },
-      motionDirection: nextMotionDirection,
-      motionBrief: nextMotionDirection,
-      ...(refreshShotList
-        ? {
-            ...queuedActionPatch("shotList"),
-            skillDirectorRefreshShotListAfterMotion: false
-          }
-        : {
-            skillDirectorQueuedAction: "",
-            skillDirectorQueueId: ""
-          })
-    });
-  };
-  const handleSceneLock = () => {
-    if (locks.scene) {
-      onUpdate(node.id, {
-        skillDirectorLocks: updateFilmDirectorStageLock(locks, "scene", false),
-        skillDirectorCollapsed: { ...collapsed, scene: false }
-      });
-      return;
-    }
-    const needsShotListDraft = filmDirectorStageNeedsDraft("shotList", {
-      ...node.data,
-      sceneOverview,
-      text: sceneOverview,
-      motionDirection,
-      motionBrief: motionDirection,
-      skillShotCount: shotValue,
-      shotList,
-      skillDirectorStaleStages: node.data.skillDirectorStaleStages
-    });
-    const nextLocks = {
-      ...updateFilmDirectorStageLock(locks, "scene", true),
-      ...(needsShotListDraft ? { shotList: false } : {})
+  const generateStyleOnLock = !locks.setup && !running && !musicError && !plan.conflicts.length &&
+    plan.steps.includes("style") && directorBoardsReady(incoming);
+  const toggleLock = stage => {
+    const locked = !locks[stage];
+    const fillStyle = locked && stage === "style" && !styleReady && Boolean(defaults.style);
+    const fillCamera = locked && stage === "motion" && !motionDirection.trim();
+    const fill = fillStyle || fillCamera;
+    const draft = fill ? filmDirectorDraftPatch(node.data, fillStyle
+      ? { styleDirection: defaults.style }
+      : { motionDirection: defaults.motion, motionBrief: defaults.motion }, [], "default") : {};
+    const patch = {
+      ...draft,
+      ...(!locked && plan.held.includes(stage) ? invalidate : {}),
+      skillDirectorLocks: updateFilmDirectorStageLock(locks, stage, locked),
+      skillDirectorCollapsed: { ...collapsed, [stage]: stage !== "setup" && locked && !fill }
     };
-    const lockPatch = {
-      skillDirectorLocks: nextLocks,
-      skillDirectorCollapsed: { ...collapsed, scene: true, ...(needsShotListDraft ? { shotList: false } : {}) },
-      ...(needsShotListDraft
-        ? queuedActionPatch("shotList")
-        : { skillDirectorQueuedAction: "", skillDirectorQueueId: "" })
-    };
-    onUpdate(node.id, lockPatch);
-  };
-  const handleShotListLock = () => {
-    if (locks.shotList) {
-      onUpdate(node.id, {
-        skillDirectorLocks: updateFilmDirectorStageLock(locks, "shotList", false),
-        skillDirectorCollapsed: { ...collapsed, shotList: false }
-      });
-      return;
-    }
-    const rebuildAfterShotList = Boolean(node.data.skillDirectorRebuildAfterShotList && locks.setup && locks.style && locks.motion && locks.scene);
-    onUpdate(node.id, {
-      skillDirectorLocks: updateFilmDirectorStageLock(locks, "shotList", true),
-      skillDirectorCollapsed: { ...collapsed, shotList: true },
-      ...(rebuildAfterShotList
-        ? {
-            ...queuedActionPatch("build"),
-            skillDirectorRebuildAfterShotList: false
-          }
-        : {})
-    });
+    onUpdate(node.id, patch);
+    // Only the lock click starts analysis, never a scene switch or a saved project's first render.
+    if (stage === "setup" && generateStyleOnLock) runAction("style", patch);
   };
   const applyRevisionNotes = () => {
     if (!built || running || !revisionNotes.trim()) return;
@@ -725,7 +326,14 @@ export function SkillDirectorNodeBody({
     const version = refreshedHistory.find((entry) => entry?.id === versionId && entry?.snapshot);
     if (!version) return;
     onUpdate(node.id, {
+      skillDirectorVisualStyle: false,
+      skillDirectorFreedom: "balanced",
+      skillDirectorContinue: false,
+      skillDirectorLockedEnding: "",
+      skillDirectorDirectionSources: {},
+      skillDirectorStaleStages: {},
       ...version.snapshot,
+      skillVideoModel: normalizeFilmDirectorVideoModel(version.snapshot.skillVideoModel),
       skillApproach: normalizeFilmDirectorApproach(version.snapshot.skillApproach),
       skillDirectorLockedApproach: normalizeFilmDirectorApproach(version.snapshot.skillDirectorLockedApproach),
       status: "complete",
@@ -813,7 +421,10 @@ export function SkillDirectorNodeBody({
                 onPointerDown={event => event.stopPropagation()}
                 onClick={() => onUpdate(node.id, { skillSeedanceDraft: !draftMode })}><span aria-hidden="true" /></button>
             </div>}
-            <SkillDirectorLockButton locked={locks.setup} disabled={running || ((!setupReady || Boolean(musicError)) && !locks.setup)} label={locks.setup ? "Unlock scene setup" : "Lock scene setup"} onClick={handleSetupLock} />
+            <SkillDirectorLockButton locked={locks.setup} disabled={running || ((!setupReady || Boolean(musicError)) && !locks.setup)}
+              label={locks.setup ? "Unlock scene setup" : "Lock scene setup"}
+              title={generateStyleOnLock ? "Lock Scene Setup and generate Style Direction from the Mood Board" : undefined}
+              onClick={() => toggleLock("setup")} />
           </div>
         </div>
 
@@ -825,14 +436,14 @@ export function SkillDirectorNodeBody({
               </label>
               <label className="node-row">
                 <span>Approach</span>
-                <select value={approachValue} disabled={running || locks.setup} onChange={(event) => updateUnlocked({ skillApproach: normalizeFilmDirectorApproach(event.target.value) }, ["style", "motion", "shotList"])}>
+                <select value={approachValue} disabled={running || locks.setup} onChange={(event) => changeApproach(event.target.value)}>
                   {filmDirectorApproachOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </label>
               <label className="node-row">
                 <span>Duration</span>
-                <select value={durationValue} disabled={running || locks.setup} onChange={(event) => onUpdate(node.id, { skillDurationSeconds: event.target.value, durationSeconds: event.target.value })}>
-                  {filmDirectorDurationOptions.filter(duration => isHappyWanModel(videoModelValue) || Number(duration) >= 4 && Number(duration) <= 30).map((duration) => (
+                <select value={durationValue} disabled={running || locks.setup} onChange={(event) => updateUnlocked({ skillDurationSeconds: event.target.value, durationSeconds: event.target.value }, ["motion", "shotList"])}>
+                  {filmDirectorDurationOptions.filter(duration => isHappyWanModel(videoModelValue) || Number(duration) >= 4 && Number(duration) <= (videoModelValue === "Seedance 2.0" ? 15 : 30)).map((duration) => (
                     <option key={duration} value={duration}>
                       {duration}s
                     </option>
@@ -844,11 +455,11 @@ export function SkillDirectorNodeBody({
                 <select value={videoModelValue} disabled={running || locks.setup} onChange={(event) => {
                   const model = normalizeFilmDirectorVideoModel(event.target.value);
                   const happyWan = isHappyWanModel(model);
-                  const duration = String(Math.max(happyWan ? 2 : 4, Math.min(happyWan ? 45 : 30, Number(durationValue) || 15)));
-                  onUpdate(node.id, { skillVideoModel: model, skillDurationSeconds: duration, durationSeconds: duration,
+                  const duration = String(Math.max(happyWan ? 2 : 4, Math.min(happyWan ? 45 : model === "Seedance 2.0" ? 15 : 30, Number(durationValue) || 15)));
+                  updateUnlocked({ skillVideoModel: model, skillDurationSeconds: duration, durationSeconds: duration,
                     ...(happyWan ? { skillSeedanceDraft: false,
                       skillResolution: happyWanResolutionOptions.includes(resolutionValue) ? resolutionValue : "1080p",
-                      skillAspectRatio: happyWanAspectRatioOptions.includes(aspectRatioValue) ? aspectRatioValue : "16:9" } : {}) });
+                      skillAspectRatio: happyWanAspectRatioOptions.includes(aspectRatioValue) ? aspectRatioValue : "16:9" } : {}) }, ["motion", "shotList"]);
                 }}>
                   <option value="">Connected Model</option>
                   {filmDirectorVideoModelOptions.map((model) => (
@@ -870,7 +481,7 @@ export function SkillDirectorNodeBody({
               </label>
               <label className="node-row">
                 <span>Aspect Ratio</span>
-                <select value={aspectRatioValue} disabled={running || locks.setup} onChange={(event) => onUpdate(node.id, { skillAspectRatio: event.target.value })}>
+                <select value={aspectRatioValue} disabled={running || locks.setup} onChange={(event) => updateUnlocked({ skillAspectRatio: event.target.value }, ["motion", "shotList"])}>
                   {(isHappyWanModel(videoModelValue) ? happyWanAspectRatioOptions.filter(ratio => ratio !== "Adaptive") : filmDirectorAspectRatioOptions).map((aspectRatio) => (
                     <option key={aspectRatio} value={aspectRatio}>
                       {aspectRatio}
@@ -897,7 +508,7 @@ export function SkillDirectorNodeBody({
               </label>
               <label className="node-row skill-director-audio-row">
                 <span>Audio</span>
-                <select value={usesMusic ? "music" : audioModeValue} disabled={running || locks.setup || usesMusic} title={isKling4Model(videoModelValue) ? "Kling 4 uses these directions in the scene prompt. Audio behavior varies by provider; Silent does not guarantee a muted output." : undefined} onChange={(event) => updateAudioMode(event.target.value)}>
+                <select value={usesMusic ? "music" : audioModeValue} disabled={running || locks.setup || usesMusic} onChange={(event) => updateAudioMode(event.target.value)}>
                   {usesMusic ? <option value="music">Connected Music</option> : filmDirectorAudioModeOptions.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}
@@ -905,6 +516,16 @@ export function SkillDirectorNodeBody({
                   ))}
                 </select>
               </label>
+            </div>
+
+            <div className="skill-director-direction">
+              <DirectorFreedom approach={approachValue} value={node.data.skillDirectorFreedom} disabled={running || locks.setup}
+                onChange={skillDirectorFreedom => updateUnlocked({ skillDirectorFreedom }, ["motion", "shotList"])} />
+              {sceneTabs.findIndex(scene => scene.id === activeSceneId) > 0 && referenceVideoMode !== "extend" && (
+                <DirectorContinueScene approach={approachValue} enabled={continuing} hasEnding={Boolean(previousEnding)}
+                  disabled={running || locks.setup || (!previousEnding && !continuing)}
+                  onChange={skillDirectorContinue => updateUnlocked({ skillDirectorContinue }, ["motion", "shotList"])} />
+              )}
             </div>
 
             <div className="skill-director-input-rows" aria-label="Director inputs">
@@ -927,6 +548,8 @@ export function SkillDirectorNodeBody({
                 <button type="button" disabled={running || locks.setup} className={styleConnected ? "connected-field" : ""}>
                   {connectedInputSummary(incoming.styleIn, "Add mood board")}
                 </button>
+                {styleConnected && <DirectorVisualStyle approach={approachValue} enabled={visualStyle} disabled={running || locks.setup}
+                  onChange={skillDirectorVisualStyle => onUpdate(node.id, { skillDirectorVisualStyle })} />}
               </NodeRow>
               <NodeRow label="Video" inputPort={setupInputPort(referenceVideoInputPort)} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
                 <button type="button" disabled={running || locks.setup} className={hasReferenceVideo ? "connected-field" : ""}>
@@ -941,26 +564,8 @@ export function SkillDirectorNodeBody({
             </div>
             {musicError && <p role="alert" className="error">{musicError}</p>}
 
-            <div className={`skill-director-video-options ${hasReferenceVideo ? "active" : "disabled"}`} aria-label="Reference video options">
-              {[
-                ["extend", "Extend", "Continue the attached video"],
-                ["camera", "Camera", "Use its camera movement"],
-                ["reference", "Reference", "Use it as a visual reference"]
-              ].map(([key, label, description]) => (
-                <label key={key} className="skill-director-video-option">
-                  <input
-                    type="checkbox"
-                    checked={referenceVideoOptions[key]}
-                    disabled={running || locks.setup || !hasReferenceVideo}
-                    onChange={(event) => updateReferenceVideoMode(key, event.target.checked)}
-                  />
-                  <span>
-                    <strong>{label}</strong>
-                    <small>{description}</small>
-                  </span>
-                </label>
-              ))}
-            </div>
+            <DirectorVideoOptions approach={approachValue} mode={referenceVideoMode} connected={hasReferenceVideo}
+              hasClip={hasVideoClip} disabled={running || locks.setup} onChange={updateReferenceVideoMode} />
             {referenceVideoMode === "camera" && referenceVideoBlueprint.mode === "camera" && referenceVideoBlueprint.shotCount > 0 && (
               <div className="skill-director-video-blueprint-status">
                 Camera mapped: {referenceVideoBlueprint.shotCount} {referenceVideoBlueprint.shotCount === 1 ? "shot" : "shots"} / {referenceVideoBlueprint.durationSeconds || durationValue}s
@@ -982,12 +587,7 @@ export function SkillDirectorNodeBody({
                   const referenceNotes = node.data.skillReferenceNotes || {};
                   const hasCustomNote = Object.prototype.hasOwnProperty.call(referenceNotes, reference.key);
                   const noteValue = hasCustomNote ? referenceNotes[reference.key] : "";
-                  const referenceUsed = filmDirectorUsesReference(node.data, {
-                    tag: reference.tag,
-                    label: reference.label,
-                    type: reference.type,
-                    categoryCount: referenceItems.filter((item) => item.type === reference.type).length
-                  });
+                  const referenceUsed = plan.used.has(reference.tag.slice(1).toLowerCase());
                   const hasReferenceSelection = Boolean(
                     node.data.skillDirectorBuilt ||
                     referencedTags.size ||
@@ -1004,12 +604,12 @@ export function SkillDirectorNodeBody({
                         disabled={running || locks.setup}
                         placeholder="Optional note"
                         onChange={(event) =>
-                          updateUnlocked({
+                          onUpdate(node.id, {
                             skillReferenceNotes: {
                               ...(node.data.skillReferenceNotes || {}),
                               [reference.key]: event.target.value
                             }
-                          }, ["shotList"])
+                          })
                         }
                       />
                     </label>
@@ -1020,18 +620,12 @@ export function SkillDirectorNodeBody({
         </>
       </div>
 
-      <div className={`skill-director-stage-card ${locks.style ? "locked" : ""} ${styleStageEnabled || running ? "" : "disabled"} ${isStageCollapsed("style") ? "collapsed" : ""}`}>
+      <div className={`skill-director-stage-card ${locks.style ? "locked" : ""} ${running ? "disabled" : ""} ${isStageCollapsed("style") ? "collapsed" : ""}`}>
         <div className="skill-director-stage-heading">
           <div>
             <strong>2. Style Direction</strong>
             <small>
-              {running && taskAction === "style"
-                ? "Refreshing from Scene Setup and Mood Board..."
-                : styleReady
-                  ? "LLM draft ready. Edit, then lock."
-                  : locks.setup
-                    ? "Generate Style to continue."
-                    : "Lock Scene Setup to generate this draft."}
+              {running && taskAction === "style" ? "Refreshing Style..." : plan.steps.includes("style") ? "Pending" : "Ready"}
             </small>
           </div>
           <div className="skill-director-stage-actions">
@@ -1042,7 +636,10 @@ export function SkillDirectorNodeBody({
                 onClick={() => toggleStageCollapsed("style")}
               />
             )}
-            <SkillDirectorLockButton locked={locks.style} disabled={running || !styleReady || !locks.setup} label={locks.style ? "Unlock style direction" : "Lock style direction"} onClick={handleStyleLock} />
+            <SkillDirectorLockButton locked={locks.style} disabled={running || (!styleReady && !defaults.style && !locks.style)}
+              label={locks.style ? "Unlock style direction" : "Lock style direction"}
+              title={!locks.style && !styleReady && defaults.style ? "Use and lock the default style for this Approach" : undefined}
+              onClick={() => toggleLock("style")} />
           </div>
         </div>
         {!isStageCollapsed("style") && (
@@ -1051,23 +648,23 @@ export function SkillDirectorNodeBody({
               <textarea
                 aria-label="Director style direction"
                 value={styleDirection}
-                readOnly={running || !styleStageEnabled || locks.style}
+                readOnly={running || locks.style}
                 placeholder="Generated style, tone, pacing, lighting, and performance texture appears here."
                 onChange={(event) => updateUnlocked({ styleDirection: event.target.value })}
               />
             </label>
-            <button type="button" className="skill-director-secondary-run" onClick={() => runAction("style")} disabled={running || !locks.setup || locks.style}>
-              {running && taskAction === "style" ? "Refreshing Style..." : "Regenerate Style"}
+            <button type="button" className="skill-director-secondary-run" onClick={() => runAction("style")} disabled={running || Boolean(musicError) || locks.style}>
+              {running && taskAction === "style" ? "Refreshing Style..." : styleReady ? "Regenerate Style" : "Generate Style"}
             </button>
           </>
         )}
       </div>
 
-      <div className={`skill-director-stage-card ${locks.motion ? "locked" : ""} ${locks.style ? "" : "disabled"} ${isStageCollapsed("motion") ? "collapsed" : ""}`}>
+      <div className={`skill-director-stage-card ${locks.motion ? "locked" : ""} ${isStageCollapsed("motion") ? "collapsed" : ""}`}>
         <div className="skill-director-stage-heading">
           <div>
             <strong>3. Camera Direction</strong>
-            <small>Write the camera motion and framing direction, then lock.</small>
+            <small>{plan.steps.includes("motion") ? "Pending" : motionDirection.trim() ? "Ready" : "Default camera"}</small>
           </div>
           <div className="skill-director-stage-actions">
             {locks.motion && (
@@ -1077,7 +674,7 @@ export function SkillDirectorNodeBody({
                 onClick={() => toggleStageCollapsed("motion")}
               />
             )}
-            <SkillDirectorLockButton locked={locks.motion} disabled={running || !locks.style} label={locks.motion ? "Unlock camera direction" : "Lock camera direction"} onClick={handleMotionLock} />
+            <SkillDirectorLockButton locked={locks.motion} disabled={running} label={locks.motion ? "Unlock camera direction" : "Lock camera direction"} onClick={() => toggleLock("motion")} />
           </div>
         </div>
         {!isStageCollapsed("motion") && (
@@ -1085,19 +682,19 @@ export function SkillDirectorNodeBody({
             <textarea
               aria-label="Director camera direction"
               value={motionDirection}
-              readOnly={running || !locks.style || locks.motion}
-              placeholder="Describe camera movement, framing, blocking, lens feel, or coverage."
-              onChange={(event) => updateUnlocked({ motionDirection: event.target.value, motionBrief: event.target.value }, ["shotList"])}
+              readOnly={running || locks.motion}
+              placeholder={defaults.motion}
+              onChange={(event) => updateUnlocked({ motionDirection: event.target.value, motionBrief: event.target.value })}
             />
           </label>
         )}
       </div>
 
-      <div className={`skill-director-stage-card ${locks.scene ? "locked" : ""} ${locks.motion ? "" : "disabled"} ${isStageCollapsed("scene") ? "collapsed" : ""}`}>
+      <div className={`skill-director-stage-card ${locks.scene ? "locked" : ""} ${isStageCollapsed("scene") ? "collapsed" : ""}`}>
         <div className="skill-director-stage-heading">
           <div>
             <strong>4. Scene Overview</strong>
-            <small>Write the scene, then lock to generate the Shot List.</small>
+            <small>{sceneReady ? "Ready" : "Required"}</small>
           </div>
           <div className="skill-director-stage-actions">
             {locks.scene && (
@@ -1107,7 +704,7 @@ export function SkillDirectorNodeBody({
                 onClick={() => toggleStageCollapsed("scene")}
               />
             )}
-            <SkillDirectorLockButton locked={locks.scene} disabled={running || !sceneReady || !locks.motion} label={locks.scene ? "Unlock scene overview" : "Lock scene overview"} onClick={handleSceneLock} />
+            <SkillDirectorLockButton locked={locks.scene} disabled={running || (!sceneReady && !locks.scene)} label={locks.scene ? "Unlock scene overview" : "Lock scene overview"} onClick={() => toggleLock("scene")} />
           </div>
         </div>
         {!isStageCollapsed("scene") && (
@@ -1116,19 +713,19 @@ export function SkillDirectorNodeBody({
             <textarea
               aria-label="Director scene overview"
               value={sceneOverview}
-              readOnly={running || !locks.motion || locks.scene}
+              readOnly={running || locks.scene}
               placeholder="Summarize the scene, continuity rules, required moments, dialogue beats, or actions."
-              onChange={(event) => updateUnlocked({ sceneOverview: event.target.value, text: event.target.value }, ["shotList"])}
+              onChange={(event) => updateUnlocked({ sceneOverview: event.target.value, text: event.target.value })}
             />
           </label>
         )}
       </div>
 
-      <div className={`skill-director-stage-card ${locks.shotList ? "locked" : ""} ${locks.scene ? "" : "disabled"} ${isStageCollapsed("shotList") ? "collapsed" : ""}`}>
+      <div className={`skill-director-stage-card ${locks.shotList ? "locked" : ""} ${isStageCollapsed("shotList") ? "collapsed" : ""}`}>
         <div className="skill-director-stage-heading">
           <div>
             <strong>5. Shot List</strong>
-            <small>{running && locks.scene ? "Refreshing from Scene Overview..." : shotListReady ? "Generated CUT list ready. Edit, then lock." : locks.scene ? "Generating from Scene Overview..." : "Lock Scene Overview to generate this draft."}</small>
+            <small>{plan.steps.includes("shotList") ? "Pending" : "Ready"}</small>
           </div>
           <div className="skill-director-stage-actions">
             {locks.shotList && (
@@ -1138,7 +735,7 @@ export function SkillDirectorNodeBody({
                 onClick={() => toggleStageCollapsed("shotList")}
               />
             )}
-            <SkillDirectorLockButton locked={locks.shotList} disabled={running || !shotListReady || !locks.scene} label={locks.shotList ? "Unlock shot list" : "Lock shot list"} onClick={handleShotListLock} />
+            <SkillDirectorLockButton locked={locks.shotList} disabled={running || (!shotListReady && !locks.shotList)} label={locks.shotList ? "Unlock shot list" : "Lock shot list"} onClick={() => toggleLock("shotList")} />
           </div>
         </div>
         {!isStageCollapsed("shotList") && (
@@ -1149,7 +746,7 @@ export function SkillDirectorNodeBody({
                 aria-label="Director shot list"
                 className="skill-director-shot-list-textarea"
                 value={shotList}
-                readOnly={running || !locks.scene || locks.shotList}
+                readOnly={running || locks.shotList}
                 placeholder="Generated CUT list appears here. Editable."
                 onChange={(event) => updateUnlocked({ shotList: event.target.value })}
               />
@@ -1158,29 +755,53 @@ export function SkillDirectorNodeBody({
               type="button"
               className="skill-director-secondary-run"
               onClick={() => runAction("shotList", {
-                skillDirectorForceFreshShotList: true,
-                skillDirectorRebuildAfterShotList: true
+                skillDirectorForceFreshShotList: true
               })}
-              disabled={running || !locks.scene || locks.shotList || !sceneOverview.trim()}
+              disabled={running || !canBuild || locks.shotList || plan.steps.includes("style") || plan.steps.includes("motion")}
             >
-              {running ? "Running..." : "Regenerate Shot List"}
+              {running && taskAction === "shotList" ? "Running..." : shotListReady ? "Regenerate Shot List" : "Generate Shot List"}
             </button>
           </>
         )}
       </div>
 
+      {!running && review.length > 0 && (
+        <details className="skill-director-review">
+          <summary>Script check ({review.length})</summary>
+          {review.map(note => <p key={note}>{note}</p>)}
+        </details>
+      )}
+      {!running && plan.conflicts.map(note => <p key={note} role="alert" className="error">{note}</p>)}
+      {!running && plan.reviewEdits.map(stage => (
+        <div className="skill-director-stage-heading" key={stage}>
+          <small>Inputs changed after your {directorStageNames[stage]} edits.</small>
+          <div className="skill-director-stage-actions">
+            <button type="button" className="skill-director-secondary-run" onClick={() => resolveEdit(stage, false)}>Keep edits</button>
+            <button type="button" className="skill-director-secondary-run" onClick={() => resolveEdit(stage, true)}>Refresh on build</button>
+          </div>
+        </div>
+      ))}
+      {!running && plan.held.length > 0 && !plan.conflicts.length && (
+        <small className="skill-director-pending">Inputs changed. Keeping locked: {plan.held.map(key => directorStageNames[key]).join(", ")}.</small>
+      )}
+      {!running && sceneReady && !built && !plan.reviewEdits.length && !plan.conflicts.length && (
+        <small className="skill-director-pending">
+          {pending.length ? `Pending: ${pending.join(" / ")}` : "Final assembly only"}
+        </small>
+      )}
       <button className="run-node-button" onClick={() => runAction("build")} disabled={running || !canBuild}>
-        {running ? "Running..." : built ? "Rebuild Scene" : "Build Scene"}
+        {running ? "Running..." : node.data.resultText?.trim() ? "Update Final Prompt" : "Build Final Prompt"}
       </button>
 
-      {built && (
+      {node.data.resultText && (
         <details
           className="skill-director-output"
           open={finalPromptOpen}
           onToggle={(event) => onUpdate(node.id, { skillPreviewOpen: event.currentTarget.open })}
         >
-          <summary>Final prompt output</summary>
+          <summary>{built ? "Final prompt output" : "Previous final prompt"}</summary>
           <textarea
+            readOnly={running || !built}
             value={formatSkillDirectorFinalPromptDisplay(node.data.resultText || "")}
             placeholder={running ? "Running..." : "Output will appear here"}
             onChange={(event) => onUpdate(node.id, { resultText: event.target.value })}

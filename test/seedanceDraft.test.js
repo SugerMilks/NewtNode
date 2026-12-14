@@ -143,13 +143,18 @@ test("completion controller does not overwrite a changed project or deleted node
   assert.deepEqual(node.data, { resultItems: [] });
 });
 
-test("reselecting an already finished draft only selects its saved final", async () => {
+test("a pending Director blocks paid completion but not viewing a saved final", async () => {
   const node = { id: "v", data: { resultItems: [
     { url: "/outputs/draft.mp4", seedanceDraft: { receiptId: "receipt" } },
     { url: "/outputs/final.mp4", seedanceDraftSource: "receipt" }
   ], selectedResultIndex: 0 } };
   let patch;
-  await finishSeedanceDraft({ node, getCurrent: () => node, update: value => { patch = value; }, complete: () => assert.fail("Must not request a second finish") });
+  const options = { node, getCurrent: () => node, update: value => { patch = value; }, blockedReason: "Update Final Prompt", complete: () => assert.fail("Must not submit a finish") };
+  const pending = await finishSeedanceDraft({ ...options, node: { ...node, data: { ...node.data, resultItems: node.data.resultItems.slice(0, 1) } } });
+  assert.equal(pending.status, "error");
+  assert.equal(pending.error.message, options.blockedReason);
+  assert.equal(patch, undefined);
+  await finishSeedanceDraft(options);
   assert.equal(patch.selectedResultIndex, 1); assert.equal(patch.resultItems.length, 2);
 });
 

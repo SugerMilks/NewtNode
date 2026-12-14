@@ -10,12 +10,12 @@ import { filmDirectorVideoModelOptions } from "../src/filmDirectorVideoModels.js
 import { normalizeFilmDirectorVideoModel, videoModelSupportsFilmDirector, validateFilmDirectorModelSettings } from "../src/filmDirectorVideoModels.js";
 import { filmDirectorRevisionStatePatch } from "../src/filmDirectorRevision.js";
 import { runSkillDirectorNode } from "../src/nodeRunners/skillDirector.js";
-import { isKling4Model } from "../src/kling4.js";
 import { filmDirectorVideoModelSupportsMusic } from "../src/filmDirectorApproaches.js";
 import { supportsKreaModel } from "../src/kreaApi.js";
 import { supportsAtlasVideoModel, buildAtlasVideoRequest } from "../src/atlasVideos.js";
 import { estimateVideoRunCost, generationEstimate } from "../src/generationPricing.js";
 import { parseKreaPricing } from "../server/pricing-sources.js";
+import { directorLlmModels } from "../server/creative-llm.js";
 import { setPricingCatalog } from "../src/pricingCatalog.js";
 import { createHappyWanGenerator } from "../server/happy-wan.js";
 
@@ -102,8 +102,8 @@ test("canvas preserves every HappyWan audio/video alias while uploading each fil
     const h = harness();
     let submitted;
     const dependencies = {
-      videoModelSupportsFilmDirector, normalizeFilmDirectorVideoModel, isKling4Model, isHappyWanModel, buildVideoGenerationRequest, uniqueAssetItems,
-      connectedDirectorPackageSource: () => null, directorPackageForVideo: () => null,
+      videoModelSupportsFilmDirector, normalizeFilmDirectorVideoModel, isHappyWanModel, buildVideoGenerationRequest, uniqueAssetItems,
+      videoDirectorRunIssue: () => "", connectedDirectorPackageSource: () => null, directorPackageForVideo: () => null,
       videoModelSupportsCharacterInput: () => true, connectedCharacterReferences: () => [], connectedCharacterVoiceUrls: () => [],
       characterVoiceReferenceInputs: () => [], connectedAssetItems: (items = []) => items, connectedAssetUrls: () => [],
       normalizeVideoGenerationResult: data => data,
@@ -142,10 +142,18 @@ test("Director analyzes HappyWan references up to 45 seconds without reusing ano
     filmDirectorCameraShotRanges: duration => [{ number: 1, startSeconds: 0, endSeconds: duration, durationSeconds: duration }],
     describeFilmDirectorReferenceAudio: async (_file, _directory, duration) => { audioDuration = duration; return { detected: false, usages: [] }; },
     createFilmDirectorPerformanceStrip: async () => {}, createFilmDirectorCameraStrip: async () => {},
-    runMediaDescriptionLlm: async () => ({ text: "{}", usages: [] }),
-    skillDirectorVisionFalModel: "mock", skillDirectorOpenAiModel: "mock", skillDirectorStructuredObject: JSON.parse
+    filmDirectorVideoSampleTimes: () => [0, 1], runFfmpeg: async () => {}, formatFfmpegSeconds: String,
+    runMediaDescriptionLlm: async ({ falModel, openAiModel, atlasModel, mediaType }) => {
+      assert.equal(mediaType, "image");
+      assert.equal(falModel, "openai/gpt-6.3-astra");
+      assert.equal(openAiModel, "gpt-6.3-astra");
+      assert.equal(atlasModel, "gpt-6-astra");
+      return { text: '{"endingState":"Still frame"}', usages: [] };
+    },
+    directorModels: directorLlmModels({}), skillDirectorStructuredObject: JSON.parse
   };
   const analyze = new Function(...Object.keys(dependencies), code + ";return describeFilmDirectorReferenceVideo;")(...Object.values(dependencies));
+  assert.match((await analyze({ url }, "extend", "Seedance 2.5")).description, /Still frame/);
   for (const model of [...happyWanModels, "Seedance 2.5"]) for (const duration of [2, 45, 80]) {
     sourceDuration = duration;
     const limit = isHappyWanModel(model) ? 45 : 30;

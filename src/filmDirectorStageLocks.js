@@ -23,6 +23,11 @@ function compactFilmDirectorHash(value = "") {
   return (hash >>> 0).toString(36);
 }
 
+export function filmDirectorEffectiveSignature(value) {
+  return "v2-" + compactFilmDirectorHash(JSON.stringify(stableFilmDirectorValue(value)));
+}
+
+// Pre-batching workflows used the complete source history. Read it only for migration.
 export function filmDirectorInputSourceSignature(items = [], scope = "setup") {
   const sources = (Array.isArray(items) ? items : [])
     .map((item) => {
@@ -93,8 +98,10 @@ export function filmDirectorSetupManifestChanges(previous = [], current = [], re
       if (!next || String(item.signature || "") === String(next.signature || "")) return false;
       return activeTags.has(normalizedFilmDirectorReferenceTag(item.tag)) || activeTags.has(normalizedFilmDirectorReferenceTag(next.tag));
     });
-    const removed = before.filter((item) => !afterById.has(String(item.sourceId || "")));
-    const added = after.filter((item) => !beforeById.has(String(item.sourceId || "")));
+    const unchanged = (item, list) => item.signature && list.some(other =>
+      other.signature === item.signature && normalizedFilmDirectorReferenceTag(other.tag) === normalizedFilmDirectorReferenceTag(item.tag));
+    const removed = before.filter(item => !afterById.has(String(item.sourceId || "")) && !unchanged(item, after));
+    const added = after.filter(item => !beforeById.has(String(item.sourceId || "")) && !unchanged(item, before));
     const usedRemoved = removed.filter((item) => activeTags.has(normalizedFilmDirectorReferenceTag(item.tag)));
     const usedAdded = added.filter((item) => activeTags.has(normalizedFilmDirectorReferenceTag(item.tag)));
 
@@ -109,10 +116,12 @@ export function filmDirectorSetupManifestChanges(previous = [], current = [], re
       }
     });
 
-    if (usedRemoved.length === 1 && added.length === 1) {
+    const unmatched = usedRemoved.filter(item => !after.some(next =>
+      normalizedFilmDirectorReferenceTag(next.tag) === normalizedFilmDirectorReferenceTag(item.tag)));
+    if (unmatched.length === 1 && removed.length === 1 && added.length === 1) {
       replacements.push({ from: usedRemoved[0].tag, to: added[0].tag });
     } else {
-      disconnectedTags.push(...usedRemoved.map((item) => item.tag));
+      disconnectedTags.push(...unmatched.map((item) => item.tag));
     }
     if (changedInPlace.length || usedRemoved.length || usedAdded.length) changedCategories.add(category);
   });
@@ -126,24 +135,15 @@ export function filmDirectorSetupManifestChanges(previous = [], current = [], re
   };
 }
 
-function escapeFilmDirectorRegExp(value = "") {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 export function applyFilmDirectorReferenceChanges(text = "", changes = {}) {
-  let next = String(text || "");
-  (Array.isArray(changes.replacements) ? changes.replacements : []).forEach((replacement) => {
-    const from = String(replacement?.from || "").replace(/^@+/, "");
-    const to = String(replacement?.to || "").replace(/^@+/, "");
-    if (!from || !to) return;
-    next = next.replace(new RegExp(`@${escapeFilmDirectorRegExp(from)}(?![A-Za-z0-9_-])`, "gi"), `@${to}`);
+  const replacements = new Map((changes.replacements || []).map(({ from, to }) => [
+    normalizedFilmDirectorReferenceTag(from), "@" + String(to).replace(/^@+/, "")
+  ]));
+  const removed = new Set((changes.disconnectedTags || []).map(normalizedFilmDirectorReferenceTag));
+  return String(text || "").replace(/@([A-Za-z0-9][A-Za-z0-9_-]*)/g, (token, name) => {
+    const key = name.toLowerCase();
+    return replacements.get(key) || (removed.has(key) ? name : token);
   });
-  (Array.isArray(changes.disconnectedTags) ? changes.disconnectedTags : []).forEach((tag) => {
-    const plain = String(tag || "").replace(/^@+/, "");
-    if (!plain) return;
-    next = next.replace(new RegExp(`@${escapeFilmDirectorRegExp(plain)}(?![A-Za-z0-9_-])`, "gi"), plain);
-  });
-  return next;
 }
 
 export function filmDirectorShotListSourceSignature(data = {}) {
@@ -207,6 +207,9 @@ export function filmDirectorShotListDraftsForRequest(action = "", data = {}) {
   const shotList = String(data.shotList || "");
   const shotListNotes = String(data.shotListNotes || "");
   if (action !== "shotList") return { shotList, shotListNotes, fresh: false };
+  if (data.skillDirectorStaleStages?.preserveCoverage && !data.skillDirectorStaleStages?.overviewEdited && !data.skillDirectorForceFreshShotList) {
+    return { shotList, shotListNotes, fresh: false };
+  }
   const fresh = Boolean(data.skillDirectorForceFreshShotList || filmDirectorStageNeedsDraft("shotList", data));
   return fresh
     ? { shotList: "", shotListNotes: "", fresh: true }

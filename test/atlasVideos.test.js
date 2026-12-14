@@ -7,15 +7,15 @@ const image = "https://example.com/image.png";
 const end = "https://example.com/end.png";
 const video = "https://example.com/video.mp4";
 const audio = "https://example.com/audio.mp3";
-const names = ["Seedance 2.0", "Seedance 2.5", "MiniMax H3"];
+const names = ["Seedance 2.0", "Seedance 2.5"];
 const request = (overrides = {}) => buildAtlasVideoRequest({ model: "Seedance 2.0", prompt: "A camera moves through a room.", ...overrides });
 const copies = (url, count) => Array(count).fill(url);
 const rejects = (overrides, message) => assert.throws(() => request(overrides), (error) => error.status === 400 && message.test(error.message));
 
-test("Atlas recognizes only verified integration models, never substitutes v3 or other variants", () => {
+test("Atlas recognizes only verified integration models, never substitutes other variants", () => {
   for (const name of names) assert.equal(supportsAtlasVideoModel(name), true);
   assert.equal(supportsAtlasVideoModel(" seedance 2.5 "), true);
-  for (const name of [undefined, null, 3, {}, "", "Kling v3.0 Pro", "Kling 3.0", "Kling O3", "Seedance 2.0 Fast", "Seedance 2.5 Pro", "MiniMax Hailuo H3", "toString"]) {
+  for (const name of [undefined, null, 3, {}, "", "Unknown", "Seedance 2.0 Fast", "Seedance 2.5 Pro", "toString"]) {
     assert.equal(supportsAtlasVideoModel(name), false);
     rejects({ model: name }, /Unsupported Atlas video model/);
   }
@@ -97,46 +97,6 @@ test("Seedance caps references without truncating and permits audio-only only on
   assert.deepEqual(request({ model: "Seedance 2.5", audios: [audio], prompt: "[Audio1] drives the scene." }).reference_audios, [audio]);
 });
 
-test("MiniMax maps all route-specific fields and case-sensitive values", () => {
-  const text = request({ model: "MiniMax H3", duration: "4 seconds", resolution: "768p", aspectRatio: "21:9" });
-  assert.deepEqual(text, { model: "minimax/h3/text-to-video", prompt: "A camera moves through a room.", resolution: "768P", duration: 4, ratio: "21:9", prompt_expansion: false });
-  const frame = request({ model: "MiniMax H3", startImage: image, endImage: end });
-  assert.equal(frame.model, "minimax/h3/image-to-video");
-  assert.equal(frame.image, image);
-  assert.equal(frame.end_image, end);
-  assert.equal(frame.ratio, "adaptive");
-  assert.equal(frame.duration, 8);
-  const ref = request({ model: "MiniMax H3", images: [image, end], videos: [video], audios: [audio], aspectRatio: "16:9" });
-  assert.equal(ref.model, "minimax/h3/reference-to-video");
-  assert.deepEqual(ref.refers, [{ url: image, type: "image" }, { url: end, type: "image" }, { url: video, type: "video" }, { url: audio, type: "audio" }]);
-  assert.equal("generate_audio" in ref, false);
-  assert.equal("aspect_ratio" in ref, false);
-});
-
-test("MiniMax rejects disputed/unsupported settings and enforces per-kind plus combined counts", () => {
-  const model = "MiniMax H3";
-  for (const resolution of ["480P", "4K", "1080p"]) rejects({ model, resolution }, /480P|resolution/);
-  for (const duration of [3, 16, "Auto", -1]) rejects({ model, duration }, /duration/);
-  rejects({ model, aspectRatio: "Auto" }, /aspectRatio/);
-  rejects({ model, startImage: image, aspectRatio: "16:9" }, /aspectRatio/);
-  rejects({ model, audios: [audio] }, /require an image or video/);
-  rejects({ model, generateAudio: false }, /disable-audio/);
-  rejects({ model, images: copies(image, 10) }, /at most 9/);
-  rejects({ model, videos: copies(video, 4) }, /at most 3/);
-  rejects({ model, images: [image], audios: copies(audio, 4) }, /at most 3/);
-  rejects({ model, images: copies(image, 9), videos: copies(video, 3), audios: [audio] }, /12 reference/);
-  assert.equal(request({ model, images: copies(image, 9), videos: copies(video, 3) }).refers.length, 12);
-});
-
-test("Kling O3 is explicitly excluded until Director reference bindings can be verified", () => {
-  for (const model of ["Kling O3 Pro", "Kling O3 4K", " kling o3 pro "]) {
-    assert.equal(supportsAtlasVideoModel(model), false);
-    for (const refs of [{}, { startImage: image }, { startImage: image, endImage: end }, { images: [image] }, { videos: [video] }, { audios: [audio] }]) {
-      rejects({ model, ...refs }, /Kling O3 is excluded.*mention syntax.*elements\[\].*Kling v3 will not be substituted/);
-    }
-  }
-});
-
 test("all models reject conflicting frames/references and missing required prompts", () => {
   for (const model of names) {
     rejects({ model, endImage: end }, /requires startImage/);
@@ -175,7 +135,7 @@ test("Director final prompts pass through supported models while explicitly supp
   const result = request({ model, prompt, negativePrompt: undefined, cfgScale: undefined, multi_prompt: undefined });
   assert.equal(result.prompt, prompt);
   assert.equal("multi_prompt" in result, false);
-  for (const settings of [{ negativePrompt: "blur" }, { negative_prompt: "blur" }, { cfgScale: 0 }, { klingCfgScale: 0.5 }, { cfg_scale: 0.5 }, { multi_prompt: [] }, { multi_shot: true }, { elements: [] }]) {
+  for (const settings of [{ negativePrompt: "blur" }, { negative_prompt: "blur" }, { cfgScale: 0 }, { cfg_scale: 0.5 }, { multi_prompt: [] }, { multi_shot: true }, { elements: [] }]) {
     rejects({ model, ...settings }, new RegExp(`Unsupported Atlas video settings: ${Object.keys(settings)[0]}`));
   }
 });
@@ -196,62 +156,4 @@ test("builder is synchronous, JSON-serializable, deterministic, and does not mut
   result.reference_images.pop();
   assert.equal(images.length, 2);
   assert.equal(inputs.prompt, "[Image2] moves.");
-});
-
-test("Atlas Kling 4 recognition and text requests use the verified v4 contract", () => {
-  for (const model of ["Kling 4", " Kling 4.0 ", "Kling v4"]) {
-    assert.equal(supportsAtlasVideoModel(model), true);
-    assert.deepEqual(request({ model, prompt: "A crane turns toward the camera.", duration: "30 seconds", resolution: "720p", aspectRatio: "21:9" }), {
-      model: "kwaivgi/kling-v4.0/text-to-video", prompt: "A crane turns toward the camera.", duration: 30,
-      resolution: "720p", aspect_ratio: "21:9"
-    });
-  }
-  assert.equal(supportsAtlasVideoModel("Kling 4 Pro"), false);
-  assert.equal(supportsAtlasVideoModel("Kling 4K"), false);
-});
-
-test("Atlas Kling 4 frame and reference requests preserve inputs and choose exact endpoints", () => {
-  const frames = request({ model: "Kling 4", startImage: image, endImage: end });
-  assert.equal(frames.model, "kwaivgi/kling-v4.0/image-to-video");
-  assert.equal(frames.image, image);
-  assert.equal(frames.last_image, end);
-  assert.equal("ratio" in frames, false);
-  assert.equal("aspect_ratio" in frames, false);
-  const references = Object.freeze([image, end]);
-  const result = request({ model: "Kling 4", prompt: "@image_2 follows the camera in @video_1.", images: references, videos: [video], duration: 3 });
-  assert.equal(result.model, "kwaivgi/kling-v4.0/reference-to-video");
-  assert.deepEqual(result.reference_images, references);
-  assert.deepEqual(result.reference_videos, [video]);
-  assert.equal(result.prompt, "@image_2 follows the camera in @video_1.");
-  assert.equal(result.duration, 3);
-  assert.equal(result.resolution, "1080p");
-  assert.equal("ratio" in result, false);
-  assert.equal("generate_audio" in result, false);
-  assert.deepEqual(references, [image, end]);
-  assert.equal(request({ model: "Kling 4", startImage: "/uploads/source.png" }).image, "/uploads/source.png");
-});
-
-test("Atlas Kling 4 rejects unsupported settings and malformed media before submission", () => {
-  const model = "Kling 4";
-  for (const duration of [2, 31, 5.5, "Auto"]) rejects({ model, duration }, /duration/);
-  for (const resolution of ["4k", "1080p-esr", "480p"]) rejects({ model, resolution }, /resolution|720p|1080p/);
-  rejects({ model, images: copies(image, 11) }, /at most 10/);
-  rejects({ model, videos: copies(video, 6) }, /at most 5/);
-  rejects({ model, audios: [audio] }, /audio/i);
-  rejects({ model, seed: 42 }, /does not document a seed/);
-  rejects({ model, seedanceDraft: true }, /Draft mode requires/);
-  rejects({ model, seedanceTask: "edit" }, /requires Seedance 2.5/);
-  rejects({ model, multi_prompt: [] }, /Unsupported Atlas video settings/);
-  rejects({ model, images: ["file:///tmp/source.png"] }, /URL/);
-  rejects({ model, startImage: "https://user:secret@example.com/source.png" }, /URL/);
-});
-
-test("Atlas Kling 4 prices remain unknown without a verified quoting contract", async () => {
-  let calls = 0;
-  const pricing = new ProviderPricing({ pricing: {}, getKey: () => "unused-test-key", fetchImpl: async () => { calls += 1; throw new Error("Must not request unverified quotes"); } });
-  for (const fields of [{}, { startImage: image }, { images: [image], videos: [video] }]) {
-    const input = request({ model: "Kling 4", ...fields });
-    assert.equal(await pricing.atlasInput(input, "unused-test-key"), null);
-  }
-  assert.equal(calls, 0);
 });

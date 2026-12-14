@@ -127,8 +127,8 @@ test("inspection storage rejects missing evidence, removed assets and empty find
   job.snapshot.nodes = []; assert.deepEqual(await currentMyNewtInspections(job, { version: async () => "v1" }), []);
 });
 
-test("unpriced generation permission is opt-in, cannot be model-edited, and does not enable media or auto approvals", () => {
-  assert.equal(myNewtDefaults.allowUnpricedGenerations, false);
+test("unpriced generation starts on for new nodes, cannot be model-edited, and does not enable media or auto approvals", () => {
+  assert.equal(myNewtDefaults.allowUnpricedGenerations, true);
   for (const value of [undefined, false, "true", 1]) assert.equal(myNewtSettings({ allowUnpricedGenerations: value }).allowUnpricedGenerations, false);
   const allowed = myNewtSettings({ allowUnpricedGenerations: true });
   assert.equal(allowed.allowUnpricedGenerations, true); assert.equal(allowed.autoReview, false);
@@ -166,6 +166,7 @@ test("reported cost for an initially unpriced run counts toward the budget", asy
   const f = await unpricedFixture(t, {}, async () => ({ status: 200, data: { cost: { amountUsd: 2.75 } } }));
   const before = f.job.spent; await f.request();
   assert.equal(f.job.spent - before, 2.75); assert.equal(f.service.public(f.job).unpricedCount, 0);
+  assert.equal(f.service.public(f.job).budgetUsage.video.spent, 2.75);
 });
 
 test("unpriced permission never bypasses paid-run approval, media permission, known budget, or uncertain submission", async t => {

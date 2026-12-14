@@ -1,3 +1,42 @@
+import { fullResolutionImageUrl } from "./mediaAssets.js";
+
+// Compare by displayed file, not sourceUrl: the original and a local edit can share their lineage.
+export function previewComparison(sources, layoutItems, currentItem, [leftUrl, rightUrl] = []) {
+  const images = new Map();
+  const preferred = [];
+  function add(item) {
+    if (item?.type !== "image") return;
+    const url = fullResolutionImageUrl(item);
+    if (!url || images.has(url)) return;
+    const label = item.comparisonLabel || item.label || item.fileName || "Image";
+    images.set(url, { ...item, url, label: `${images.size + 1}. ${label}` });
+  }
+
+  for (const source of sources) {
+    const items = Array.isArray(source.editorStills) ? source.editorStills : source.items;
+    for (const item of items) {
+      add(item);
+      if (Array.isArray(item.layoutItems)) item.layoutItems.forEach(add);
+    }
+    const selected = items.find(item => item.type === "image" && item.sourceSelectedResult) || items.find(item => item.type === "image");
+    const image = images.get(fullResolutionImageUrl(selected));
+    if (image) preferred.push(image);
+  }
+  layoutItems.forEach(add);
+
+  const choices = [...images.values()];
+  if (choices.length < 2) return { choices };
+  const left = images.get(leftUrl);
+  const right = images.get(rightUrl);
+  const current = images.get(fullResolutionImageUrl(currentItem)) || preferred.at(-1) || choices[1];
+  const other = image => preferred.find(item => item !== image)
+    || choices[choices.indexOf(image) - 1]
+    || choices.find(item => item !== image);
+  if (left) return { choices, left, right: right && right !== left ? right : other(left) };
+  const second = right || current;
+  return { choices, left: other(second), right: second };
+}
+
 export function containedMediaSize({
   naturalWidth = 0,
   naturalHeight = 0,
@@ -21,6 +60,10 @@ export function containedMediaSize({
 
 function clamp(value, minimum, maximum) {
   return Math.min(maximum, Math.max(minimum, value));
+}
+
+export function comparisonPercent(clientX, bounds, offset = 0) {
+  return clamp((clientX - offset - bounds.left) / Math.max(1, bounds.width) * 100, 0, 100);
 }
 
 export function clampImagePreviewViewport(view, image, stage) {

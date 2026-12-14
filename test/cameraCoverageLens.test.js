@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { coverageLensOptions, coverageLensLabel, coverageLensSettings, coverageLensPrompt, cameraCoverageRefinePrompt, cameraCoverageFreezePrompt,
+import { coverageLensOptions, coverageLensLabel, coverageLensSettings, coverageLensPrompt, cameraCoverageRefinePrompt,
   cameraCoverageDefaults, normalizeCameraCoverageData, coverageOutputPatch, applyCoverageVersion, selectCoverageVersion, isCoverageImageJob,
   coverageLensSource, coverageRefineRatio } from "../src/cameraCoverage.js";
 import { resetCopiedNodeRuntime, clearStaleRunningState, remapImportedGraph } from "../src/workflowState.js";
@@ -125,7 +125,6 @@ test("lens prompts distinguish fixed-camera FOV from subject-matched dolly witho
   }
   for (const args of [["original", "camera"], ["18mm", "camera"], [18, "invalid"], [900, "subject"]]) assert.throws(() => coverageLensPrompt(...args));
   assert.match(cameraCoverageRefinePrompt, /Preserve the exact camera viewpoint, perspective, lens distortion, framing, crop and aspect ratio/);
-  assert.match(cameraCoverageFreezePrompt, /Keep focal length unchanged/);
 });
 
 test("8mm Fisheye keeps an explicit label and survives saved per-shot settings", () => {

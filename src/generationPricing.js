@@ -1,7 +1,5 @@
-import { estimateKreaImageCost, estimateKreaKlingCost, estimateKreaMiniMaxH3Cost, kreaEndpointForModel } from "./kreaApi.js";
+import { estimateKreaImageCost, kreaEndpointForModel } from "./kreaApi.js";
 import { estimateKreaSeedanceCost } from "./kreaSeedance.js";
-import { estimateMiniMaxH3FalCost } from "./minimaxH3.js";
-import { estimateKling4Cost, isKling4Model } from "./kling4.js";
 import { estimateHappyWanCost, isHappyWanModel } from "./happyWan.js";
 import { estimateOpenAiImage2Cost } from "./openAiImage2.js";
 import { isOpenAiImage26Model } from "./openAiImage26.js";
@@ -14,11 +12,6 @@ import { generationQuoteSettings, priceState } from "./pricingTrust.js";
 
 const falImageRates = Object.freeze({
   "Nano Banana Pro": Object.freeze({ "1K": 0.15, "2K": 0.15, "4K": 0.3 })
-});
-
-const falKlingRates = Object.freeze({
-  pro: Object.freeze({ silent: 0.112, audio: 0.14 }),
-  "4k": Object.freeze({ silent: 0.42, audio: 0.42 })
 });
 
 const seedance20Rates = Object.freeze({
@@ -117,7 +110,6 @@ export function estimateVideoRunCost({
   if (seedanceTask === "edit" || seedanceDraft) return null;
   const quote = getGenerationQuote({ kind: "video", model, duration, resolution, aspectRatio, generateAudio, hasVideoReference, referenceImageCount, startFrameCount, endFrameCount, audioReferenceCount, batchCount, provider });
   if (quote) return quote.amountUsd;
-  if (isKling4Model(model)) return totalEstimate(estimateKling4Cost({ provider, duration, resolution, hasVideoReference }).amountUsd, batchCount);
   if (isHappyWanModel(model)) return totalEstimate(estimateHappyWanCost({ model, provider, duration, resolution, hasVideoReference }).amountUsd, batchCount);
   if (provider === "atlas") return totalEstimate(estimateAtlasVideoCost({ model, duration, resolution, aspectRatio, generateAudio, hasVideoReference, referenceImageCount, startFrameCount, ...(audioReferenceCount ? { refers: true } : {}) }).amountUsd, batchCount);
   const normalizedProvider = provider === "krea" ? "krea" : "fal";
@@ -132,15 +124,6 @@ export function estimateVideoRunCost({
     unitCost = normalizedProvider === "krea"
       ? estimateKreaSeedanceCost({ modelName: model, durationSeconds: seconds, resolution: normalizedVideoResolution(resolution), hasVideoReference }).amountUsd
       : estimateSeedance25FalCost({ duration: seconds, resolution, hasVideoReference }).amountUsd;
-  } else if (model === "Kling O3 Pro" || model === "Kling O3 4K") {
-    const mode = model === "Kling O3 4K" ? "4k" : "pro";
-    unitCost = normalizedProvider === "krea"
-      ? estimateKreaKlingCost({ durationSeconds: seconds, generateAudio, mode }).amountUsd
-      : seconds * falKlingRates[mode][generateAudio ? "audio" : "silent"];
-  } else if (model === "MiniMax H3") {
-    unitCost = normalizedProvider === "krea"
-      ? estimateKreaMiniMaxH3Cost({ durationSeconds: seconds, referenceImageCount }).amountUsd
-      : estimateMiniMaxH3FalCost({ duration: seconds, resolution, referenceImageCount }).amountUsd;
   }
 
   return totalEstimate(unitCost, batchCount);
@@ -169,10 +152,6 @@ export function generationEstimate(raw) {
   if (cached) return cached;
   if (options.kind === "video" && isHappyWanModel(options.model)) {
     const cost = estimateHappyWanCost(options);
-    return { ...cost, amountUsd: totalEstimate(cost.amountUsd, options.batchCount) };
-  }
-  if (options.kind === "video" && isKling4Model(options.model)) {
-    const cost = estimateKling4Cost(options);
     return { ...cost, amountUsd: totalEstimate(cost.amountUsd, options.batchCount) };
   }
   const amountUsd = (options.kind === "video" ? estimateVideoRunCost : estimateImageRunCost)(options);

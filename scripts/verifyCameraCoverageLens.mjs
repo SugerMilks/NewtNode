@@ -30,7 +30,7 @@ export async function verifyCameraCoverageLens(page, screenshots) {
   assert.equal(base.kind, "refine");
   await change.dblclick();
   assert.equal((await calls()).refine, 2, "double-click starts one lens edit after the initial refinement");
-  assert.equal((await calls()).start, 0, "lens editing never calls H3 or the upscale API");
+  assert.equal((await calls()).start, 0, "lens editing never calls the upscale API");
   const firstJob = (await state()).coverageShotJobs[0], firstRequest = (await requests()).at(-1);
   assert.equal(firstJob.kind, "lens"); assert.equal(firstJob.lens.targetMm, 18);
   assert.equal(firstRequest.prompt, coverageLensPrompt("18", "camera"));

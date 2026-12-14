@@ -13,7 +13,7 @@ const imageModels = {
   "OpenAI Image 2.6 Sunburst": "openai/gpt-image-2.6-sunburst",
   "OpenAI Image 2.6 Flare": "openai/gpt-image-2.6-flare"
 };
-const videoModels = { "Seedance 2.0": "bytedance/seedance-2.0", "Seedance 2.5": "bytedance/seedance-2.5", "MiniMax H3": "minimax/h3" };
+const videoModels = { "Seedance 2.0": "bytedance/seedance-2.0", "Seedance 2.5": "bytedance/seedance-2.5" };
 const routeAliases = { t2i: "text-to-image", i2i: "edit", t2v: "text-to-video", i2v: "image-to-video", r2v: "reference-to-video" };
 
 // Published standard-column estimates, not fixed quotes or final token charges.
@@ -35,9 +35,6 @@ export const atlasPricingSpecs = Object.fromEntries([
     `google/nano-banana-pro/${route}`,
     { kind: "image", resolutions: { "1k": 0.14, "4k": 0.24 }, imageSearch: false, maxReferences: 10 }
   ]),
-  ...["text-to-video", "image-to-video", "reference-to-video"].map((route) => [
-    `minimax/h3/${route}`, { kind: "video", resolutions: { "768p": 0.08, "2k": 0.13 }, reference: route === "reference-to-video" }
-  ])
 ]);
 
 export const atlasPricingEndpoints = [
@@ -50,43 +47,19 @@ export const atlasPricingEndpoints = [
 export function atlasPriceRows(endpoint) {
   const spec = atlasPricingSpecs[endpoint];
   if (!spec) return [];
-  if (spec.kind === "image") return Object.entries(spec.resolutions).flatMap(([resolution, amount]) =>
+  return Object.entries(spec.resolutions).flatMap(([resolution, amount]) =>
     [false, true].flatMap((web) => (spec.imageSearch ? [false, true] : [false]).map((search) => ({
       row_id: `resolution-${resolution}${web ? "-enable_web_search" : ""}${search ? "-enable_image_search" : ""}-total`,
       billing_unit: "/pic", price_role: web || search ? "total" : "base", estimated: false, requires_quote: true,
       official_price: String(round(amount + (web ? 0.014 : 0) + (search ? 0.014 : 0))),
       quote_defaults: { resolution, num_images: 1, enable_web_search: web, ...(spec.imageSearch ? { enable_image_search: search } : {}) }
     }))));
-  const defaults = { duration: 5, prompt_expansion: false, resolution: "768p" };
-  return [
-    ...Object.entries(spec.resolutions).map(([resolution, amount]) => ({ row_id: resolution, billing_unit: "/s", price_role: "base",
-      official_price: String(amount), quote_defaults: { ...defaults, resolution } })),
-    ...(spec.reference ? [
-      ...Object.entries(spec.resolutions).map(([resolution, amount]) => ({ row_id: `${resolution}-reference-video`, billing_unit: "/s", price_role: "addon",
-        official_price: String(amount), quote_defaults: { ...defaults, resolution } })),
-      { row_id: "reference-image-after-five", billing_unit: "/image", price_role: "addon", official_price: "0.04", quote_defaults: defaults }
-    ] : []),
-    { row_id: "prompt-expansion", billing_unit: "/request", price_role: "addon", official_price: "0.117", quote_defaults: { ...defaults, prompt_expansion: true } }
-  ].map((row) => ({ ...row, estimated: false, requires_quote: true }));
 }
 
 export function atlasPricingEntry(endpoint, rows = atlasPriceRows(endpoint)) {
   const spec = atlasPricingSpecs[endpoint];
   if (!spec) return null;
-  const points = [];
-  if (spec.kind === "image") {
-    for (const row of rows) points.push({ amount: Number(row.official_price), dimensions: row.quote_defaults });
-  } else {
-    const rate = (id) => Number(rows.find((row) => row.row_id === id)?.official_price);
-    // Materialize exact request totals so per-request add-ons are never multiplied by duration.
-    for (const resolution of Object.keys(spec.resolutions)) for (let duration = 4; duration <= 15; duration++) {
-      for (const promptExpansion of [false, true]) for (let references = spec.reference ? 1 : 0; references <= (spec.reference ? 16 : 0); references++) {
-        points.push({ amount: round(rate(resolution) * duration + (promptExpansion ? rate("prompt-expansion") : 0)
-          + (spec.reference ? Math.max(0, references - 5) * rate("reference-image-after-five") : 0)),
-        dimensions: { resolution, duration, promptExpansion, ...(spec.reference ? { referenceImageCount: references } : {}) } });
-      }
-    }
-  }
+  const points = rows.map(row => ({ amount: Number(row.official_price), dimensions: row.quote_defaults }));
   return { currency: "USD", unit: "request", source: ATLAS_PRICING_URL, priceKind: "standard", rulesVersion: ATLAS_RULES_VERSION, points };
 }
 
@@ -154,19 +127,7 @@ export function estimateAtlasVideoCost(options = {}) {
   const endpoint = endpointFor(options, videoModels, startFrames === 1 ? "image-to-video"
     : hasVideo || references > 1 ? "reference-to-video" : references === 1 ? "image-to-video" : "text-to-video");
   if (atlasSeedanceEstimateEndpoints.includes(endpoint)) return seedanceEstimate(endpoint, options, references, startFrames, hasVideo);
-  const spec = atlasPricingSpecs[endpoint];
-  if (spec?.kind !== "video") return result(endpoint, "Atlas video tokens and runtime billing are not a verified fixed request price; cost is unknown.");
-  const text = String(options.durationSeconds ?? options.duration ?? "");
-  const duration = /^(?:[4-9]|1[0-5])(?: seconds?)?$/.test(text) ? Number(text.split(" ")[0]) : NaN;
-  const promptExpansion = flag(options.promptExpansion ?? options.prompt_expansion ?? false);
-  const resolution = String(options.resolution ?? "").toLowerCase();
-  if (!Number.isFinite(duration) || !Number.isFinite(references) || promptExpansion === null || hasVideo !== false
-    || !Number.isFinite(startFrames) || startFrames > 1 || (startFrames && !endpoint.endsWith("/image-to-video"))
-    || conflicting(options, [["promptExpansion", "prompt_expansion"]])
-    || (options.referenceVideoDuration ?? 0) !== 0 || options.refers != null || options.video_urls?.length
-    || (spec.reference ? references < 1 || references > 16 : endpoint.endsWith("/text-to-video") ? references !== 0 : references > 2))
-    return result(endpoint, "Atlas video duration or reference billing is outside the verified contract; reference-video cost needs a runtime quote.");
-  return quoteCost(endpoint, { resolution, duration, promptExpansion, ...(spec.reference ? { referenceImageCount: references } : {}) }, options.snapshot);
+  return result(endpoint, "Atlas video tokens and runtime billing are not a verified fixed request price; cost is unknown.");
 }
 
 function seedanceEstimate(endpoint, options, references, startFrames, hasVideo) {

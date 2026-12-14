@@ -9,7 +9,7 @@ export const learningTopic = type => ({ imageModel: "image", videoModel: "video"
 const extraFields = {
   explore: ["prompt", "styleFamily", "gradePreset", "directionCount", "model", "quality", "creativeTask", "creativeRange", "exploreMode", "referenceInfluence"],
   vector: ["prompt", "designPreset", "lettering", "palette", "quality", "aspectRatio", "vectorMode"],
-  cameraCoverage: ["model", "coveragePreset", "coveragePathMode", "coverageAutoRefine", "coverageProtectFraming", "coverageFramingRoom"],
+  cameraCoverage: ["model", "coverageAutoRefine"],
   audioModel: ["prompt", "model"],
 };
 

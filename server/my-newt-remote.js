@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { readJsonFile, writeJsonAtomic } from "./json-store.js";
+import { myNewtTaskBudgets } from "../src/myNewt/contract.js";
 
 const secret = () => randomBytes(32).toString("base64url");
 const hash = (value) => createHash("sha256").update(String(value || "")).digest("hex");
@@ -12,6 +13,7 @@ const onlineMs = 15000;
 const sessionMs = 30 * 24 * 60 * 60 * 1000;
 const mediaPattern = /^\/(?:uploads|outputs|workflow-assets)\/[^?#]+\.(?:png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|ogg)$/i;
 const actions = new Set(["start", "continue", "note", "approve-plan", "approve", "resume", "pause", "stop"]);
+const sameBudget = (command, room) => command.budget === room.budget && JSON.stringify(command.taskBudgets) === JSON.stringify(room.taskBudgets);
 
 export function remoteControlVersion(job) {
   if (job.controlVersion) return job.controlVersion;
@@ -62,8 +64,8 @@ function remoteJob(job, room) {
 }
 
 export class MyNewtRemote {
-  constructor({ getJob, resolveAsset, distDirectory, trustPath, port = 3337, now = Date.now }) {
-    Object.assign(this, { getJob, resolveAsset, distDirectory, trustPath, port, now });
+  constructor({ getJob, getProjectUsage, resolveAsset, distDirectory, trustPath, port = 3337, now = Date.now }) {
+    Object.assign(this, { getJob, getProjectUsage, resolveAsset, distDirectory, trustPath, port, now });
     this.room = null; this.server = null; this.starting = null;
     this.trust = { enabled: false, origin: "", devices: [] };
     this.sessions = new Map(); this.writes = Promise.resolve();
@@ -176,6 +178,7 @@ export class MyNewtRemote {
     if (body.projectId !== room.projectId || body.nodeId !== room.nodeId) { this.detach(); throw fail("The home project changed. Reconnect to the current project.", 409); }
     room.seenAt = this.now(); room.projectName = text(body.projectName, 200);
     room.jobId = text(body.jobId, 200); room.budget = Number(body.budget) || 0;
+    room.taskBudgets = body.taskBudgets ? myNewtTaskBudgets(body.taskBudgets) : undefined;
     const receipt = body.receipt;
     if (receipt) {
       const command = room.commands.get(receipt.id);
@@ -186,7 +189,7 @@ export class MyNewtRemote {
     for (const command of room.commands.values()) {
       if (command.status === "delivered" && this.now() - command.deliveredAt > 30000) { command.status = "uncertain"; command.message = "Home acknowledgement was lost. Check task progress before sending another command; this command will not be replayed."; }
       if (command.status !== "queued") continue;
-      if (command.connectionId !== room.id || this.now() - command.at > onlineMs || command.budget !== room.budget || command.jobId !== (job?.id || "") || command.version !== (job ? remoteControlVersion(job) : "")) {
+      if (command.connectionId !== room.id || this.now() - command.at > onlineMs || !sameBudget(command, room) || command.jobId !== (job?.id || "") || command.version !== (job ? remoteControlVersion(job) : "")) {
         command.status = "cancelled"; command.message = "The task changed or this command expired. Review the latest state."; continue;
       }
       if (body.busy) continue;
@@ -249,6 +252,7 @@ export class MyNewtRemote {
       const job = confirmed ? this.currentJob(room) : null;
       res.json({ connectionId: room?.id || "", requiresConfirmation: !!room && !confirmed,
         projectName: room?.projectName || "", online: !!room && this.now() - room.seenAt < onlineMs, budget: room?.budget || 0,
+        taskBudgets: confirmed ? room.taskBudgets : undefined, projectUsage: confirmed ? this.getProjectUsage?.(room.projectId) : undefined,
         csrf: session.csrf, deviceName: session.name, job: confirmed ? remoteJob(job, room) : null,
         commands: confirmed ? [...room.commands.values()].filter((item) => item.deviceId === session.id).slice(-10).map(({ id, action, status, message }) => ({ id, action, status, message })) : [] });
     }));
@@ -271,14 +275,14 @@ export class MyNewtRemote {
         return res.json({ id: previous.id, status: previous.status });
       }
       if (this.now() - room.seenAt >= onlineMs) throw fail("The home editor is offline. Nothing was queued.", 409);
-      if (body.budget !== room.budget) throw fail("The task budget changed. Review it before sending this command.", 409);
+      if (!sameBudget(body, room)) throw fail("The task budget changed. Review it before sending this command.", 409);
       if ([...room.commands.values()].some((item) => ["queued", "delivered"].includes(item.status))) throw fail("Wait for the home editor to acknowledge the previous command.", 409);
       if (room.commands.size >= 500) throw fail("This remote session reached its command limit. Disable and pair again at home.");
       const job = this.currentJob(room);
       if (body.jobId !== (job?.id || "") || body.version !== (job ? remoteControlVersion(job) : "")) throw fail("The task changed. Review the latest state before sending this command.", 409);
       if (typeof body.note !== "string" || body.note.length > 16000) throw fail("Direction must be 16,000 characters or fewer.");
       validateRemoteAction(body.action, body.note, job);
-      const command = { id: body.id, connectionId: room.id, deviceId: session.id, action: body.action, note: body.note, jobId: body.jobId, version: body.version, budget: room.budget, at: this.now(), status: "queued", message: "Waiting for the home editor." };
+      const command = { id: body.id, connectionId: room.id, deviceId: session.id, action: body.action, note: body.note, jobId: body.jobId, version: body.version, budget: room.budget, taskBudgets: room.taskBudgets, at: this.now(), status: "queued", message: "Waiting for the home editor." };
       room.commands.set(command.id, command);
       res.json({ id: command.id, status: command.status });
     }));

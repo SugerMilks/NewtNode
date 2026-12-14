@@ -6,6 +6,7 @@ import os from "node:os";
 import sharp from "sharp";
 import { initializeCanvas, readPsd } from "ag-psd";
 import { normalizeRasterAdjustments, rasterSourceAppearance, sameRasterAdjustments, toggleRasterInvert, adjustedRasterSvg, applyRasterNoise } from "../src/rasterLayerAdjustments.js";
+import { curveLookup, defaultCurvePoints } from "../src/imageAdjustments.js";
 import { fetchJsonApi, nodeApi } from "../src/api/newtApi.js";
 import { validateLayerDocument, validateLayersRequest } from "../src/imageLayers.js";
 import { sameRasterLayers, duplicateRasterSelection } from "../src/rasterLayerSelection.js";
@@ -19,7 +20,13 @@ import { renderLayersPsd } from "../server/image-layers-psd.js";
 
 const layer = { id: "subject", name: "Subject", url: "/uploads/source.png", x: 0, y: 0, width: 64, height: 64, opacity: 1, visible: true, locked: false };
 const document = { id: "test", width: 64, height: 64, layers: [layer] };
-const settings = { blur: 2, sharpen: 35, noise: 25, warmth: 20, hue: 70, saturation: -30, contrast: 20, levels: 15, brightness: 10, invert: true };
+const curves = {
+  rgb: [{ x: 0, y: 100 }, { x: 40, y: 32, inHandle: { x: -15, y: 13 }, outHandle: { x: 23, y: -10 } }, { x: 100, y: 0 }],
+  red: [{ x: 0, y: 100 }, { x: 65, y: 65 }, { x: 100, y: 0 }],
+  green: [{ x: 0, y: 85 }, { x: 100, y: 0 }],
+  blue: [{ x: 0, y: 100 }, { x: 100, y: 25 }]
+};
+const settings = { blur: 2, sharpen: 35, noise: 25, warmth: 20, hue: 70, saturation: -30, contrast: 20, levels: 15, brightness: 10, invert: true, curves };
 const pixels = buffer => sharp(buffer).ensureAlpha().raw().toBuffer();
 
 test("Layer adjustments validate bounded numeric values and normalize neutral legacy documents", () => {
@@ -33,6 +40,31 @@ test("Layer adjustments validate bounded numeric values and normalize neutral le
   assert.equal(sameRasterAdjustments(undefined, { invert: false }), true);
   assert.throws(() => rasterSourceAppearance({ width: 1e8, height: 1, adjustments: settings }));
   assert.throws(() => validateLayersRequest({ sourceUrl: layer.url, sourceAppearance: rasterSourceAppearance({ ...layer, adjustments: settings }) }), /selected layer/);
+});
+
+test("Curves validate channel data and preserve neutral, handle-only and legacy adjustments", () => {
+  assert.deepEqual(normalizeRasterAdjustments({ curves: { rgb: defaultCurvePoints } }), {});
+  const endpoints = [{ x: 0, y: 100, outHandle: { x: 40, y: -5 } }, { x: 100, y: 0 }];
+  assert.deepEqual(normalizeRasterAdjustments({ curves: { green: endpoints } }), { curves: { green: endpoints } });
+  const bad = [null, [], { alpha: endpoints }, { red: {} }, { red: endpoints.slice(1) },
+    { red: [endpoints[0], ...Array(6).fill({ x: 25, y: 25 }), endpoints[1]] },
+    { rgb: [endpoints[0], { x: 30, y: NaN }, endpoints[1]] },
+    { blue: [endpoints[0], { x: 50, y: 10, inHandle: { x: -101, y: 0 } }, endpoints[1]] }];
+  for (const curves of bad) assert.throws(() => normalizeRasterAdjustments({ curves }), /adjustments/);
+});
+
+test("master RGB maps first, each channel remaps only its own values, and alpha is untouched", async () => {
+  const input = Buffer.from([100, 125, 168, 255, 134, 115, 53, 128, 83, 89, 14, 0]);
+  const source = await raster(await sharp(input, { raw: { width: 3, height: 1, channels: 4 } }).png().toBuffer());
+  for (const set of [curves, { red: curves.red }, { green: curves.green }, { blue: curves.blue }, { rgb: curves.rgb }]) {
+    const out = await pixels((await applyLayerAdjustments(source, { ...layer, adjustments: { curves: set } })).buffer);
+    const master = curveLookup(set.rgb);
+    for (const [i, channel] of ["red", "green", "blue"].entries()) {
+      const expected = curveLookup(set[channel])[master[input[i]]];
+      assert.ok(Math.abs(out[i] - expected) <= 1, channel + ": " + out[i] + " vs " + expected);
+    }
+    assert.deepEqual([out[3], out[7], out[11]], [255, 128, 0]);
+  }
 });
 
 test("Invert toggles without changing source, placement, mask, text or other adjustments", () => {
@@ -79,14 +111,15 @@ test("Adjustment metadata survives validation, duplication and document Undo/Red
   assert.deepEqual(history.undo().layers, [layer]); assert.deepEqual(history.undo(true).layers, [edited]);
 });
 
-test("Detail filters require backend support before save, PSD, separation, analysis, move or AI edit", async t => {
+test("Curve and detail filters require backend support before save, PSD, separation, analysis, move or AI edit", async t => {
   const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ routes: { imageLayers: true, imageLayersPsd: true, imageLayerAdjustments: true, imageObjectSelection: true, imageObjectMove: true, imageEditingLayers: true } }));
-  for (const adjustments of [{ sharpen: 20 }, { noise: 30 }, { warmth: -40 }]) {
+  for (const adjustments of [{ sharpen: 20 }, { noise: 30 }, { warmth: -40 }, { curves }]) {
+    const missing = adjustments.curves ? /Curves/ : /Sharpen, Noise and Warm\/Cool/;
     const appearance = rasterSourceAppearance({ ...layer, adjustments });
     for (const [route, body] of [["image-layers-save", { document: { ...document, layers: [{ ...layer, adjustments }] } }], ["image-layers-psd", { document: { ...document, layers: [{ ...layer, adjustments }] } }], ["image-layers", { sourceAppearance: appearance }], ["object-selection", { sourceAppearance: appearance }], ["object-move", { sourceAppearance: appearance }]])
-      await assert.rejects(fetchJsonApi(`/api/node/${route}`, { method: "POST", body: JSON.stringify(body) }), error => error.noSubmission && /Sharpen, Noise and Warm\/Cool/.test(error.message));
+      await assert.rejects(fetchJsonApi(`/api/node/${route}`, { method: "POST", body: JSON.stringify(body) }), error => error.noSubmission && missing.test(error.message));
     const form = new FormData(); form.set("preserveAlpha", "true"); form.set("model", "ideogram"); form.set("sourceAppearance", JSON.stringify(appearance));
-    await assert.rejects(nodeApi.editImage(form), error => error.noSubmission && /Sharpen, Noise and Warm\/Cool/.test(error.message));
+    await assert.rejects(nodeApi.editImage(form), error => error.noSubmission && missing.test(error.message));
   }
   assert.equal(mock.mock.calls.filter(call => call.arguments[1]?.method === "POST").length, 0);
 });

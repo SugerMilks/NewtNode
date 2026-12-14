@@ -18,7 +18,7 @@ export function buildProjectOutputItems({
   nodes.forEach((node) => {
     const type = getNodeResultMediaType?.(node) || "";
     if (!type) return;
-    [...normalizedResultItems(node.data.resultItems, node.data.resultUrl, type), ...(node.type === "editor" ? node.data.editorStills || [] : [])]
+    [...normalizedResultItems(node.data.resultItems, node.data.resultUrl, type), ...(node.type === "editor" ? node.data.editorStills || [] : []), ...(node.data.pinnedOutput?.url ? [node.data.pinnedOutput] : [])]
       .filter((item) => (includeInputs ? isLocalDraggableMediaUrl : isLocalOutputUrl)(item.url))
       .forEach((item, index) => {
         addProjectOutput(outputMap, {
@@ -75,7 +75,7 @@ function addProjectOutput(outputMap, item) {
   outputMap.set(item.url, item);
 }
 
-function historyProjectMatches(item, projectId, projectName) {
+export function historyProjectMatches(item, projectId, projectName) {
   const project = item?.project || {};
   const cleanProjectId = String(projectId || "").trim();
   const cleanProjectName = String(projectName || "").trim();
@@ -86,7 +86,7 @@ function historyProjectMatches(item, projectId, projectName) {
   return false;
 }
 
-function historyOutputUrls(item) {
+export function historyOutputUrls(item) {
   const urls = [];
   if (Array.isArray(item.localModels)) urls.push(...item.localModels);
   if (item.localModel) urls.push(item.localModel);

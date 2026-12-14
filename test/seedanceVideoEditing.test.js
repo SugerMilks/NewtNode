@@ -87,7 +87,7 @@ test("edit cost stays unknown and cannot reuse regular-generation quote or outpu
 });
 
 const source = readFileSync(new URL("../server/index.js", import.meta.url), "utf8");
-const routeCode = source.slice(source.indexOf('app.post("/api/node/generate-video"'), source.indexOf("\nasync function runKlingO3Video"));
+const routeCode = source.slice(source.indexOf('app.post("/api/node/generate-video"'), source.indexOf("\nasync function runHappyWanVideo"));
 const referenceCode = source.slice(source.indexOf("function normalizeReferenceNames("), source.indexOf("function cleanImagePromptLabel("));
 const refs = new Function("uniqueReferenceName", `${referenceCode}; return { normalizeReferenceNames, rewriteSeedanceReferenceMentions };`)((name, used) => { assert.equal(used.has(name), false); used.add(name); return name; });
 

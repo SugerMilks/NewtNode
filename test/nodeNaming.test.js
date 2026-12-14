@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
 import { nodeTypeDefinitions, copiedNodeTitle } from "../src/nodeRegistry.js";
 import { normalizeEditorTimeline } from "../src/editorTimeline.js";
-import { cloneNode, cloneEdge, createNodeId, resetCopiedNodeRuntime } from "../src/workflowState.js";
+import { remapGroupPorts } from "../src/canvasGroups.js";
+import { cloneGroup, cloneNode, cloneEdge, createNodeId, resetCopiedNodeRuntime } from "../src/workflowState.js";
 
 const source = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
 const compiled = buildSync({ stdin: { contents: `${source}\nexport { createDefaultNodeData, normalizeEditorGraph };`,
@@ -65,7 +66,11 @@ test("actual clipboard copy/paste keeps clean titles, distinct IDs, wires, media
   const originalEdges = [{ id: "wire", from: { nodeId: "source", port: "promptOut" }, to: { nodeId: "model", port: "promptIn" } }];
   const before = structuredClone(originals), clipboardRef = { current: null };
   let nodes = originals, edges = originalEdges, selected = [], undo = 0;
-  const deps = { nodes, edges, selectedNodeIds: originals.map(node => node.id), clipboardRef, activeCanvasId: "one",
+  const originalGroup = { id: "group", x: 0, y: 0, nodeIds: originals.map(n => n.id),
+    collapsed: true, locked: true, exposedPorts: [{ nodeId: "model", port: "imageOut", side: "output" }] };
+  let groups = [originalGroup];
+  const deps = { nodes, edges, cloneGroup, remapGroupPorts, getSelectedGroupsForNodeIds: () => [originalGroup],
+    setGroups: update => { groups = update(groups); }, selectedNodeIds: originals.map(node => node.id), clipboardRef, activeCanvasId: "one",
     cloneNode, cloneEdge, createNodeId, resetCopiedNodeRuntime, copiedNodeTitle, normalizeEditorGraph,
     pushUndoSnapshot: () => { undo++; }, setSaveStatus() {}, setSelectedEdgeId() {},
     setSelectedNodeIds: ids => { selected = ids; }, setNodes: update => { nodes = update(nodes); }, setEdges: update => { edges = update(edges); } };
@@ -79,6 +84,11 @@ test("actual clipboard copy/paste keeps clean titles, distinct IDs, wires, media
     assert.equal(pasted[1].data.resultUrl, "/outputs/saved.png");
     assert.equal(wire.from.nodeId, pasted[0].id);
     assert.equal(wire.to.nodeId, pasted[1].id);
+    assert.equal(groups.at(-1).locked, true);
+    assert.notEqual(groups.at(-1).id, "group");
+    assert.deepEqual(groups.at(-1).nodeIds, selected);
+    assert.equal(groups.at(-1).exposedPorts[0].nodeId, pasted[1].id);
+    assert.equal(originalGroup.exposedPorts[0].nodeId, "model");
     assert.equal(new Set(nodes.map(node => node.id)).size, nodes.length);
   }
   assert.equal(undo, 2);

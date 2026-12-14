@@ -45,8 +45,8 @@ async function fixture(t, options = {}) {
   return { service, start, prepare, claim, request, calls, submissions };
 }
 
-test("Auto Review is opt-in and preserves saved approval and permission preferences", () => {
-  assert.equal(myNewtDefaults.autoReview, false);
+test("Auto Review starts on for new nodes and preserves saved approval and permission preferences", () => {
+  assert.equal(myNewtDefaults.autoReview, true);
   for (const value of [undefined, false, "true", 1]) assert.equal(myNewtSettings({ autoReview: value }).autoReview, false);
   const on = myNewtSettings({ autoReview: true });
   assert.equal(on.autoReview, true); assert.equal(on.approvePlan, true); assert.equal(on.approveRuns, true);

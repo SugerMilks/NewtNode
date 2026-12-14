@@ -9,7 +9,7 @@ import { currentOpenAiRates } from "../src/pricingCatalog.js";
 import { myNewtIntelligence, myNewtReasoningProfile, myNewtReasoningAllowance, myNewtTokenCost, myNewtModelRates } from "../src/myNewt/intelligence.js";
 import { myNewtConversation, myNewtGraphContext, myNewtReadDetails } from "../src/myNewt/context.js";
 import { myNewtBaselineUrls, myNewtOutputItems, normalizeMyNewtPlan, verifyMyNewtPlan, myNewtDeliverableProgress, myNewtPlannedModelError } from "../src/myNewt/plan.js";
-import { reserveMyNewtCost, reservedTotal, settleMyNewtCost } from "./my-newt-budget.js";
+import { myNewtBudgetBlock, myNewtBudgetUsage, myNewtProjectUsage, reserveMyNewtCost, reservedTotal, settleMyNewtCost } from "./my-newt-budget.js";
 import { myNewtLocalAction } from "../src/myNewt/localActions.js";
 import { advanceMyNewtLocalJob, prepareMyNewtLocalJob } from "./my-newt-local.js";
 import { assertMyNewtProtection } from "../src/myNewt/workProtection.js";
@@ -112,9 +112,10 @@ export class MyNewtService {
   }
   public(job) {
     const reserved = reservedTotal(job);
+    const budgetUsage = myNewtBudgetUsage(job, this.jobs.values());
     return structuredClone({ id: job.id, projectId: job.projectId, nodeId: job.nodeId, status: job.status, controlVersion: remoteControlVersion(job),
       message: job.message, activity: job.activity, spent: job.spent, steps: job.steps, settings: job.settings,
-      reserved, remaining: Math.max(0, job.settings.budget - job.spent - reserved), reservations: job.reservations,
+      reserved, remaining: budgetUsage.overall.remaining, budgetUsage, reservations: job.reservations,
       unpricedCount: Object.values(job.reservations).filter(item => item.unpriced).length,
       brief: job.brief, plan: job.plan, outputs: job.outputs || [], profile: job.profile, parentId: job.parentId, execution: job.execution || "ai",
       skills: job.creativeSkills ? { revision: job.creativeSkills.revision, items: job.creativeSkills.skills.map(({ instructions, ...item }) => item) } : null,
@@ -123,7 +124,7 @@ export class MyNewtService {
       createdIds: job.createdIds, newIds: job.newIds || [], temporaryIds: job.temporaryIds || [], layoutBlocks: job.layoutBlocks || [], pending: job.pending ? { ...job.pending, expected: myNewtActionSnapshot(job.pending.expected, job.pending) } : null, startedAt: job.startedAt });
   }
   reserve(job, amount, label = "Reasoning", id = randomUUID(), options) {
-    reserveMyNewtCost(job, id, amount, label, options); return id;
+    reserveMyNewtCost(job, id, amount, label, { ...options, jobs: this.jobs.values() }); return id;
   }
   async start({ projectId, nodeId, brief, settings, snapshot, parentId, checkpoint, executionRoute }) {
     await this.ready;
@@ -249,9 +250,13 @@ export class MyNewtService {
     if (job.execution === "local") job.localInvalidated = "The local task direction changed.";
     if (job.pending && !job.pending.claimed) this.finishTool(job, { error: "New user direction received. Reconsider the pending action and plan before doing anything." });
   }
-  async history({ projectId, nodeId }) {
+  projectUsage(projectId) {
+    return myNewtProjectUsage(this.jobs.values(), projectId);
+  }
+  async history({ projectId, nodeId, includeProjectUsage }) {
     await this.ready;
-    return [...this.jobs.values()].filter((job) => job.projectId === projectId && job.nodeId === nodeId).sort((a, b) => b.startedAt - a.startedAt).map((job) => ({ id: job.id, brief: job.brief, status: job.status, spent: job.spent, startedAt: job.startedAt, checkpoint: !!job.checkpoint }));
+    const tasks = [...this.jobs.values()].filter((job) => job.projectId === projectId && job.nodeId === nodeId).sort((a, b) => b.startedAt - a.startedAt).map((job) => ({ id: job.id, brief: job.brief, status: job.status, spent: job.spent, startedAt: job.startedAt, checkpoint: !!job.checkpoint }));
+    return includeProjectUsage ? { tasks, projectUsage: this.projectUsage(projectId) } : tasks;
   }
   async recover(id, owner) {
     return this.edit(id, (job) => {
@@ -324,7 +329,14 @@ export class MyNewtService {
       }
       if (job.pending.operation === "run" && myNewtRequiresRunApproval(job.settings, job.pending.payload, { uncertain: job.uncertainNodes.includes(targetId) }) && !job.pending.approved) { job.status = "approval"; return null; }
       if (job.pending.operation === "run" && job.settings.autoReview && !job.pending.preview) return null;
-      if (job.pending.operation === "run" && job.pending.preview?.estimatedCost > job.settings.budget - job.spent - reservedTotal(job)) { job.status = "paused"; this.event(job, "The complete node batch exceeds the remaining budget. Adjust the batch or budget before resuming."); return null; }
+      if (job.pending.operation === "run" && job.pending.preview) {
+        const target = job.snapshot.nodes.find(node => node.id === targetId);
+        const category = target?.type === "videoModel" ? "video" : target?.type === "audioModel" ? "audio"
+          : isCoverageNode(target) || ["imageModel", "character"].includes(target?.type)
+            || (target?.type === "storyboard" && job.pending.payload.stage === "generate") ? "image" : "llm";
+        const blocked = myNewtBudgetBlock(job, this.jobs.values(), category, job.pending.preview.estimatedCost, "complete node batch");
+        if (blocked) { job.status = "paused"; this.event(job, blocked); return null; }
+      }
       job.pending.claimed = clientId; job.pending.claimedAt = this.now();
       return structuredClone(job.pending);
     });
@@ -398,7 +410,10 @@ export class MyNewtService {
         const presetLibrary = this.presetStore ? newtPresetIndex(await this.presetStore.list(), [job.brief, ...(job.notes || [])].join("\n")) : null;
         if (presetLibrary) graph.presets = presetLibrary.items;
         job.inspections = await currentMyNewtInspections(job, this.inspectAsset);
-        const context = JSON.stringify({ remainingEstimatedBudget: job.settings.budget - job.spent - reservedTotal(job), permissions: job.settings, profile,
+        const budgets = myNewtBudgetUsage(job, this.jobs.values());
+        const context = JSON.stringify({ remainingEstimatedBudget: budgets.overall.remaining,
+          remainingTaskBudgets: Object.fromEntries(Object.keys(job.settings.taskBudgets).map(key => [key, budgets[key].remaining])),
+          permissions: job.settings, profile,
           generationProvider: this.provider?.() || "fal", plan: job.plan || null,
           deliverableProgress: myNewtDeliverableProgress(job.snapshot, job.plan, job.baselineUrls), inspections: job.inspections,
           skillRevision: job.creativeSkills?.revision || null, canvasOrganization: { newIds: job.newIds || [], temporaryIds: job.temporaryIds || [], layoutBlocks: job.layoutBlocks || [], gridSize: 28, operations: ["arrange", "cleanup"] }, presetLibrary: presetLibrary ? { ...presetLibrary, items: undefined } : null, graph });
@@ -600,12 +615,19 @@ export class MyNewtService {
       const amount = myNewtRequestEstimate(route, body, this.provider?.() || "fal");
       const approvedProvider = job.pending.preview?.provider;
       if (route.includes("/generate-") && ["fal", "krea", "atlas"].includes(approvedProvider) && approvedProvider !== (this.provider?.() || "fal")) throw new Error("The provider changed after approval. Replan this run before generating.");
-      this.reserve(job, amount, route.split("/").at(-1), key, {
-        allowUnpriced: job.settings.allowUnpricedGenerations && ["/api/node/generate-image", "/api/node/generate-video"].includes(route)
-      });
+      try {
+        this.reserve(job, amount, route.split("/").at(-1), key, {
+          allowUnpriced: job.settings.allowUnpricedGenerations && ["/api/node/generate-image", "/api/node/generate-video"].includes(route)
+        });
+      } catch (error) {
+        job.status = "paused";
+        this.event(job, error.message);
+        return { blocked: error.message };
+      }
       job.receipts[key] = { hash, amount, nodeId: body.nodeId, startedAt: this.now() };
       return { amount };
     });
+    if (prepared.blocked) throw new Error(prepared.blocked);
     if (prepared.cached) return prepared.cached;
     this.requests.set(id, (this.requests.get(id) || 0) + 1);
     try {

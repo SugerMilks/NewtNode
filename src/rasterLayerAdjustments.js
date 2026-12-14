@@ -1,4 +1,5 @@
 import { layerWorldToLocal } from "./rasterLayerGeometry.js";
+import { curveLookup, defaultCurvePoints, maxCurvePoints, sortedCurvePoints } from "./imageAdjustments.js";
 
 export const rasterAdjustmentControls = [
   { key: "blur", label: "Blur", min: 0, max: 30, step: .1, unit: "px", title: "Soften this layer, keeping canvas borders filled while other edges fade naturally" },
@@ -12,9 +13,33 @@ export const rasterAdjustmentControls = [
   { key: "brightness", label: "Brightness", min: -100, max: 100, step: 1, unit: "%", title: "Darken or brighten this layer" }
 ];
 const invalid = () => Object.assign(new Error("Invalid layer image adjustments."), { status: 400 });
+export const curveChannels = ["rgb", "red", "green", "blue"];
+
+function normalizeLayerCurves(curves) {
+  if (!curves || typeof curves !== "object" || Array.isArray(curves) ||
+      Object.keys(curves).some(key => !curveChannels.includes(key))) throw invalid();
+  const result = {};
+  for (const channel of curveChannels) {
+    const points = curves[channel];
+    if (points === undefined) continue;
+    if (!Array.isArray(points) || points.length < 2 || points.length > maxCurvePoints ||
+        points[0]?.x !== 0 || points.at(-1)?.x !== 100) throw invalid();
+    for (const [index, point] of points.entries()) {
+      if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y) || point.y < 0 || point.y > 100 ||
+          (index && point.x - points[index - 1].x <= 0.5)) throw invalid();
+      for (const handle of [point.inHandle, point.outHandle]) {
+        if (handle !== undefined && (![handle?.x, handle?.y].every(v => Number.isFinite(v) && Math.abs(v) <= 100))) throw invalid();
+      }
+    }
+    const clean = sortedCurvePoints(points);
+    if (JSON.stringify(clean) !== JSON.stringify(defaultCurvePoints)) result[channel] = clean;
+  }
+  return result;
+}
+
 export function normalizeRasterAdjustments(raw) {
   if (raw === undefined) return {};
-  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(key => key !== "invert" && !rasterAdjustmentControls.some(control => control.key === key))) throw invalid();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some(key => key !== "invert" && key !== "curves" && !rasterAdjustmentControls.some(control => control.key === key))) throw invalid();
   if (raw.invert !== undefined && typeof raw.invert !== "boolean") throw invalid();
   const result = {};
   for (const { key, min, max } of rasterAdjustmentControls) {
@@ -23,6 +48,10 @@ export function normalizeRasterAdjustments(raw) {
     if (value) result[key] = value;
   }
   if (raw.invert) result.invert = true;
+  if (raw.curves !== undefined) {
+    const curves = normalizeLayerCurves(raw.curves);
+    if (Object.keys(curves).length) result.curves = curves;
+  }
   return result;
 }
 export function toggleRasterInvert(layer) {
@@ -88,9 +117,25 @@ function repeatedEdgeBlur(layer, size, blur, { repeatEdges = rasterBlurEdges(lay
     + (expandBlur ? "" : `<feOffset dx="0" dy="0" ${region(0, 0, w, h)}/>`);
 }
 
+// Compose the master and per-channel lookups into one transfer, leaving alpha alone.
+function curveFilter(curves) {
+  if (!curves) return "";
+  const master = curves.rgb && curveLookup(curves.rgb);
+  const channels = curveChannels.slice(1).map(channel => {
+    const lookup = curves[channel] && curveLookup(curves[channel]);
+    if (!lookup && !master) return "";
+    const values = Array.from({ length: 256 }, (_, input) => {
+      const value = master ? master[input] : input;
+      return ((lookup ? lookup[value] : value) / 255).toFixed(6);
+    });
+    return `<feFunc${channel[0].toUpperCase()} type="table" tableValues="${values.join(" ")}"/>`;
+  });
+  return `<feComponentTransfer>${channels.join("")}</feComponentTransfer>`;
+}
+
 // One bounded, sRGB filter graph is shared by the live view and local PNG/PSD rendering.
 export function rasterAdjustmentFilter(layer, size = layer, options) {
-  const { blur = 0, sharpen = 0, warmth = 0, hue = 0, saturation = 0, contrast = 0, levels = 0, brightness = 0, invert = false } = normalizeRasterAdjustments(layer.adjustments);
+  const { blur = 0, sharpen = 0, warmth = 0, hue = 0, saturation = 0, contrast = 0, levels = 0, brightness = 0, invert = false, curves } = normalizeRasterAdjustments(layer.adjustments);
   const detail = sharpen / 100, temperature = warmth / 100;
   const clamp = value => Math.max(0, Math.min(1, value));
   const tones = contrast || levels || brightness ? Array.from({ length: 256 }, (_, index) => clamp(clamp(index / 255 * (1 + contrast / 100) - contrast / 200) ** (2 ** (-levels / 100)) + brightness / 100).toFixed(6)).join(" ") : "";
@@ -99,6 +144,7 @@ export function rasterAdjustmentFilter(layer, size = layer, options) {
     saturation ? `<feColorMatrix type="saturate" values="${1 + saturation / 100}"/>` : "",
     contrast || levels || brightness ? `<feComponentTransfer>${["R", "G", "B"].map(channel => `<feFunc${channel} type="table" tableValues="${tones}"/>`).join("")}</feComponentTransfer>` : "",
     warmth ? `<feComponentTransfer><feFuncR type="linear" slope="${1 + temperature * .25}"/><feFuncG type="linear" slope="${1 + temperature * .05}"/><feFuncB type="linear" slope="${1 - temperature * .25}"/></feComponentTransfer>` : "",
+    curveFilter(curves),
     sharpen ? `<feConvolveMatrix order="3" kernelMatrix="0 ${-detail} 0 ${-detail} ${1 + 4 * detail} ${-detail} 0 ${-detail} 0" divisor="1" edgeMode="duplicate" preserveAlpha="true"/>` : "",
     blur ? repeatedEdgeBlur(layer, size, blur, options) : "",
     invert ? `<feComponentTransfer>${["R", "G", "B"].map(channel => `<feFunc${channel} type="linear" slope="-1" intercept="1"/>`).join("")}</feComponentTransfer>` : ""

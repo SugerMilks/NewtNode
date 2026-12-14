@@ -1,4 +1,4 @@
-import { isHappyWanModel } from "./happyWan.js";
+import { videoModelSupportsFilmDirector } from "./filmDirectorVideoModels.js";
 
 export const filmDirectorApproachOptions = Object.freeze([
   { value: "cinematic", label: "Cinematic" },
@@ -20,7 +20,13 @@ export function filmDirectorApproachChanged(data = {}) {
   return normalizeFilmDirectorApproach(data.skillApproach) !== normalizeFilmDirectorApproach(data.skillDirectorLockedApproach);
 }
 
-export function filmDirectorDefaultCameraDirection(approach = "cinematic") {
+export function filmDirectorDefaultCameraDirection(approach = "cinematic", referenceVideoMode = "") {
+  if (referenceVideoMode === "extend") {
+    return "Continue from the final frame's camera position, framing and movement. Maintain the established screen direction and eyelines as the action continues.";
+  }
+  if (referenceVideoMode === "camera" || referenceVideoMode === "reference") {
+    return "Match the reference video's framing, shot order, camera paths, movement speed and cut timing. Preserve screen direction across cuts.";
+  }
   const additionalDirections = {
     "stop-motion": "Use readable miniature-set staging and deliberate locked-off compositions or small frame-by-frame camera increments. Preserve handmade pose changes, clean silhouettes and consistent spatial direction within each action.",
     commercial: "Use precise premium cinema coverage, controlled dolly and tracking moves, polished macro and hero details, sculpted beauty lighting and deliberate editorial framing appropriate to the advertised subject.",
@@ -78,6 +84,20 @@ export function filmDirectorApproachDirective(approach = "cinematic") {
   }
 }
 
+const visualStyleTreatments = {
+  cinematic: "Keep cinematic framing, grounded acting, coherent physics and smooth 24fps motion in the guide's medium.",
+  vintage: "Keep the handheld framing and hand-cranked cadence. Use 8mm optics and grain only if consistent with the guide.",
+  animation: "Animate expressive key poses and clear silhouettes. Keep character designs, outlines and shading stable in motion.",
+  "stop-motion": "Use stepped, frame-by-frame poses and miniature staging. Render even handmade sets and figures in the guide's medium.",
+  commercial: "Restyle products as well as talent and sets. Preserve product geometry, signature brand colors and logos in the new medium.",
+  "music-video": "Restyle performers and cutaways alike. The soundtrack still controls timing and lip sync.",
+  montage: "Keep one rendering style across vignettes despite intentional changes of place, time and subject."
+};
+
+export function filmDirectorVisualStyleTreatment(approach) {
+  return visualStyleTreatments[normalizeFilmDirectorApproach(approach)];
+}
+
 export function filmDirectorSceneTreatment(approach = "cinematic") {
   const value = normalizeFilmDirectorApproach(approach);
   return ({ cinematic: "cinematic", vintage: "vintage 8mm", animation: "animated" })[value]
@@ -87,12 +107,12 @@ export function filmDirectorSceneTreatment(approach = "cinematic") {
 export function filmDirectorMusicVideoError({ approach, audioInputs = [], videoModel = "" } = {}) {
   if (!filmDirectorUsesMusic(approach, audioInputs)) return "";
   if (!audioInputs.some((item) => typeof item?.url === "string" && item.url.trim())) return "Connect an audio file to the Director Music input before using Music Video.";
-  if (videoModel && !filmDirectorVideoModelSupportsMusic(videoModel)) return "Director music requires Seedance 2.0, Seedance 2.5, MiniMax H3 or HappyWan. Kling does not accept reference audio files.";
+  if (videoModel && !filmDirectorVideoModelSupportsMusic(videoModel)) return "Director music requires Seedance 2.0, Seedance 2.5, HappyWan or HappyWan Prime.";
   return "";
 }
 
 export function filmDirectorVideoModelSupportsMusic(model) {
-  return ["Seedance 2.0", "Seedance 2.5", "MiniMax H3"].includes(model) || isHappyWanModel(model);
+  return videoModelSupportsFilmDirector(model);
 }
 
 export function filmDirectorSupportsMusic(approach) {

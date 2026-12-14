@@ -13,5 +13,5 @@ test("Atlas preflight catches unsupported media before uploading", async () => {
     await assert.rejects(validateAtlasVideoAssets({ model: "Seedance 2.5", images: [asset] }, async (value) => value), error);
   }
   await assert.rejects(validateAtlasVideoAssets({ model: "Seedance 2.5", videos: [{ ...video, fps: 12 }] }, async (value) => value), /frame rate/);
-  await assert.rejects(validateAtlasVideoAssets({ model: "MiniMax H3", audios: [{ mimeType: "audio/mpeg" }] }, async (value) => value), /between 2 and 15/);
+  await assert.rejects(validateAtlasVideoAssets({ model: "Seedance 2.5", audios: [{ mimeType: "audio/mpeg" }] }, async (value) => value), /between 2 and 30/);
 });

@@ -1,0 +1,99 @@
+.output-curves-graph {
+  width: min(380px, 100%);
+  height: 178px;
+  box-sizing: border-box;
+  padding: 10px;
+  user-select: none;
+  border: 1px solid rgba(244, 240, 232, 0.2);
+  border-radius: 8px;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.32), rgba(255, 255, 255, 0.08)),
+    #242424;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.34);
+  touch-action: none;
+}
+
+.curves-plot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.curves-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.output-curves-graph line {
+  stroke: rgba(0, 0, 0, 0.42);
+  stroke-width: 0.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.output-curves-graph .curves-reference-line {
+  fill: none;
+  stroke: rgba(244, 240, 232, 0.28);
+  stroke-width: 0.8;
+  vector-effect: non-scaling-stroke;
+}
+
+.output-curves-graph .curves-active-line {
+  fill: none;
+  stroke: var(--curve-line, #f4f0e8);
+  stroke-width: 1.35;
+  vector-effect: non-scaling-stroke;
+}
+
+.curves-plot .curve-tangent {
+  stroke: #ddc631;
+  stroke-width: 1.2;
+}
+
+.output-curves-graph .curves-plot button {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  touch-action: none;
+}
+
+.curves-plot button:active {
+  cursor: grabbing;
+}
+
+.curves-plot button::after {
+  content: "";
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid #111;
+  border-radius: 50%;
+  background: #f4f0e8;
+}
+
+.curves-plot button[aria-pressed="true"]::after {
+  background: #ddc631;
+}
+
+.curves-plot .curve-handle::after {
+  width: 9px;
+  height: 9px;
+  border: 2px solid #ddc631;
+  background: #171717;
+}
+
+.curves-plot button:is(:hover, :focus-visible)::after {
+  box-shadow: 0 0 0 1.5px #fff;
+}

@@ -45,7 +45,7 @@ export function createVoiceCapture({
   },
   Recorder = globalThis.MediaRecorder,
   createLevelMeter = createVoiceLevelMeter,
-  transcribe, onTranscript, onState,
+  transcribe, onTranscript, onState, onLevel,
   now = () => performance.now(), schedule = setTimeout, unschedule = clearTimeout
 }) {
   let active = null;
@@ -94,15 +94,16 @@ export function createVoiceCapture({
       if (!result.text?.trim()) throw new Error("No speech was detected. Please try again.");
       active = null;
       update("idle", result.warning || "");
-      onTranscript(result.text.trim());
+      onTranscript(result.text.trim(), session.intent);
     } catch (error) { fail(session, error); }
   }
-  function release() {
+  function release(intent = "auto") {
     const session = active;
     if (!session || session.released) return;
     if (!session.recorder || now() - session.started < 400) return cancel();
     if (!session.heardSpeech) return fail(session, new Error("No speech detected. Click the microphone to try again."));
     session.released = true;
+    session.intent = intent;
     unschedule(session.timer);
     stopMonitoring(session);
     update("transcribing");
@@ -114,7 +115,9 @@ export function createVoiceCapture({
     if (active !== session || session.released || disposed) return;
     try {
       const time = now();
-      if (session.meter.read() >= 0.015) {
+      const level = session.meter.read();
+      onLevel?.(level);
+      if (level >= 0.015) {
         session.soundStarted ??= time;
         if (time - session.soundStarted >= 200) session.heardSpeech = true;
         session.lastSound = time;
@@ -158,5 +161,5 @@ export function createVoiceCapture({
       sampleLevel(session);
     } catch (error) { fail(session, error); }
   }
-  return { start, release, cancel, dispose() { disposed = true; cancel(); } };
+  return { start, release, cancel, get active() { return Boolean(active); }, dispose() { disposed = true; cancel(); } };
 }

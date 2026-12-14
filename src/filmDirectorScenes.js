@@ -1,4 +1,5 @@
 import { normalizeFilmDirectorApproach } from "./filmDirectorApproaches.js";
+import { normalizeFilmDirectorVideoModel } from "./filmDirectorVideoModels.js";
 
 export const filmDirectorSceneLimit = 24;
 
@@ -130,6 +131,10 @@ const sceneStateKeys = [
   "skillResolution",
   "skillSeedanceDraft",
   "skillAspectRatio",
+  "skillDirectorVisualStyle",
+  "skillDirectorFreedom",
+  "skillDirectorContinue",
+  "skillDirectorLockedEnding",
   "skillDirectorAudioMode",
   "skillApproach",
   "skillDirectorLockedApproach",
@@ -152,6 +157,7 @@ const sceneStateKeys = [
   "resultText",
   "skillDirectorOutputStale",
   "skillDirectorLocks",
+  "skillDirectorDirectionSources",
   "skillDirectorStaleStages",
   "skillDirectorCollapsed",
   "skillDirectorBuilt",
@@ -209,6 +215,10 @@ function sceneDefaults(sceneName = "") {
     skillResolution: "720p",
     skillSeedanceDraft: false,
     skillAspectRatio: "16:9",
+    skillDirectorVisualStyle: false,
+    skillDirectorFreedom: "balanced",
+    skillDirectorContinue: false,
+    skillDirectorLockedEnding: "",
     skillDirectorAudioMode: "production",
     skillApproach: "cinematic",
     skillDirectorLockedApproach: "cinematic",
@@ -231,6 +241,7 @@ function sceneDefaults(sceneName = "") {
     resultText: "",
     skillDirectorOutputStale: false,
     skillDirectorLocks: { ...defaultLocks },
+    skillDirectorDirectionSources: {},
     skillDirectorStaleStages: {},
     skillDirectorCollapsed: { ...defaultCollapsed },
     skillDirectorBuilt: false,
@@ -261,6 +272,7 @@ export function filmDirectorSceneSnapshot(data = {}, fallbackName = "") {
     snapshot[key] = cloneValue(Object.prototype.hasOwnProperty.call(data, key) ? data[key] : defaults[key]);
   });
   snapshot.sceneName = String(snapshot.sceneName || fallbackName || "");
+  snapshot.skillVideoModel = normalizeFilmDirectorVideoModel(snapshot.skillVideoModel);
   snapshot.skillApproach = normalizeFilmDirectorApproach(snapshot.skillApproach);
   snapshot.skillDirectorLockedApproach = normalizeFilmDirectorApproach(snapshot.skillDirectorLockedApproach);
   snapshot.skillDirectorLocks = { ...defaultLocks, ...(snapshot.skillDirectorLocks || {}) };
@@ -306,6 +318,20 @@ export function normalizeFilmDirectorScenes(data = {}) {
       : scene
   ));
   return { scenes, activeId };
+}
+
+// Read the immediate predecessor only. Never import its cast, connections or
+// earlier dialogue into this scene, and never use an unfinished previous plan.
+export function filmDirectorPreviousEnding(data = {}) {
+  const scenes = data.skillDirectorScenes || [];
+  const index = scenes.findIndex(scene => scene.id === data.skillDirectorActiveSceneId);
+  const previous = scenes[index - 1]?.state;
+  if (!previous?.skillDirectorBuilt || previous.skillDirectorOutputStale || !previous.resultText) return "";
+  const last = String(previous.shotList || previous.resultText.split(/Shot List:\s*/i).at(-1))
+    .split(/\bCUT\s+\d+\b/i).at(-1).trim();
+  const ledger = String(previous.shotListNotes || "").split(/must[- ]have/i)[0];
+  return [ledger.slice(0, 500), last.slice(-950)].filter(Boolean).join("\n")
+    .replace(/@(?=[\w-])/g, "").replace(/["“][^"”]*["”]/g, "").trim();
 }
 
 export function filmDirectorSceneTabs(data = {}) {

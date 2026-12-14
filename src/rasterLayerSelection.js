@@ -139,6 +139,4 @@ export function insertBlankRasterLayer(document, { id, url, selectedIds = [], fo
     folders: folders.map(folder => ancestors.has(folder.id) ? { ...folder, collapsed: false } : folder) });
 }
 
-export function rasterComparisonPercent(clientX, bounds, offset = 0) {
-  return Math.max(0, Math.min(100, (clientX - offset - bounds.left) / Math.max(1, bounds.width) * 100));
-}
+export { comparisonPercent as rasterComparisonPercent } from "./mediaPreviewLayout.js";

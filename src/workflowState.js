@@ -1,3 +1,4 @@
+import { remapGroupPorts } from "./canvasGroups.js";
 import { coverageJobState, isReframeNode } from "./cameraCoverage.js";
 import { isLayersNode } from "./imageLayers.js";
 import { remapImageEditorBindings } from "./imageEditor.js";
@@ -160,6 +161,7 @@ export function remapImportedGraph(graph = {}, offset = {}, stamp = Date.now()) 
 
   const remappedGroups = groups.map((group, index) => ({
     ...cloneGroup(group),
+    ...remapGroupPorts(group, idMap),
     id: `group-import-${stamp}-${index}`,
     x: Math.round(group.x + safeOffset.x),
     y: Math.round(group.y + safeOffset.y),
@@ -187,6 +189,7 @@ export function cloneEdge(edge) {
 export function cloneGroup(group) {
   return {
     ...group,
+    ...(group.exposedPorts ? { exposedPorts: group.exposedPorts.map(ref => ({ ...ref })) } : {}),
     nodeIds: [...(group.nodeIds || [])]
   };
 }

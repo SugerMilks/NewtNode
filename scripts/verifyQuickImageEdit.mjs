@@ -3,6 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 import { createServer } from "vite";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -19,6 +20,19 @@ try {
   const button = name => page.getByRole("button", { name, exact: true });
   const prompt = () => page.getByLabel("Edit prompt", { exact: true });
   const editor = () => page.getByRole("dialog", { name: "Prompt Edit", exact: true });
+  const compare = button("Compare original and edited images");
+  const divider = page.getByRole("slider", { name: "Prompt Edit comparison divider" });
+  const percent = async () => Number(await divider.getAttribute("aria-valuenow"));
+  // Sample the fixture's solid footer, which changes hue in the mocked edit.
+  async function sampleSides() {
+    const surface = editor().locator(".quick-edit-image");
+    await surface.locator("img").evaluateAll(images => Promise.all(images.map(image => image.decode())));
+    const { data, info } = await sharp(await surface.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    return [.25, .75].map(x => {
+      const index = ((info.height - 10) * info.width + Math.round(info.width * x)) * 3;
+      return [...data.subarray(index, index + 3)];
+    });
+  }
   const count = () => page.evaluate(() => window.quickEditQa.submissions.length);
   async function open({ portrait = false, provider = "fal", fail = false, persist = false } = {}) {
     await page.goto(`${url}${persist ? "?persist" : ""}`); await page.getByLabel("Available edit provider").selectOption(provider);
@@ -27,13 +41,28 @@ try {
     assert.equal(await button("Advanced Edit").count(), 0);
     assert.equal(await button("Edit Image").count(), 0);
     await button("Prompt Edit").click(); await editor().waitFor();
+    assert.equal(await compare.count(), 0);
     assert.equal(await editor().locator("header strong").textContent(), "Prompt Edit");
     await page.waitForFunction(() => document.querySelector(".quick-edit-image")?.clientWidth > 0);
     assert.equal(await count(), 0); assert.equal(await button("Generate Edit").isDisabled(), true);
     assert.equal(await editor().locator("select, canvas, .ies-toolbar, .layers-editor").count(), 0);
   }
   await open({ persist: true });
-  await button("Place numbered markers").click();
+  const markerTool = button("Place numbered markers");
+  const help = editor().getByRole("tooltip");
+  await markerTool.hover();
+  assert.equal(await help.getAttribute("id"), await markerTool.getAttribute("aria-describedby"));
+  assert.match(await help.textContent(), /use the marker number in your prompt.*marker 1/);
+  await page.screenshot({ path: path.join(directory, "marker-help.png") });
+  await page.keyboard.press("Escape");
+  assert.ok(await help.isHidden() && await editor().isVisible());
+  await markerTool.focus();
+  assert.ok(await help.isVisible());
+  await page.keyboard.press("Tab");
+  assert.ok(await help.isHidden());
+  assert.equal(await markerTool.getAttribute("aria-pressed"), "false");
+  await markerTool.click();
+  assert.ok(await help.isHidden());
   let bounds = await page.locator(".quick-edit-image").boundingBox();
   await page.mouse.click(bounds.x + bounds.width * .25, bounds.y + bounds.height * .4);
   await page.mouse.click(bounds.x + bounds.width * .7, bounds.y + bounds.height * .6);
@@ -41,7 +70,11 @@ try {
   assert.equal(Math.round((await button("Remove marker 1").boundingBox()).width), 24);
   await button("Remove marker 1").click();
   assert.equal(await button("Remove marker 2").count(), 1);
+  await markerTool.hover();
+  assert.match(await help.textContent(), /jacket at marker 2 blue/);
+  assert.equal(await prompt().inputValue(), "");
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2); await page.mouse.wheel(0, -300);
+  assert.ok(await help.isHidden());
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".quick-edit-image")).transform !== "matrix(1, 0, 0, 1, 0, 0)");
   bounds = await page.locator(".quick-edit-image").boundingBox();
   await page.mouse.click(bounds.x + bounds.width * .45, bounds.y + bounds.height * .45);
@@ -51,6 +84,7 @@ try {
   await page.screenshot({ path: path.join(directory, "desktop.png") });
   await button("Generate Edit").click();
   await page.getByRole("status").filter({ hasText: "Generating edit" }).waitFor();
+  assert.equal(await compare.count(), 0);
   assert.equal(await button("Close image editor").isDisabled(), true);
   await page.keyboard.press("Escape"); assert.equal(await editor().count(), 1);
   await button("Generating edit...").evaluate(element => element.click());
@@ -64,9 +98,31 @@ try {
   assert.ok(report.layers.drawing.pixels > 0 && report.layers.drawing.pixels < 20000);
   assert.equal(report.layers.selection, undefined);
   assert.equal(await page.locator(".quick-edit-marker").count(), 0);
+  assert.equal(await compare.getAttribute("aria-pressed"), "false");
   await button("Original").click(); assert.equal(await page.getByAltText("Edited result").count(), 0);
+  const [originalColor] = await sampleSides();
   await button("Edited").click(); await page.getByAltText("Edited result").waitFor();
+  const [editedColor] = await sampleSides();
+  assert.notDeepEqual(originalColor, editedColor);
   await page.screenshot({ path: path.join(directory, "result.png") });
+  await compare.click();
+  assert.equal(await percent(), 50);
+  assert.deepEqual(await sampleSides(), [originalColor, editedColor]);
+  await page.screenshot({ path: path.join(directory, "compare.png") });
+  bounds = await page.locator(".quick-edit-image").boundingBox();
+  const centerY = bounds.y + bounds.height / 2;
+  await page.mouse.move(bounds.x + bounds.width / 2, centerY);
+  await page.mouse.down(); await page.mouse.move(bounds.x + bounds.width * .85, centerY, { steps: 6 }); await page.mouse.up();
+  assert.equal(await percent(), 85);
+  assert.deepEqual(await sampleSides(), [originalColor, originalColor]);
+  await divider.press("Shift+ArrowLeft"); assert.equal(await percent(), 75);
+  await page.mouse.wheel(0, -240);
+  await page.waitForFunction(width => document.querySelector(".quick-edit-image").getBoundingClientRect().width > width * 2, bounds.width);
+  const handle = await divider.locator(".comparison-handle").boundingBox();
+  assert.ok(Math.abs(handle.width - 28) < 1 && Math.abs(handle.x + handle.width / 2 - (bounds.x + bounds.width * .75)) < 2);
+  await divider.press("Escape"); assert.equal(await divider.count(), 0);
+  assert.equal(await button("Edited").getAttribute("aria-pressed"), "true");
+  await compare.click(); assert.equal(await count(), 1);
   await button("Apply to Source").click(); await editor().waitFor({ state: "detached" });
   assert.match(await page.getByLabel("QA report").textContent(), /Accepted: apply/);
   await page.locator('.output-lightbox img[src^="blob:"]').waitFor();
@@ -75,14 +131,22 @@ try {
   await prompt().fill("Make the light softer"); await button("Generate Edit").click(); await button("Add Image to Canvas").waitFor();
   const plain = JSON.parse(await page.getByLabel("QA report").textContent());
   assert.deepEqual(plain.layers, {}); assert.equal(plain.prompt, "Make the light softer"); assert.equal(plain.provider, "krea");
-  await button("Revise this image").click(); await prompt().fill("Make the light warmer");
+  const firstEdit = await page.getByAltText("Edited result").getAttribute("src");
+  await compare.click(); await divider.press("End");
+  await button("Revise this image").click(); assert.equal(await compare.count(), 0);
+  await prompt().fill("Make the light warmer");
   await button("Generate Edit").click(); await button("Add Image to Canvas").waitFor();
   assert.equal(await count(), 2);
-  assert.match(await page.evaluate(() => window.quickEditQa.submissions[1].get("sourceUrl")), /^blob:/);
+  assert.equal(await page.evaluate(() => window.quickEditQa.submissions[1].get("sourceUrl")), firstEdit);
+  assert.equal(await divider.count(), 0);
+  await compare.click(); assert.equal(await percent(), 50);
+  assert.equal(await editor().getByAltText("Original image").getAttribute("src"), firstEdit);
+  await compare.click(); assert.equal(await divider.count(), 0);
   await button("Add Image to Canvas").click(); assert.match(await page.getByLabel("QA report").textContent(), /Accepted: copy/);
 
   await open({ fail: true }); await prompt().fill("Change the jacket"); await button("Generate Edit").click();
   await page.getByRole("alert").waitFor(); assert.equal(await count(), 1);
+  assert.equal(await compare.count(), 0);
   assert.equal(await prompt().inputValue(), "Change the jacket");
   assert.equal(await button("Generate Edit").isEnabled(), true);
   await button("Close image editor").click(); await button("Keep Editing").click();
@@ -100,6 +164,10 @@ try {
   assert.doesNotMatch(await page.getByLabel("QA report").textContent(), /Accepted:/);
 
   await page.setViewportSize({ width: 390, height: 844 }); await open({ portrait: true });
+  await markerTool.hover();
+  const hint = await help.boundingBox(), dialog = await editor().boundingBox();
+  assert.ok(hint.x >= dialog.x && hint.x + hint.width <= dialog.x + dialog.width);
+  await page.screenshot({ path: path.join(directory, "mobile-marker-help.png") });
   await button("Place numbered markers").click(); bounds = await page.locator(".quick-edit-image").boundingBox();
   await page.mouse.click(bounds.x + bounds.width * .5, bounds.y + bounds.height * .35);
   await prompt().fill("Change the color at marker 1");
@@ -109,6 +177,8 @@ try {
   await page.screenshot({ path: path.join(directory, "mobile.png") });
   await button("Generate Edit").click(); await button("Apply to Source").waitFor();
   await page.screenshot({ path: path.join(directory, "mobile-result.png") });
+  await compare.click(); assert.equal(await percent(), 50);
+  await page.screenshot({ path: path.join(directory, "mobile-compare.png") });
   assert.deepEqual(errors, []); assert.deepEqual(api, []);
   console.log(JSON.stringify({ ok: true, directory, paidCalls: 0, checks: ["compact entry", "markers at native size and zoom", "clean reference and no mask", "Fal/Krea guards", "single submission", "apply/copy/revise", "failure and draft protection", "desktop/mobile"] }, null, 2));
 } finally { await browser?.close(); await server.close(); }

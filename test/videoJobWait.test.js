@@ -87,7 +87,7 @@ test("non-video polling retains its existing limit", async () => {
 });
 
 test("all Krea video paths opt into unlimited waiting, not image or 3D paths", () => {
-  for (const label of ['"Seedance"', '"MiniMax H3"', '"Topaz Video Upscale"', "selectedVideoModel.displayName"]) {
+  for (const label of ['"Seedance"', '"Topaz Video Upscale"']) {
     const call = source.split("\n").find((line) => line.includes("runKreaGeneration({") && line.includes(`label: ${label}`));
     assert.match(call, /waitUntilTerminal: true/);
   }

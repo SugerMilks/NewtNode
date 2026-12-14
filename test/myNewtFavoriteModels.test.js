@@ -6,8 +6,6 @@ import path from "node:path";
 import * as models from "../src/modelOptions.js";
 import { isCoverageNode } from "../src/coveragePresets.js";
 import { isSeedance25Model } from "../src/seedance25.js";
-import { isMiniMaxH3Model } from "../src/minimaxH3.js";
-import { isKling4Model } from "../src/kling4.js";
 import * as happyWan from "../src/happyWan.js";
 import { myNewtSettings, myNewtDefaults, myNewtSnapshot } from "../src/myNewt/contract.js";
 import { normalizeMyNewtFavoriteModels, myNewtFavoriteCreationPatch, myNewtPresetModelChoices, applyMyNewtPresetModelChoices } from "../src/myNewt/favoriteModels.js";
@@ -19,7 +17,7 @@ import { instantiateNewtPreset } from "../src/myNewt/presets.js";
 import { buildMyNewtDuplicateGraph } from "../src/myNewt/localCopies.js";
 import { MyNewtService } from "../server/my-newt.js";
 
-const favorites = { favoriteImageModel: "Nano Banana Pro", favoriteVideoModel: "Kling O3 Pro" };
+const favorites = { favoriteImageModel: "Nano Banana Pro", favoriteVideoModel: "HappyWan" };
 const catalog = [
   { type: "imageModel", options: { model: models.imageModelOptions }, ports: { input: [{ id: "promptIn" }], output: [{ id: "imageOut" }] } },
   { type: "videoModel", options: { model: models.videoModelOptions }, ports: { input: [{ id: "promptIn" }, { id: "directorIn" }], output: [{ id: "videoOut" }] } },
@@ -62,10 +60,12 @@ test("disabled favorites stay saved but are not selected, even in secondary imag
   assert.deepEqual(myNewtFavoriteCreationPatch("imageModel", favorites, []), {});
 });
 
-test("music workflows do not select a favorite that cannot accept the track", () => {
-  for (const type of ["skillDirector", "videoModel"]) assert.deepEqual(myNewtFavoriteCreationPatch(type, favorites, catalog, {}, { musicRequired: true }), {});
-  assert.deepEqual(myNewtFavoriteCreationPatch("skillDirector", favorites, catalog, { skillApproach: "music-video" }), {});
-  assert.deepEqual(myNewtFavoriteCreationPatch("skillDirector", { favoriteVideoModel: "MiniMax H3" }, catalog, {}, { musicRequired: true }), { skillVideoModel: "MiniMax H3" });
+test("unavailable favorites never enter music or Director workflows", () => {
+  const unavailable = { favoriteVideoModel: "Unavailable model" };
+  for (const type of ["skillDirector", "videoModel"]) assert.deepEqual(myNewtFavoriteCreationPatch(type, unavailable, catalog, {}, { musicRequired: true }), {});
+  assert.deepEqual(myNewtFavoriteCreationPatch("skillDirector", unavailable, catalog, { skillApproach: "music-video" }), {});
+  assert.deepEqual(myNewtFavoriteCreationPatch("skillDirector", favorites, catalog), { skillVideoModel: "HappyWan" });
+  assert.deepEqual(myNewtFavoriteCreationPatch("videoModel", unavailable, catalog, {}, { directorRequired: true }), {});
 });
 
 const editor = await readFile(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
@@ -76,13 +76,13 @@ function editorFunctionSource(name) {
 function createDataFactory(settings = favorites) {
   const start = editor.indexOf("  const newtCreationData ="), end = editor.indexOf("  const myNewtTaskController =", start);
   assert.ok(start >= 0 && end > start);
-  const deps = { ...models, ...happyWan, isCoverageNode, isSeedance25Model, isMiniMaxH3Model, isKling4Model, myNewtFavoriteCreationPatch,
+  const deps = { ...models, ...happyWan, isCoverageNode, isSeedance25Model, myNewtFavoriteCreationPatch,
     nodesRef: { current: [{ type: "myNewt", data: settings }] }, myNewtCatalog: catalog, generationProvider: "fal",
     validateMyNewtOptions: (type, patch) => { const choices = catalog.find((entry) => entry.type === type)?.options || {}; for (const [key, value] of Object.entries(patch)) if (choices[key]) assert.ok(choices[key].includes(value)); },
     imageModelSelectionPatch: (data, model) => ({ model, resolution: data.resolution || "2K", quality: data.quality || "high" }),
     normalizeImageModelResolutionForModel: (value) => value || "2K", normalizeImageModelAspectRatio: (value) => value || "16:9"
   };
-  const functions = ["isKlingO3Model", "isKlingO34kModel", "videoModelSelectionPatch"].map(editorFunctionSource).join("\n");
+  const functions = editorFunctionSource("videoModelSelectionPatch");
   return new Function(...Object.keys(deps), `${functions}\n${editor.slice(start, end)}\nreturn newtCreationData;`)(...Object.values(deps));
 }
 
@@ -91,31 +91,21 @@ test("actual Newt creation uses favorite selections and normalizes dependent vid
   const data = { model: "Seedance 2.0", resolution: "720p", duration: "30 seconds", aspectRatio: "21:9", prompt: "Keep this", generateAudio: false };
   const original = structuredClone(data);
   const next = create("videoModel", data);
-  assert.equal(next.model, "Kling O3 Pro"); assert.equal(next.resolution, "1080p"); assert.equal(next.duration, "15 seconds");
+  assert.equal(next.model, "HappyWan"); assert.equal(next.resolution, "1080p"); assert.equal(next.duration, "5 seconds");
   assert.equal(next.aspectRatio, "16:9"); assert.equal(next.generateAudio, false); assert.equal(next.prompt, "Keep this");
   assert.deepEqual(data, original);
   assert.equal(create("imageModel", { model: "OpenAI Image 2" }).model, "Nano Banana Pro");
-  const explicit = create("videoModel", data, { model: "MiniMax H3", duration: "8 seconds", resolution: "2K" });
-  assert.equal(explicit.model, "MiniMax H3"); assert.equal(explicit.duration, "8 seconds");
+  const explicit = create("videoModel", data, { model: "Seedance 2.5", duration: "8 seconds", resolution: "720p" });
+  assert.equal(explicit.model, "Seedance 2.5"); assert.equal(explicit.duration, "8 seconds");
   assert.deepEqual(createDataFactory({})("videoModel", data), data);
-});
-
-test("Kling 4 favorites normalize newly created video settings and never enable music workflows", () => {
-  const preference = { favoriteVideoModel: "Kling 4" };
-  assert.equal(normalizeMyNewtFavoriteModels(preference).favoriteVideoModel, "Kling 4");
-  const created = createDataFactory(preference)("videoModel", { model: "Seedance 2.5", duration: "15 seconds", resolution: "4K", aspectRatio: "4:3" });
-  assert.equal(created.model, "Kling 4");
-  assert.equal(created.duration, "5 seconds");
-  assert.equal(created.resolution, "1080p");
-  assert.equal(created.aspectRatio, "16:9");
-  assert.deepEqual(myNewtFavoriteCreationPatch("videoModel", preference, catalog, {}, { musicRequired: true }), {});
 });
 
 test("fresh free workflows use favorites without modifying existing nodes, presets or duplicates", () => {
   const create = createDataFactory();
-  const options = { catalog, nodeWidth: () => 300, createData: (type, title) => create(type, { title, model: type === "videoModel" ? "Seedance 2.0" : "OpenAI Image 2" }) };
   for (const id of ["image", "video", "director"]) {
-    const graph = buildMyNewtLocalWorkflow(id, options);
+    const graph = buildMyNewtLocalWorkflow(id, { catalog, nodeWidth: () => 300, createData: (type, title) => create(type,
+      { title, model: type === "videoModel" ? "Seedance 2.0" : "OpenAI Image 2", skillVideoModel: "Seedance 2.0" },
+      {}, { directorRequired: id === "director" }) });
     const modelNode = graph.nodes.find((node) => node.type === (id === "image" ? "imageModel" : "videoModel"));
     assert.equal(modelNode.data.model, id === "image" ? favorites.favoriteImageModel : favorites.favoriteVideoModel);
     if (id === "director") assert.equal(graph.nodes[0].data.skillVideoModel, favorites.favoriteVideoModel);

@@ -42,8 +42,6 @@ export function createAtlasMedia({ client, readLocalAsset, imageSize, labelPromp
     const sourceAspect = (Boolean(startImage) && options.model !== "Seedance 2.0") || options.seedanceTask === "edit";
     if (sourceAspect) options.aspectRatio = "auto";
     if (options.seedanceTask === "edit") options.duration = "auto";
-    // H3 always generates native audio; the caller removes it locally for a silent run.
-    if (options.model === "MiniMax H3") options.generateAudio = true;
     const placeholder = "https://reference.invalid/media";
     buildAtlasVideoRequest({ ...options, startImage: startImage ? placeholder : "", endImage: endImage ? placeholder : "",
       images: images.map(() => placeholder), videos: videos.map(() => placeholder), audios: audios.map(() => placeholder) });

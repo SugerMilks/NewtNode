@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { applyImageAdjustmentsToCanvas, curveLookup, defaultCurvePoints, normalizedToneAdjustments, sortedCurvePoints } from "../src/imageAdjustments.js";
+import { applyImageAdjustmentsToCanvas, curveGeometry, curveLookup, defaultCurvePoints, moveCurveHandle, normalizedToneAdjustments, sortedCurvePoints } from "../src/imageAdjustments.js";
 
 function adjusted(pixels, adjustments, points) {
   let data = new Uint8ClampedArray(pixels);
@@ -12,6 +12,47 @@ function adjusted(pixels, adjustments, points) {
   applyImageAdjustmentsToCanvas(context, data.length / 4, 1, adjustments, points);
   return [...data];
 }
+
+test("automatic tangents are smooth on uneven intervals without introducing overshoot", () => {
+  const points = [{ x: 9, y: 75 }, { x: 72, y: 60 }, { x: 83, y: 20 }];
+  for (const point of curveGeometry(points).slice(1, -1)) {
+    const slope = handle => (handle.y - point.y) / (handle.x - point.x);
+    assert.ok(Math.abs(slope(point.left) - slope(point.right)) < 1e-10);
+  }
+  const lookup = curveLookup(points);
+  assert.ok(lookup.every((value, index) => !index || lookup[index - 1] <= value));
+  assert.deepEqual(curveLookup([{ x: 17.4, y: 82.6 }, { x: 78, y: 22 }]), curveLookup());
+  const peak = curveGeometry([{ x: 33, y: 10 }, { x: 58, y: 50 }])[1];
+  assert.equal(peak.left.y, peak.y);
+  assert.equal(peak.right.y, peak.y);
+});
+
+test("dragging a handle links its opposite unless explicitly split and preserves snapshot data", () => {
+  const points = [{ x: 40, y: 50 }];
+  const target = { x: 60, y: 45 };
+  const linked = moveCurveHandle(points, 1, "right", target);
+  const anchor = curveGeometry(linked)[1];
+  assert.deepEqual(anchor.right, target);
+  assert.ok(Math.abs((anchor.left.y - 50) / (anchor.left.x - 40) + 0.25) < 1e-10);
+  const split = moveCurveHandle(linked, 1, "left", { x: 18, y: 25 }, true);
+  assert.deepEqual(curveGeometry(split)[1].right, target);
+  assert.deepEqual(curveGeometry(split)[1].left, { x: 18, y: 25 });
+  assert.deepEqual(sortedCurvePoints(split), split);
+  assert.deepEqual(curveGeometry(linked)[1], anchor);
+  assert.deepEqual(points, [{ x: 40, y: 50 }]);
+  assert.notDeepEqual(curveLookup(linked), curveLookup(split));
+});
+
+test("pixel lookup solves cubic X before sampling Y, including endpoint handle edits", () => {
+  // At t=0.5 the cubic passes through (40, 35), i.e. input 102 maps to 166.
+  const points = [{ x: 0, y: 100, outHandle: { x: 20, y: -40 } },
+    { x: 100, y: 0, inHandle: { x: -140 / 3, y: 0 } }];
+  assert.deepEqual(adjusted([0, 102, 255, 91], {}, points), [0, 166, 255, 91]);
+  const dragged = moveCurveHandle(points, 0, "right", { x: 140, y: -40 });
+  const control = curveGeometry(dragged)[0].right;
+  assert.ok(control.x < 100 && control.y >= 0);
+  assert.equal(curveLookup(dragged)[255], 255);
+});
 
 test("the default two-point curve is an exact identity across all 256 channel values", () => {
   assert.deepEqual([...curveLookup()], Array.from({ length: 256 }, (_, i) => i));

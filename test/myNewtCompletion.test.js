@@ -5,8 +5,13 @@ import { createMyNewtCompletionTracker, myNewtHighlightColor } from "../src/myNe
 
 const task = (status, patch = {}) => ({ projectId: "project", nodeId: "newt", id: "task", status, ...patch });
 
-test("My Newt defaults to $5 without replacing saved budgets", () => {
-  assert.equal(myNewtDefaults.budget, 5);
+test("Newt sets four task limits and a $100 project limit without raising saved budgets", () => {
+  const fresh = myNewtSettings(myNewtDefaults);
+  assert.equal(fresh.budget, 100);
+  assert.deepEqual(fresh.taskBudgets, { llm: 10, image: 10, video: 50, audio: 5 });
+  const custom = myNewtSettings({ budget: 25, taskBudgets: { llm: 3.75, video: 0, audio: 0.05 } });
+  assert.deepEqual(custom.taskBudgets, { llm: 3.75, image: 10, video: 0, audio: 0.05 });
+  assert.deepEqual(myNewtSettings(JSON.parse(JSON.stringify(custom))), custom);
   assert.equal(myNewtSettings().budget, 5);
   assert.equal(myNewtSettings({ budget: "invalid" }).budget, 5);
   assert.equal(myNewtSettings({ budget: 10 }).budget, 10);

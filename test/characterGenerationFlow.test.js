@@ -10,10 +10,10 @@ import * as autoWardrobe from "../src/characterAutoWardrobe.js";
 import { runCharacterSheetGeneration, runCharacterWardrobeEdit } from "../src/nodeRunners/mediaModels.js";
 
 const source = await readFile(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
-const sheetPrompts = new Function(`${source.slice(
+const sheetPrompts = new Function("characterCinematicBackdropPrompt", `${source.slice(
   source.indexOf("const characterSheetPrompt ="),
   source.indexOf("const characterVoicePrompt =")
-)}\nreturn { characterSheetPrompt, cinematicCharacterSheetPrompt };`)();
+)}\nreturn { characterSheetPrompt, cinematicCharacterSheetPrompt };`)(workflow.characterCinematicBackdropPrompt);
 const handlers = source.slice(
   source.indexOf("  async function generateCharacterWardrobeVariant("),
   source.indexOf("  function unlockCharacterNode(")
@@ -324,6 +324,28 @@ function autoWardrobeCharacter({ fresh = false, nonHuman = false, cu = true } = 
 }
 
 for (const nonHuman of [false, true]) {
+  test(`cinematic Base and both wardrobe paths share one neutral target, never CU (non-human=${nonHuman})`, async (t) => {
+    const before = { ...existingCharacter({ cinematic: true, nonHuman }), autoWardrobe: true };
+    const app = editor(t, before);
+    await app.activate({ forceRegenerateBase: true });
+    assert.equal(app.data().error, "");
+    const requests = app.requests();
+    assert.equal(requests.length, 8);
+    const target = /RGB\(125, 125, 125\), HEX #7D7D7D/;
+    for (const request of requests) {
+      if (request.nodeTitle.includes("CU Video")) {
+        assert.doesNotMatch(request.prompt, target);
+        continue;
+      }
+      assert.match(request.prompt, target);
+      assert.match(request.prompt, /0% saturation, no hue/);
+      assert.match(request.prompt, /Never print the color values or add swatches/);
+      if (request.characterWardrobeEdit) assert.match(request.prompt, /Do not transfer any color cast/);
+    }
+    await app.activate();
+    assert.equal(app.requests().length, 8, "Opening completed cinematic sheets must not trigger another generation");
+  });
+
   test(`Auto Wardrobe completes a portrait outfit and reuses it for CU (non-human=${nonHuman})`, async (t) => {
     const before = autoWardrobeCharacter({ nonHuman });
     const app = editor(t, before);
@@ -338,6 +360,7 @@ for (const nonHuman of [false, true]) {
     assert.match(app.requests()[1].imagePromptLabels[1], /Completed Auto Wardrobe/);
     assert.match(app.requests()[1].prompt, /Do not invent another outfit/);
     assert.equal(app.requests().every(request => request.characterWardrobeEdit === true), true);
+    assert.ok(app.requests().every(request => !request.prompt.includes("#7D7D7D")));
     if (nonHuman) assert.match(app.requests()[0].prompt, /never invent human feet/);
     assert.deepEqual(app.data().characterBaseSheet, before.characterBaseSheet);
     assert.deepEqual(app.data().characterWardrobes, []);

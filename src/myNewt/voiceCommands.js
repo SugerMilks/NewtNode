@@ -12,14 +12,20 @@ export function parseMyNewtVoiceCommand(transcript) {
   return { text: prefix, command };
 }
 
-export async function applyMyNewtVoiceTranscript({ transcript, current, target, terminal, busy, setDraft, clearDraft, control }) {
+export async function applyMyNewtVoiceTranscript({ transcript, intent = "auto", current, target, terminal, busy, setDraft, clearDraft, control }) {
+  // A manual stop is always draft-only, even if the user dictated a command.
+  if (intent === "draft") {
+    setDraft(appendDictation(current, transcript));
+    return "";
+  }
   const { text, command } = parseMyNewtVoiceCommand(transcript);
+  const send = intent === "send";
   const draft = appendDictation(current, text);
   setDraft(draft);
-  if (!command) return "";
-  const action = target === "brief" && terminal && command === "start" ? "start"
-    : target === "note" && terminal && ["start", "continue"].includes(command) ? "continue"
-      : target === "note" && !terminal && command === "note" ? "note" : "";
+  if (!send && !command) return "";
+  const action = target === "brief" && terminal && (send || command === "start") ? "start"
+    : target === "note" && terminal && (send || ["start", "continue"].includes(command)) ? "continue"
+      : target === "note" && !terminal && (send || command === "note") ? "note" : "";
   if (!action) return "Direction saved. Use the task controls for this action; voice cannot approve or resume a pending task.";
   if (!draft.trim()) return "Add a task brief or direction before submitting.";
   if (busy || !control) return "Direction saved. Wait for the current action to finish, then try again.";

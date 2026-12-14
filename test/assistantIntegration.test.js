@@ -153,6 +153,23 @@ test("Generate from chat can be disabled without disabling conversation", async 
   assert.equal(result.imageAction, "none");
 });
 
+test("chat workspace support is verified before submission and the client enforces advice-only replies", async t => {
+  const routes = { assistantConversation: true };
+  const calls = mockChat(t, { ...response, imageAction: "generate", imageJobs: [] }, routes);
+  const run = () => runAssistantConversation({ node: assistant({ assistantMessage: "How do I use Explore?" }), canGenerate: true,
+    workspace: { imageTarget: "selected", destinations: [], privateData: "not sent" } });
+  await assert.rejects(run(), /Restart NewtNode to activate Chat Model workspace guidance/);
+  assert.equal(calls.length, 1);
+  routes.assistantWorkspace = true;
+  const result = await run();
+  const sent = JSON.parse(calls.at(-1).options.body);
+  assert.equal(sent.workspace.privateData, undefined);
+  assert.equal(sent.turnMode, "advice");
+  assert.equal(sent.abilities.generate, false);
+  assert.equal(result.prompt, "");
+  assert.equal(result.imageAction, "none");
+});
+
 function mockChat(t, reply = response, routes = { assistantConversation: true }) {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, options = {}) => {

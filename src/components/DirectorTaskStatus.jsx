@@ -11,7 +11,7 @@ const taskLabels = {
 export function DirectorTaskStatus({ data, running, canRetry, onRetry }) {
   const failed = !running && (data.status === "error" || Boolean(data.error));
   if (!running && !failed) return null;
-  const label = taskLabels[data.skillDirectorAction] || "Director task";
+  const label = taskLabels[data.skillDirectorActiveStep || data.skillDirectorAction] || "Director task";
   const Icon = failed ? AlertCircle : LoaderCircle;
   return (
     <div className={`skill-director-task-status ${failed ? "error" : "running"}`} role={failed ? "alert" : "status"}>

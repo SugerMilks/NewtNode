@@ -1,7 +1,9 @@
 import React from "react";
+import { ComparisonDivider, useComparisonWipe } from "./ComparisonDivider.jsx";
 import { createPortal } from "react-dom";
-import { Eye, EyeOff, Lock, Unlock, Trash2, Undo2, Redo2, X, Save, ZoomIn, ZoomOut, GripVertical, ScanEye, Download, LoaderCircle, Move, Hand, Copy, Plus, AlignHorizontalJustifyCenter, AlignVerticalJustifyCenter, MoveHorizontal, RotateCcw, ChevronUp, ChevronRight, ChevronDown, Pencil, Folder, FolderPlus, FolderMinus, FolderOutput, Layers, Stamp } from "lucide-react";
-import { sameRasterLayers, selectRasterLayers, editableRasterLayers, rasterSelectionBounds, translateRasterLayers, constrainRasterDrag, snapRasterDrag, resizeRasterSelection, rotateRasterSelection, duplicateRasterSelection, insertBlankRasterLayer, rasterComparisonPercent } from "../rasterLayerSelection.js";
+import { Eye, EyeOff, Lock, Unlock, Trash2, Undo2, Redo2, X, Save, ZoomIn, ZoomOut, GripVertical, ScanEye, Download, LoaderCircle, Move, Hand, Copy, Plus, AlignHorizontalJustifyCenter, AlignVerticalJustifyCenter, RotateCcw, ChevronUp, ChevronRight, ChevronDown, Pencil, Folder, FolderPlus, FolderMinus, FolderOutput, Layers, Stamp, ChartSpline } from "lucide-react";
+import { LayerCurvesPanel } from "./LayerCurvesPanel.jsx";
+import { sameRasterLayers, selectRasterLayers, editableRasterLayers, rasterSelectionBounds, translateRasterLayers, constrainRasterDrag, snapRasterDrag, resizeRasterSelection, rotateRasterSelection, duplicateRasterSelection, insertBlankRasterLayer } from "../rasterLayerSelection.js";
 import { flipRasterSelection, sizeRasterSelection } from "../rasterLayerTransforms.js";
 import { rasterLayerTransform } from "../rasterLayerGeometry.js";
 import { validateLayerDocument, managedLayerUrl, rasterLayerPositionLimit } from "../imageLayers.js";
@@ -73,7 +75,7 @@ function AdjustmentValueField({ label, value, mixed, unit, min, max, step, disab
 const Icon = ({ title, children, ...props }) => <button type="button" title={title} aria-label={title} {...props}>{children}</button>;
 export default function ImageLayersDialog({ document: initialSource, originalSeparation, originalLayerImages, onClose, onSave, saving, error, onExportPsd, exporting = false, exportPending = false, psdResult, embedded = false, showHistoryAndZoomButtons = true, creationTools = false, toolbarActions, layerActions, sidebarHeader, actions, initialDraft, initialFolders, onDraftChange, workflowContext, nodeId, provider, showApiCosts = false, onEditActivityChange, persistentDraft = false, initialPrompt = "", historySession, onWorkspaceReady }) {
   const [source, setSource] = React.useState(initialSource);
-  const dialog = React.useRef(null), viewport = React.useRef(null), artboard = React.useRef(null), gesture = React.useRef(null), dragged = React.useRef(null), wipeGesture = React.useRef(null);
+  const dialog = React.useRef(null), viewport = React.useRef(null), artboard = React.useRef(null), gesture = React.useRef(null), dragged = React.useRef(null);
   const journalKey = layerSeparationKey(source, workflowContext, nodeId);
   const recovered = React.useMemo(() => readLayerSeparation(journalKey, globalThis.localStorage), [journalKey]);
   const [separationTarget, setSeparationTarget] = React.useState(recovered?.target || null);
@@ -98,7 +100,9 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   const [snapGuides, setSnapGuides] = React.useState(null);
   const [draggingLayer, setDraggingLayer] = React.useState(false), [rootDropMarker, setRootDropMarker] = React.useState("");
   const [propertiesOpen, setPropertiesOpen] = React.useState(false);
-  const [transformOpen, setTransformOpen] = React.useState(false), [scaleLinked, setScaleLinked] = React.useState(true);
+  const [sidePanel, setSidePanel] = React.useState(""), [scaleLinked, setScaleLinked] = React.useState(true);
+  const transformOpen = sidePanel === "transform";
+  const curveDrag = React.useRef(null), curvesId = React.useId();
   const transformId = React.useId();
   const [editTarget, setEditTarget] = React.useState(null), [editPreview, setEditPreview] = React.useState(null), [paintingEdit, setPaintingEdit] = React.useState(false);
   const [generatingEdit, setGeneratingEdit] = React.useState(false);
@@ -131,7 +135,8 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   const nameGesture = React.useRef(null);
   const [renaming, setRenaming] = React.useState(false);
   const [fit, setFit] = React.useState(1), [compare, setCompare] = React.useState(false);
-  const [split, setSplit] = React.useState(50);
+  const wipe = useComparisonWipe();
+  const { split, wipeGesture, endWipe } = wipe;
   const [revision, setRevision] = React.useState(0);
   const current = React.useRef(layers); current.current = layers;
   const handActive = tool === "hand" || spaceHeld;
@@ -144,6 +149,8 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   const scale = fit * zoom;
   const selectedLayers = layers.filter(layer => selected.includes(layer.id)), editable = editableRasterLayers(layers, selected, folders);
   const active = layers.find(layer => layer.id === selected.at(-1)), multiple = selectedLayers.length > 1;
+  const curveLayer = !selectedFolder && !multiple && active && visible(active) && !locked(active) ? active : null;
+  const curvesOpen = sidePanel === "curves" && Boolean(curveLayer) && !blocked;
   const resetImage = layerImages.current ? resetEditorLayerImage(active, layerImages.current) : null;
   const resetMaskConflict = Boolean(active?.maskUrl && resetImage?.text && (active.text?.width !== resetImage.text.width || active.text?.height !== resetImage.text.height));
   const imageResetDisabled = Boolean(selectedFolder) || multiple || !active || locked(active) || resetImage === active || resetMaskConflict;
@@ -208,6 +215,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   }
   function undo(redo = false) {
     if (saving || separating || blankRequest.current) return;
+    if (curveDrag.current) { curveDrag.current.cancel(); return; }
     if (creationActive || canvasTool || editTarget || stampTarget || maskTarget) { toolHistory?.undo(redo); return; }
     if (separationTarget) return;
     end(); endSlider(); endName();
@@ -339,27 +347,6 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
       else if (event.key === "Enter") { event.preventDefault(); endName(); event.currentTarget.blur(); }
     }
   });
-  function endWipe(cancel = false) {
-    const g = wipeGesture.current; wipeGesture.current = null;
-    if (!g) return;
-    if (cancel) setSplit(g.split);
-    if (g.element.hasPointerCapture(g.pointerId)) g.element.releasePointerCapture(g.pointerId);
-  }
-  function beginWipe(event) {
-    if (spaceHeldRef.current) return;
-    if (event.button !== 0) return;
-    event.preventDefault(); event.stopPropagation(); event.currentTarget.focus({ preventScroll: true });
-    const rect = artboard.current.getBoundingClientRect();
-    wipeGesture.current = { element: event.currentTarget, pointerId: event.pointerId, split, offset: event.clientX - rect.left - rect.width * split / 100 };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-  function wipeKey(event) {
-    event.stopPropagation();
-    const step = event.shiftKey ? 10 : 1;
-    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-      event.preventDefault(); setSplit(value => event.key === "Home" ? 0 : event.key === "End" ? 100 : Math.max(0, Math.min(100, value + (event.key === "ArrowLeft" ? -step : step))));
-    } else if (event.key === "Escape") { event.preventDefault(); if (wipeGesture.current) endWipe(true); else setCompare(false); }
-  }
   React.useEffect(() => {
     const releaseSpace = event => {
       if ((event.code === "Space" || event.key === " ") && spaceHeldRef.current) {
@@ -572,13 +559,17 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   const canRedo = !historyBlocked && (toolActive ? toolHistory?.canRedo : history.current.future.length);
   const content = <Container data-editor-history-root className={`image-layers-dialog ${embedded ? "ies-layer-workspace" : ""}`} ref={dialog} tabIndex={-1} aria-label="Edit Layers" onCancel={event => { event.preventDefault(); if (canvasTool) canvasController.current?.cancel(); else if (wipeGesture.current) endWipe(true); else if (gesture.current) end(true); else if (!imageViewport.cancelPan()) close(); }}
     onKeyDownCapture={event => {
-      if ((event.code !== "Space" && event.key !== " ") || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input,textarea,select,summary,.raster-layer-edit button,.raster-paint-panel button,.raster-text-panel button,.raster-canvas-panel button,.layers-transform-panel button,[contenteditable="true"],[role="textbox"],.layers-adjustments-toggle')) return;
+      if ((event.code !== "Space" && event.key !== " ") || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input,textarea,select,summary,.raster-layer-edit button,.raster-paint-panel button,.raster-text-panel button,.raster-canvas-panel button,.layers-transform-panel button,.layers-curves-panel button,[contenteditable="true"],[role="textbox"],.layers-adjustments-toggle')) return;
       event.preventDefault(); event.stopPropagation();
       if (!gesture.current && !wipeGesture.current && !sliderGesture.current && !paintingRef.current) { spaceHeldRef.current = true; setSpaceHeld(true); }
     }}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) { spaceHeldRef.current = false; setSpaceHeld(false); imageViewport.cancelPan(); } }}
     onPointerDown={event => event.stopPropagation()} onKeyDown={event => {
       event.stopPropagation();
+      if (curveDrag.current) {
+        if (event.key === "Escape") { event.preventDefault(); curveDrag.current.cancel(); }
+        return;
+      }
       if (event.isComposing) return;
       if (canvasTool) {
         if (event.key === "Escape") { event.preventDefault(); if (!imageViewport.cancelPan()) canvasController.current?.cancel(); }
@@ -589,6 +580,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
       if (event.key === "Escape" && gesture.current) { event.preventDefault(); end(true); return; }
       if (gesture.current) return;
       if (event.key === "Escape" && imageViewport.cancelPan()) { event.preventDefault(); return; }
+      if (event.key === "Escape" && curvesOpen) { event.preventDefault(); setSidePanel(""); return; }
       if (event.key === "Escape" && embedded) { event.preventDefault(); onClose?.(); return; }
       if (/INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || event.target.isContentEditable) return;
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "i") {
@@ -609,7 +601,12 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
       <button type="button" className="layers-separate-action" title={separationBlockedReason || "Separate into a new folder; keep the original hidden and locked underneath"} disabled={blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active) || Boolean(separationBlockedReason)} onClick={() => { endWipe(); setCompare(false); setPropertiesOpen(false); setLocalError(""); setSeparationBaseline(stackDocument); setSeparationTarget({ ...active }); }}><Layers size={17} />Separate Layer</button>
       <Icon title="Move tool (V); hold Shift to constrain horizontal or vertical movement" aria-label="Move tool (V)" aria-pressed={!handActive && !canvasTool && !stampTarget && !maskTarget && !creationActive && !objectMoveActive} disabled={creationActive || Boolean(canvasTool || stampTarget || maskTarget || objectMoveActive)} onClick={() => setTool("move")}><Move size={18} /></Icon>
       <Icon title="Hand tool (H); hold Space to pan temporarily" aria-label="Hand tool (H)" aria-pressed={handActive} onClick={() => setTool("hand")}><Hand size={18} /></Icon>
-      {creationTools && <Icon title="Transform" aria-expanded={transformOpen && !blocked} aria-controls={transformId} aria-pressed={transformOpen && !blocked} disabled={blocked || transforming} onClick={() => { setTransformOpen(open => !open); setTool("move"); setCompare(false); }}><Scaling size={18} /></Icon>}
+      {creationTools && <Icon title="Transform" aria-expanded={transformOpen && !blocked} aria-controls={transformId} aria-pressed={transformOpen && !blocked} disabled={blocked || transforming} onClick={() => { setSidePanel(transformOpen ? "" : "transform"); setTool("move"); setCompare(false); }}><Scaling size={18} /></Icon>}
+      {creationTools && <Icon title="Curves" aria-expanded={curvesOpen} aria-controls={curvesId} aria-pressed={curvesOpen}
+        disabled={blocked || transforming || !curveLayer} onClick={() => {
+          setSidePanel(curvesOpen ? "" : "curves");
+          setPropertiesOpen(false);
+        }}><ChartSpline size={18} /></Icon>}
       {creationTools && [["crop", "Crop", Crop], ["size", "Canvas Size", Scan]].map(([mode, title, ToolIcon]) => <Icon key={mode} title={title} aria-pressed={canvasTool === mode && !handActive} disabled={canvasTool === mode ? false : blocked || transforming || renaming} onClick={() => {
         if (canvasTool === mode) { setTool("move"); return; }
         endWipe(); setCompare(false); setTool("move"); setPropertiesOpen(false); setLocalError(""); setCanvasTool(mode);
@@ -691,11 +688,8 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
                 })}</div> : <img className="layers-original" src={source.sourceUrl} alt="Original" draggable={false} />}
               </div>
               <span className="layers-compare-label layers-compare-before">Original</span><span className="layers-compare-label layers-compare-after">Edited</span>
-              <div className="layers-wipe-divider" role="slider" tabIndex={0} aria-label="Layers comparison divider" aria-orientation="horizontal" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split)} aria-valuetext={`${Math.round(split)}% original, ${100 - Math.round(split)}% edited`} title="Drag to compare original and edit" style={{ left: `${split}%` }}
-                onPointerDown={beginWipe} onPointerMove={event => { event.stopPropagation(); const g = wipeGesture.current; if (g?.pointerId === event.pointerId) setSplit(rasterComparisonPercent(event.clientX, artboard.current.getBoundingClientRect(), g.offset)); }}
-                onPointerUp={event => { event.stopPropagation(); endWipe(); }} onPointerCancel={event => { event.stopPropagation(); endWipe(true); }} onLostPointerCapture={() => endWipe(true)} onBlur={() => endWipe(true)} onKeyDown={wipeKey}>
-                <span className="layers-wipe-handle" aria-hidden="true"><MoveHorizontal size={18} /></span>
-              </div>
+              <ComparisonDivider wipe={wipe} label="Layers comparison divider" leftLabel="original" rightLabel="edited"
+                spaceHeldRef={spaceHeldRef} onDismiss={() => setCompare(false)} />
             </>}
           </div>
         </div>
@@ -721,8 +715,11 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
           <Icon title="Duplicate layer (Command/Ctrl D)" disabled={blocked || transforming || !editable.length || (selectedFolder && editable.length !== selectedLayers.length) || layers.length + editable.length > 24} onClick={duplicate}><Copy size={17} /></Icon>
           <Icon title="Add blank layer" aria-busy={addingLayer} disabled={blocked || transforming || layers.length >= 24} onClick={addBlankLayer}>{addingLayer ? <LoaderCircle className="layers-export-spinner" size={17} /> : <Plus size={17} />}</Icon>
           <Icon title="Delete selected layer" disabled={blocked || transforming || !editable.length || editable.length === layers.length} onClick={remove}><Trash2 size={17} /></Icon></div></div>
+        {creationTools && curvesOpen && <LayerCurvesPanel id={curvesId} layer={curveLayer} disabled={transforming && !curveDrag.current}
+          dragging={transforming} dragRef={curveDrag} onDragStart={beginSlider} onDragEnd={endSlider}
+          onChange={adjustments => patchSelection({ adjustments })} onClose={() => setSidePanel("")} />}
         {creationTools && transformOpen && <fieldset id={transformId} className="layers-transform-panel" disabled={blocked || transforming || !editable.length}>
-          <div className="layers-transform-heading"><strong>Transform</strong><Icon title="Hide Transform" onClick={() => setTransformOpen(false)}><X size={15} /></Icon></div>
+          <div className="layers-transform-heading"><strong>Transform</strong><Icon title="Hide Transform" onClick={() => setSidePanel("")}><X size={15} /></Icon></div>
           <div className="layers-actions">
             <Icon title="Flip horizontal" onClick={() => transformSelection(doc => flipRasterSelection(doc, selected, "x"))}><FlipHorizontal2 size={18} /></Icon>
             <Icon title="Flip vertical" onClick={() => transformSelection(doc => flipRasterSelection(doc, selected, "y"))}><FlipVertical2 size={18} /></Icon>

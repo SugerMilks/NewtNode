@@ -2,7 +2,6 @@ import { scopedMyNewtRequest } from "../myNewt/requestScope.js";
 import { isVideoGenerationRequest } from "../videoJobPolicy.js";
 import { isNanoBanana3Model, migrateNanoBananaModel } from "../nanoBanana3.js";
 import { isSeedream55Model, migrateSeedreamModel } from "../seedream55.js";
-import { isKling4Model } from "../kling4.js";
 import { isHappyWanModel } from "../happyWan.js";
 import { isOpenAiImage26Model } from "../openAiImage26.js";
 import { isLegacyRasterFont } from "../rasterText.js";
@@ -22,6 +21,8 @@ function ensureOk(response, data, fallbackMessage) {
 }
 
 function requireLayerFilterSupport(body, health) {
+  if ((body?.sourceAppearance?.adjustments?.curves || body?.document?.layers?.some(layer => layer.adjustments?.curves)) && !health.routes?.imageLayerCurves)
+    throw Object.assign(new Error("Restart NewtNode to save, export or edit layers with Curves. Your edits are preserved; nothing was submitted."), { noSubmission: true });
   if ((body?.sourceAppearance?.adjustments?.invert || body?.document?.layers?.some(layer => layer.adjustments?.invert)) && !health.routes?.imageLayerInvert)
     throw Object.assign(new Error("Restart NewtNode to save, export or generate from inverted layers. Your edits are preserved; nothing was submitted."), { noSubmission: true });
   if ((hasRasterDetailAdjustments(body?.sourceAppearance) || body?.document?.layers?.some(hasRasterDetailAdjustments)) && !health.routes?.imageLayerDetailAdjustments)
@@ -101,11 +102,13 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
   }
   if (path === "/api/node/assistant-chat") {
     const health = await getJson("/api/health", "Could not verify Assistant support.");
+    const body = JSON.parse(options.body || "{}");
     if (health.routes?.assistantConversation !== true) throw new Error("Restart NewtNode to activate Assistant conversations. No message or generation was submitted.");
-    if (JSON.parse(options.body || "{}").abilities?.imageSets && health.routes?.assistantImageSets !== true) throw new Error("Restart NewtNode to activate Assistant image sets. No message or generation was submitted.");
-    if (JSON.parse(options.body || "{}").abilities?.generate && health.routes?.assistantImageGeneration !== true) throw new Error("Restart NewtNode to activate Assistant image generation. No message or generation was submitted.");
-    if (JSON.parse(options.body || "{}").generationContext?.look !== undefined && health.routes?.assistantLiveLook !== true) throw new Error("Restart NewtNode to activate live Assistant Style and Grade context. No message or generation was submitted.");
-    if (JSON.parse(options.body || "{}").generationContext?.controls !== undefined && health.routes?.assistantLiveControls !== true) throw new Error("Restart NewtNode to activate live Assistant Camera, Mood Board and Character inputs. No message or generation was submitted.");
+    if (body.workspace && health.routes?.assistantWorkspace !== true) throw new Error("Restart NewtNode to activate Chat Model workspace guidance. No message or generation was submitted.");
+    if (body.abilities?.imageSets && health.routes?.assistantImageSets !== true) throw new Error("Restart NewtNode to activate Assistant image sets. No message or generation was submitted.");
+    if (body.abilities?.generate && health.routes?.assistantImageGeneration !== true) throw new Error("Restart NewtNode to activate Assistant image generation. No message or generation was submitted.");
+    if (body.generationContext?.look !== undefined && health.routes?.assistantLiveLook !== true) throw new Error("Restart NewtNode to activate live Assistant Style and Grade context. No message or generation was submitted.");
+    if (body.generationContext?.controls !== undefined && health.routes?.assistantLiveControls !== true) throw new Error("Restart NewtNode to activate live Assistant Camera, Mood Board and Character inputs. No message or generation was submitted.");
   }
   if (path === "/api/node/process-text") {
     const health = await getJson("/api/health", "Could not verify Smart Text support.");
@@ -149,12 +152,8 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
   if (path === "/api/node/camera-coverage" || path === "/api/node/camera-coverage-capture") {
     const health = await getJson("/api/health", "Could not verify ReFrame support.");
     if (health.routes?.cameraCoverage !== true) throw Object.assign(new Error("Restart NewtNode to activate ReFrame. No generation was submitted."), { status: 409 });
-    const body = JSON.parse(options.body || "{}");
-    if (path === "/api/node/camera-coverage" && body.kind === "pass" && body.protectFraming === true && health.routes?.cameraCoverageFraming !== true) {
-      throw Object.assign(new Error("Restart NewtNode to activate Protect Framing. No generation was submitted."), { status: 409 });
-    }
-    if (path === "/api/node/camera-coverage" && body.kind === "pass" && (body.pathMode === "travel" || body.poses?.length > 6) && health.routes?.cameraCoverageTravel !== true) {
-      throw Object.assign(new Error("Restart NewtNode to activate straight camera travel and updated path limits. No generation was submitted."), { status: 409 });
+    if (path === "/api/node/camera-coverage" && JSON.parse(options.body || "{}").kind !== "upscale") {
+      throw new Error("New camera passes are no longer supported.");
     }
   }
   if (["/api/node/storyboard-plan-v2", "/api/node/storyboard-revise", "/api/node/storyboard-review", "/api/node/storyboard-script-build"].includes(path) && JSON.parse(options.body || "{}").storyboardCameraPersonality) {
@@ -475,6 +474,7 @@ async function requireMyNewtBackend(force = false, autoReview = false, favoriteM
   if (favoriteModels && !myNewtFavoriteModelsAvailable) throw new Error("Restart the NewtNode backend to activate favorite model preferences. No task or settings were submitted.");
   myNewtUnpricedGenerationsAvailable = health.routes.myNewtUnpricedGenerations === true;
   if (unpricedGenerations && !myNewtUnpricedGenerationsAvailable) throw new Error("Restart the NewtNode backend to activate Allow Unpriced Generations. No task or settings were submitted.");
+  if (!health.routes.myNewtBudgetLimits) throw new Error("Restart the NewtNode backend to activate Newt task and project budgets. No task or settings were submitted.");
   myNewtBackendCheckedAt = Date.now();
 }
 async function postMyNewt(path, body, message) {
@@ -505,6 +505,7 @@ export const myNewtApi = {
   async transcribe(audio, context, signal) {
     const form = new FormData();
     form.append("audio", audio, "voice-recording");
+    if (context.source === "chat") form.append("source", "chat");
     for (const key of ["projectId", "projectName", "nodeId"]) if (context[key]) form.append(key, context[key]);
     // Never replay a possibly billed transcription through the generic API fallback.
     const response = await fetch(localApiFetchUrl("/api/my-newt/transcribe"), {
@@ -581,6 +582,7 @@ export const nodeApi = {
       const health = await getJson("/api/health", "Could not verify Explore look controls.");
       if (health.routes?.exploreLookVariation !== true) throw new Error("Restart the NewtNode backend to activate Explore's new look controls. No planning or generation was submitted.");
       if (body.version >= 3 && health.routes?.exploreArtDirection !== true) throw new Error("Restart the NewtNode backend to activate Explore's broader art directions. No planning or generation was submitted.");
+      if (body.creativeTask === "Character Design" && health.routes?.exploreCharacterDesign !== true) throw new Error("Restart the NewtNode backend to activate Character Design. No planning or generation was submitted.");
     }
     return postJson("/api/node/explore-plan", body, "Explore planning");
   },
@@ -693,10 +695,6 @@ export const nodeApi = {
     if ((String(body.model).includes("Seedance 2.5") && String(body.resolution).toLowerCase() === "4k") || body.seedanceDraft === true) {
       const health = await getJson("/api/health", "Could not verify Seedance 2.5 support.");
       if (health.routes?.seedance25FourK !== true) throw new Error("Restart the NewtNode backend to activate Seedance 2.5 4K and updated Draft mode. No generation was submitted.");
-    }
-    if (isKling4Model(body.model)) {
-      const health = await getJson("/api/health", "Could not verify Kling 4 support.");
-      if (health.routes?.kling4 !== true) throw new Error("Restart the NewtNode backend to activate Kling 4. No generation was submitted.");
     }
     if (isHappyWanModel(body.model)) {
       const health = await getJson("/api/health", "Could not verify HappyWan support.");

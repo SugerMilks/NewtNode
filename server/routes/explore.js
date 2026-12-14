@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { exploreRequest, explorePlanningPrompt, explorePlanningInstructions, validateExplorePlan, exploreMaxDirections } from "../../src/explore.js";
+import { exploreRequest, explorePlanningPrompt, explorePlannerInstructions, validateExplorePlan, exploreMaxDirections } from "../../src/explore.js";
 import { creativeOpenAiModel, creativeFalModel, creativeFinalOutputText, validateCreativeResponse } from "../creative-llm.js";
 
 export function registerExploreRoutes(app, { runTextLlm, runMediaDescriptionLlm, recordHistory, estimateCost }) {
@@ -32,7 +32,7 @@ export function registerExploreRoutes(app, { runTextLlm, runMediaDescriptionLlm,
       if (inputs.some(item => !["product", "character", "mood", "direction"].includes(item.role) || typeof item.url !== "string" || !/^\/(?:uploads|outputs|workflow-assets|saved_workflows)\//.test(item.url) || item.url.includes(".."))) {
         throw new Error("Explore requires managed local image references with an explicit role.");
       }
-      const options = { prompt: explorePlanningPrompt(request), systemPrompt: explorePlanningInstructions,
+      const options = { prompt: explorePlanningPrompt(request), systemPrompt: explorePlannerInstructions(request),
         falModel: creativeFalModel, openAiModel: creativeOpenAiModel, responseMimeType: "application/json", reasoningEffort: "medium", route: "explore-plan" };
       result = inputs.length
         ? await runMediaDescriptionLlm({ ...options, inputs: inputs.map(item => ({ url: item.url, label: `${item.role}: ${item.label || "reference"}` })), mediaType: "image" })

@@ -40,7 +40,7 @@ test("new Director nodes use the requested setup in both node data and the first
 });
 
 test("added scene tabs use the same setup without changing the prior scene", () => {
-  const original = { sceneName: "Existing", skillApproach: "vintage", skillShotCount: "2", skillDurationSeconds: "8", skillVideoModel: "Kling O3 Pro", skillResolution: "720p", skillAspectRatio: "9:16", skillDirectorAudioMode: "silent", resultText: "Saved direction" };
+  const original = { sceneName: "Existing", skillApproach: "vintage", skillShotCount: "2", skillDurationSeconds: "8", skillVideoModel: "HappyWan Prime", skillResolution: "720p", skillAspectRatio: "9:16", skillDirectorAudioMode: "silent", resultText: "Saved direction" };
   const added = scenes.addFilmDirectorScene(original);
   assertSetup(added);
   assert.equal(added.sceneName, "Scene 2");

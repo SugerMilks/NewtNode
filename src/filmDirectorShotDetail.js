@@ -36,7 +36,7 @@ export function filmDirectorShotDetailProfile(shotCount = "Auto", durationSecond
         "For 1 CUT, write one sustained master take that carries the full scene: include the opening composition and geography, ordered blocking and performance beats, motivated camera or framing evolution, important prop or environment interaction, and the ending composition or final hold.",
         "For 2 CUTS, give each shot a complete beginning, development, and clean handoff to the other shot.",
         "For 3 CUTS, give each shot a clear internal action progression and editorial handoff.",
-        "For 4 or more CUTS, write one compact playable sentence of about 32-42 words that identifies the active subject, readable action, useful spatial or environment context, motivated camera behavior, and the ending state or handoff."
+        "For 4 or more CUTS, write one compact playable sentence of about 32-42 words (16-22 words for 16 or more CUTS) that identifies the active subject, readable action, useful spatial or environment context, motivated camera behavior, and the ending state or handoff."
       ].join(" ")
     };
   }
@@ -74,10 +74,12 @@ export function filmDirectorShotDetailProfile(shotCount = "Auto", durationSecond
   return {
     mode: "coverage",
     exampleDescription: "one compact playable shot with subject action, spatial context, camera behavior, and a clear ending handoff",
-    minimumWords: 24,
+    minimumWords: count >= 16 ? 12 : 24,
     maxCharsPerCut: 520,
     directive: [
-      "Write each CUT as one compact playable sentence of about 32-42 words.",
+      count >= 16
+        ? "Write 16-22 words per CUT, using brief camera labels and preserving exact dialogue and required beats."
+        : "Write each CUT as one compact playable sentence of about 32-42 words.",
       "Include the active subject and readable action, one useful spatial or environment cue, motivated camera behavior, and the ending state or editorial handoff.",
       "Preserve connected asset tags and concrete continuity details, but do not repeat general style language or pad the shot with redundant adjectives."
     ].join(" ")

@@ -5,6 +5,13 @@ import { characterWardrobeAccessoryPrompt } from "./characterWardrobeAccessories
 export const characterBaseSheetPromptVersion = 2;
 export const characterVideoSheetPromptVersion = 5;
 
+const cinematicBackdropColor = "RGB(125, 125, 125), HEX #7D7D7D";
+export const characterCinematicBackdropPrompt =
+  `Use the same solid, evenly lit neutral gray background in every panel. The background's target sRGB color is ${cinematicBackdropColor} (0% saturation, no hue). Keep the exposed backdrop uniform across all six panels, with no gradients, vignettes, texture, or color casts. Apply cinematic lighting and color treatment to the character without tinting, brightening, or darkening the backdrop. Keep the white spacing between panels white. Never print the color values or add swatches.`;
+
+export const characterCinematicWardrobeBackdropPrompt =
+  `Preserve the first image's neutral gray backdrop across all six panels (sRGB ${cinematicBackdropColor}, 0% saturation, no hue). Do not transfer any color cast from the outfit or second image to the background. Keep panel spacing white. Never print the color values or add swatches.`;
+
 export const characterNeutralBaseWardrobePrompt =
   "Foundation wardrobe rule: create the identity master without a designed wardrobe. Dress the character only in simple, seamless, form-fitting, plain matte charcoal swimwear. For a male character, use men's tight swim trunks with a matching opaque, form-fitting tank top that fully covers the chest, abdomen, and back. For a female character, use a one-piece swimsuit. Keep the same foundation clothing consistently across all views wherever it is visible within the existing panel crops; do not reframe a close-up to show the clothing. Do not change the character's anatomy or body proportions to fit the garment. Do not add styling, branding, patterns, accessories, jewelry, hats, outerwear, additional layers, or fashion details. This is an anatomy and identity foundation, not a wardrobe look. No nudity.";
 

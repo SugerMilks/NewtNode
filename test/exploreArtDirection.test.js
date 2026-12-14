@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { exploreRequest, exploreDirectionRequest, explorePlanningPrompt, explorePlanningInstructions, exploreImagePrompt, exploreDefaults } from "../src/explore.js";
+import { exploreRequest, exploreDirectionRequest, explorePlanningPrompt, explorePlanningInstructions, explorePlannerInstructions, exploreImagePrompt, exploreDefaults } from "../src/explore.js";
 import { exploreContrastBriefs, exploreMediumGuidance } from "../src/exploreArtDirection.js";
 import { stylePresetPrompts } from "../src/modelOptions.js";
 import { runExploreGeneration } from "../src/nodeRunners/explore.js";
@@ -80,6 +80,69 @@ test("explicit grade, camera and monochrome styles override incompatible contras
   }
   const color = JSON.parse(explorePlanningPrompt(request({ styleFamily: "Photography Color" })));
   assert.doesNotMatch(color.contrastAssignments.join("\n"), /Expressive monochrome/);
+});
+
+test("Character Design explores different candidates rather than camera setups, with or without a mood board", () => {
+  for (const references of [[], [{ role: "mood", url: "/outputs/mood.png" }]]) {
+    const planned = request({ creativeTask: "Character Design", directionCount: 25 }, { prompt: "An inventor", references });
+    const payload = JSON.parse(explorePlanningPrompt(planned));
+    assert.equal(planned.creativeTask, "Character Design");
+    assert.match(explorePlannerInstructions(planned), /different candidate per direction/);
+    assert.doesNotMatch(payload.lookGuidance.styles.Auto, /distinct art-directed worlds/);
+    assert.equal(new Set(payload.contrastAssignments).size, 25);
+    for (const axis of ["silhouette", "features", "wardrobe", "gesture"]) {
+      assert.equal(new Set(planned.directionBriefs.slice(0, 9).map(brief => brief[axis])).size, 9);
+    }
+    for (const [index, assignment] of payload.contrastAssignments.entries()) {
+      assert.doesNotMatch(assignment, /camera:|artDirection:|composition:/);
+      const image = exploreImagePrompt(exploreDirectionRequest(planned, index), direction(index));
+      assert.ok(image.includes(assignment));
+      assert.match(image, /one individual who fits the role/);
+      assert.doesNotMatch(image, /distinct art-directed worlds|differ radically from other directions/);
+    }
+  }
+  const restrained = request({ creativeTask: "Character Design", exploreMode: false });
+  assert.deepEqual(restrained.directionBriefs, []);
+  assert.match(explorePlannerInstructions(restrained), /subtle design differences/);
+  assert.equal(explorePlannerInstructions(request()), explorePlanningInstructions);
+});
+
+test("Character Design protects attached identities, image composition and selected revision subjects", () => {
+  const settings = { creativeTask: "Character Design" };
+  const character = { role: "character", url: "/outputs/identity.png" };
+  const locked = request(settings, { references: [character] });
+  assert.doesNotMatch(explorePlannerInstructions(locked), /different candidate per direction/);
+  assert.match(exploreImagePrompt(exploreDirectionRequest(locked, 0), direction(0)), /face, proportions, hair and wardrobe/);
+  assert.ok(locked.directionBriefs.every(brief => Number.isInteger(brief.gesture) && !("features" in brief) && !("wardrobe" in brief)));
+  const still = request(settings, { references: [character, { role: "product", url: "/outputs/scene.png" }] });
+  assert.deepEqual(Object.keys(still.directionBriefs[0]), ["lighting", "palette", "texture", "tonalDesign"]);
+  assert.match(exploreImagePrompt(exploreDirectionRequest(still, 0), direction(0)), /CONTENT LOCK/);
+  for (const action of ["push", "refine", "more"]) {
+    const branch = request(settings, { action, parents: [{ url: "/outputs/parent.png", direction: direction(0) }], note: "Soften the shadows" });
+    assert.match(explorePlannerInstructions(branch), /without recasting/);
+    assert.ok(branch.directionBriefs.every(brief => !("silhouette" in brief)));
+  }
+});
+
+test("the planning route preserves Character Design assignments and rejects mismatched references before billing", async () => {
+  let handler, calls = 0;
+  const planned = request({ creativeTask: "Character Design", directionCount: 1 }, { prompt: "An inventor" });
+  registerExploreRoutes({ post: (_, fn) => { handler = fn; } }, {
+    runTextLlm: async options => {
+      calls++;
+      assert.match(options.systemPrompt, /different candidate per direction/);
+      assert.deepEqual(JSON.parse(options.prompt).directionBriefs, planned.directionBriefs);
+      return { text: JSON.stringify({ directions: [direction(0)] }) };
+    },
+    recordHistory: async () => {}, estimateCost: () => ({ amountUsd: 0 })
+  });
+  const response = { code: 200, status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+  await handler({ body: planned }, response);
+  assert.equal(response.code, 200);
+  await handler({ body: { ...planned, references: [{ role: "character", url: "/outputs/identity.png" }] } }, response);
+  assert.equal(response.code, 400);
+  assert.match(response.body.error, /invalid saved art-direction choices/);
+  assert.equal(calls, 1);
 });
 
 test("graphic briefs receive graphic projections instead of a lens prescription", () => {

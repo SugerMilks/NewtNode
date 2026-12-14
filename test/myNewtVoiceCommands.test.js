@@ -24,6 +24,21 @@ function fixture(extra = {}) {
     setDraft: (text) => drafts.push(text), control: async (...args) => { calls.push(args); return true; }, ...extra } };
 }
 
+test("manual stop always keeps the transcript for review, even with a spoken start command", async () => {
+  const h = fixture();
+  await applyMyNewtVoiceTranscript({ ...h.args, intent: "draft", transcript: "Make a still. Start task." });
+  assert.deepEqual(h.drafts, ["Keep the existing assets. Make a still. Start task."]);
+  assert.deepEqual(h.calls, []);
+});
+
+test("the voice arrow sends a fresh brief, note or follow-up without a spoken command or approval", async () => {
+  for (const [target, terminal, action] of [["brief", true, "start"], ["note", true, "continue"], ["note", false, "note"]]) {
+    const h = fixture({ target, terminal });
+    await applyMyNewtVoiceTranscript({ ...h.args, intent: "send", transcript: "Change the framing." });
+    assert.deepEqual(h.calls, [[action, "Keep the existing assets. Change the framing."]]);
+  }
+});
+
 test("a voice start uses the complete fresh brief, not stale React state", async () => {
   const h = fixture();
   await applyMyNewtVoiceTranscript({ ...h.args, transcript: "Create nine angles. Start task." });

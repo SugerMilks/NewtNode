@@ -252,8 +252,10 @@ test("Image Model and creative node controls share current Krea formats and pres
     assert.ok(storyboardOptions.includes(ratio)); assert.ok(serverBoardOptions.includes(ratio));
   }
   const explore = editor.slice(editor.indexOf('if (node.type === "explore") {'), editor.indexOf('if (node.type === "explore") {') + 1600);
-  assert.match(explore, /ratios=\{imageModelAspectRatioOptions\(node.data.model, generationProvider\)/);
-  assert.match(explore, /resolutions=\{imageModelResolutionOptions\(node.data.model, generationProvider\)/);
+  assert.match(explore, /modelOptions=\{model =>/);
+  assert.match(explore, /ratios: imageModelAspectRatioOptions\(model, generationProvider\)/);
+  assert.match(explore, /resolutions: imageModelResolutionOptions\(model, generationProvider\)/);
+  assert.match(explore, /isOpenAiImage26Model\(model\) \? openAiImage26Qualities\(generationProvider\)/);
 });
 
 test("Krea transport records the variant and adapts Auto, rejecting invalid requests before upload", async () => {

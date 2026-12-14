@@ -2,15 +2,17 @@ import React from "react";
 import { Grid2X2, Hand, Magnet, Play, Plus, Save } from "lucide-react";
 import { normalizeRect } from "../nodeGeometry.js";
 
-export const EdgePath = React.memo(function EdgePath({ edgeId, from, to, color, draft, selected, active, inactive, onSelect }) {
+export const EdgePath = React.memo(function EdgePath({ edgeId, from, to, color, draft, selected, active, inactive, onSelect, onHover, trace }) {
   const curve = Math.max(80, Math.abs(to.x - from.x) * 0.42);
   const path = `M ${from.x} ${from.y} C ${from.x + curve} ${from.y}, ${to.x - curve} ${to.y}, ${to.x} ${to.y}`;
   return (
-    <g className={`edge-path ${draft ? "draft" : ""} ${selected ? "selected" : ""} ${active ? "active" : ""} ${inactive ? "inactive" : ""}`}>
+    <g className={`edge-path ${trace || ""} ${draft ? "draft" : ""} ${selected ? "selected" : ""} ${active ? "active" : ""} ${inactive ? "inactive" : ""}`}>
       <path className="edge-visible" d={path} stroke={color} strokeWidth={draft ? 3 : 4} fill="none" opacity={draft ? 0.62 : 0.42} strokeLinecap="round" />
       {!draft && (
         <path
           className="edge-hitbox"
+          onPointerEnter={() => onHover?.(edgeId)}
+          onPointerLeave={() => onHover?.(null)}
           d={path}
           fill="none"
           stroke="transparent"

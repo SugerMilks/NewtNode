@@ -48,6 +48,22 @@ test("click-to-listen and manual stop transcribe once and release the microphone
   assert.equal(h.metersClosed, 1);
 });
 
+test("the live level and first stop or send choice belong only to the current clip", async () => {
+  const levels = [], results = [];
+  const h = harness({ onLevel: level => levels.push(level), onTranscript: (value, intent) => results.push([value, intent]) });
+  for (const intent of ["draft", "send"]) {
+    await h.capture.start();
+    h.setLevel(0.18); h.advance();
+    assert.equal(levels.at(-1), 0.18);
+    h.capture.release(intent);
+    h.capture.release(intent === "send" ? "draft" : "send");
+    await tick();
+    assert.equal(h.capture.active, false);
+  }
+  assert.deepEqual(results, [["Create a storyboard.", "draft"], ["Create a storyboard.", "send"]]);
+  assert.equal(h.requests, 2);
+});
+
 test("releasing before permission arrives never starts a delayed recording", async () => {
   const permission = deferred();
   const h = harness({ getUserMedia: () => permission.promise });

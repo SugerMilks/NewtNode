@@ -5,7 +5,8 @@ import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
 import { estimateImageRunCost, estimateVideoRunCost } from "../src/generationPricing.js";
 import { isCoverageNode } from "../src/coveragePresets.js";
-import { isKling4Model } from "../src/kling4.js";
+import { videoModelSupportsFilmDirector } from "../src/filmDirectorVideoModels.js";
+import { runRunnableNodesByDependencyOrder } from "../src/nodeRunner.js";
 
 const traverse = traverseModule.default;
 const editor = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
@@ -30,17 +31,35 @@ test("critical server and editor callbacks have their own runtime bindings", () 
   assert.match(editor.slice(card.start, card.end), /onStoryboardFrameImport=\{onStoryboardFrameImport\}/);
 });
 
+const directorPromptIssue = evaluate(editor, find(trees[0], "FunctionDeclaration", node => node.id.name === "directorPromptIssue"), {});
+const videoDirectorRunIssue = evaluate(editor, find(trees[0], "FunctionDeclaration", node => node.id.name === "videoDirectorRunIssue"), {
+  videoModelSupportsFilmDirector, directorPromptIssue
+});
+
+test("Run All cannot rebuild a stale Director implicitly and start the selected video", async () => {
+  const director = { id: "d", type: "skillDirector", data: { resultText: "Old prompt", skillDirectorOutputStale: true } };
+  const video = { id: "v", type: "videoModel", data: { model: "Seedance 2.5", prompt: "Local fallback" } };
+  const nodes = [director, video];
+  const edge = { from: { nodeId: "d", port: "directorOut" }, to: { nodeId: "v", port: "directorIn" } };
+  const runAll = evaluate(editor, find(trees[0], "FunctionDeclaration", node => node.id.name === "runNodesByDependencyOrder"), {
+    nodesRef: { current: nodes }, edgesRef: { current: [edge] }, videoModelSupportsFilmDirector, directorPromptIssue,
+    runRunnableNodesByDependencyOrder, buildIncomingByNode: () => ({}), updateNode() {}, setSaveStatus() {},
+    runNode: () => assert.fail("Neither the old plan nor the fallback prompt should run")
+  });
+  assert.deepEqual(await runAll(nodes), { completed: 0, failed: 1, skipped: 1 });
+});
+
 test("Newt can review connected image and video prompts without a runtime error", () => {
   const description = find(trees[0], "ObjectProperty", (node) => node.key.name === "describeRun").value;
   const connectedText = evaluate(editor, find(trees[0], "FunctionDeclaration", (node) => node.id.name === "connectedText"), {});
   const incoming = { promptIn: [{ source: { type: "plainText", data: { text: "Keep the connected scene." } } }] };
   const describeRun = evaluate(editor, description, {
-    nodesRef: { current: [] }, edgesRef: { current: [] }, generationProvider: "fal", isCoverageNode, isKling4Model,
+    nodesRef: { current: [] }, edgesRef: { current: [] }, generationProvider: "fal", isCoverageNode,
     buildIncomingByNode: () => ({ test: incoming }), connectedText,
     connectedImagePromptItems: () => [], imageReferenceConnectionsForModel: () => [],
     imageInstructionSourcesForModel: () => [], buildEffectiveImagePrompt: (prompt) => prompt,
     isOpenAiImage26Model: () => false, isSeedance25Model: (model) => model === "Seedance 2.5", estimateImageRunCost, estimateVideoRunCost,
-    connectedDirectorPackageSource: () => null, connectedDirectorPackageText: () => "",
+    videoModelSupportsFilmDirector, videoDirectorRunIssue, connectedDirectorPackageSource: () => null, connectedDirectorPackageText: () => "",
     expandVideoDirectorPackageIncoming: (value) => value, videoModelSupportsCharacterInput: () => true,
     uniqueAssetItems: (value) => value, connectedAssetItems: () => [], connectedCharacterReferences: () => [],
     normalizeVideoGenerateAudio: (value) => value !== false, buildEffectiveVideoPrompt: (prompt) => prompt
@@ -55,6 +74,8 @@ test("Newt can review connected image and video prompts without a runtime error"
     assert.equal(result.count, type === "utility" ? 9 : 2);
     assert.ok(result.estimatedCost > 0);
   }
+  incoming.directorIn = [{ source: { type: "skillDirector", data: { skillDirectorBuilt: false, resultText: "Previous" } } }];
+  assert.throws(() => describeRun({ id: "test", type: "videoModel", data: { model: "Seedance 2.5" } }, "generate"), /Update Final Prompt/);
 });
 
 test("Storyboard frame drops pass canvas images and local files to the import callback", () => {

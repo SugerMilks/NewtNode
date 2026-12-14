@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
 import { characterDialoguePrompt, characterVoicePromptForSource, characterVoiceReferenceInputs } from "../src/characterVoice.js";
 import { buildVideoGenerationRequest } from "../src/nodeRunners/videoModels.js";
+import { filmDirectorPlan } from "../src/filmDirectorPlan.js";
 import { characterBaseGenerationSignature, characterBaseVideoGenerationSignature } from "../src/characterSheetWorkflow.js";
 import { scenePortPoint } from "../src/nodeGeometry.js";
 import { remapImportedGraph } from "../src/workflowState.js";
@@ -213,6 +214,7 @@ test("Director expansion preserves new written dialogue and current Character vo
   const actor = character("Newt");
   const director = { id: "director", type: "skillDirector", data: { skillDirectorBuilt: true, resultText: '@Newt says "Hello again."', skillVideoModel: "Seedance 2.5", skillApproach: "cinematic", skillDirectorAudioMode: "production" } };
   const graph = { director: { characterIn: [connection(actor)] } };
+  Object.assign(director.data, filmDirectorPlan(director.data, graph.director).patch);
   const incoming = expandVideoDirectorPackageIncoming({ directorIn: [connection(director, "directorOut")] }, graph);
   assert.equal(incoming.characterIn[0].source.id, "Newt");
   const prompt = buildVideoModelPrompt(video, director.data.resultText, incoming, graph);
@@ -230,7 +232,7 @@ test("Director expansion preserves new written dialogue and current Character vo
 test("unsupported models and routes fail before a paid call; off mode retains existing behavior", async t => {
   t.mock.method(globalThis, "fetch", () => assert.fail("No network request expected"));
   const incoming = { characterIn: [connection(character("Newt"))] };
-  for (const data of [{ model: "Kling 4" }, { model: "MiniMax H3" }, { generateAudio: false }]) {
+  for (const data of [{ model: "Unavailable model" }, { generateAudio: false }]) {
     await assert.rejects(runVideoModelGeneration({ node: { ...video, data: { ...video.data, ...data } }, incoming, incomingByNode: {}, prompt: "A scene", index: 0 }), /Voice Reference Only/);
   }
   for (const port of ["startFrameIn", "endFrameIn"]) {
@@ -253,6 +255,7 @@ test("Music Video keeps its soundtrack and does not add competing voice-referenc
   const music = connection({ id: "music", type: "audio", data: { title: "Music", resultUrl: "/uploads/music.wav" } }, "audioOut");
   const director = { id: "director", type: "skillDirector", data: { skillDirectorBuilt: true, resultText: "@Newt sings along.", skillVideoModel: "Seedance 2.5", skillApproach: "music-video" } };
   const graph = { director: { musicIn: [music], characterIn: [connection(actor)] } };
+  Object.assign(director.data, filmDirectorPlan(director.data, graph.director).patch);
   const incoming = expandVideoDirectorPackageIncoming({ directorIn: [connection(director, "directorOut")] }, graph);
   const prompt = buildVideoModelPrompt(video, director.data.resultText, incoming, graph);
   assert.doesNotMatch(prompt, /VOICE REFERENCE ONLY|dialogue reference/);

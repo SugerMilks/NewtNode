@@ -5,6 +5,9 @@ import { fullResolutionImageProps } from "../mediaAssets.js";
 import { assistantLimits } from "../assistantConversation.js";
 import { assistantTitle, assistantTarget, assistantLinkedImages, assistantLinkedImagePatch } from "../assistantGraph.js";
 import { assistantQuickActions } from "../assistantQuickActions.js";
+import { useMyNewtVoice } from "../myNewt/useMyNewtVoice.js";
+import { appendDictation } from "../myNewt/voiceConfig.js";
+import { MyNewtVoiceButton } from "./MyNewtVoiceButton.jsx";
 import { OutputPortRow, PortHandle } from "./NodePorts.jsx";
 import "../assistant.css";
 
@@ -53,7 +56,7 @@ function AssetImage({ item, onPreview, className = "" }) {
   </div>;
 }
 
-function Conversation({ messages, onPreview }) {
+export function Conversation({ messages, onPreview }) {
   const list = useRef(null);
   const follow = useRef(true);
   const last = messages.at(-1);
@@ -76,12 +79,12 @@ function Conversation({ messages, onPreview }) {
   </div>;
 }
 
-function Composer({ data, busy, update, send, canGeneratePrompt }) {
+export function Composer({ data, busy, update, send, canGeneratePrompt, inspect = false, voice }) {
   const message = textValue(data.assistantMessage);
   const directGeneration = !message.trim() && canGeneratePrompt;
-  const canSend = !busy && (Boolean(message.trim()) || directGeneration);
-  return <form className="assistant-composer" onSubmit={event => { event.preventDefault(); event.stopPropagation(); if (canSend) send(); }}>
-      <textarea aria-label="Message Chat Model" placeholder="Message Chat Model..." rows={2} maxLength={assistantLimits.message} value={message}
+  const canSend = !busy && !voice?.active && message.length <= assistantLimits.message && (Boolean(message.trim()) || directGeneration);
+  return <form className="assistant-composer voice-entry" onSubmit={event => { event.preventDefault(); event.stopPropagation(); if (canSend) send(); }}>
+      <textarea aria-label="Message Chat Model" placeholder="Message Chat Model..." rows={2} maxLength={assistantLimits.message} value={message} disabled={voice?.active}
         onChange={event => update({ assistantMessage: event.target.value })}
         onKeyDown={event => {
           event.stopPropagation();
@@ -90,10 +93,11 @@ function Composer({ data, busy, update, send, canGeneratePrompt }) {
             if (canSend) send();
           }
         }} />
-      <button type="submit" className="assistant-icon-button assistant-primary" aria-label={directGeneration ? "Generate from Prompt output" : "Send message"}
+      {voice && <MyNewtVoiceButton chat voice={voice} disabled={busy} sendLabel="Send voice message" />}
+      {!voice?.active && <button type="submit" className="assistant-icon-button assistant-primary" aria-label={directGeneration ? "Generate from Prompt output" : "Send message"}
         title={directGeneration ? "Generate the current Prompt output with the connected Image Model's settings and generation count. Each image is billed separately."
-          : "Send to Chat Model. Visual prompts and explicit image requests can generate paid images with the connected model; questions and prompt-only requests stay in chat."}
-        disabled={!canSend}><ArrowUp size={17} aria-hidden="true" /></button>
+          : inspect ? "Send question to Chat Model" : "Send to Chat Model. Visual prompts and explicit image requests can generate paid images with the connected model; questions and prompt-only requests stay in chat."}
+        disabled={!canSend}><ArrowUp size={17} aria-hidden="true" /></button>}
   </form>;
 }
 
@@ -224,7 +228,7 @@ function AssistantContext({ data, update, incoming }) {
   </Disclosure>;
 }
 
-function ConversationDialog({ data, messages, images, selectedImage, targets, target, busy, update, send, canGeneratePrompt, onPreview, onClose, suspended }) {
+function ConversationDialog({ data, messages, images, selectedImage, targets, target, busy, update, send, canGeneratePrompt, onPreview, onClose, suspended, voiceContext }) {
   const dialogRef = useRef(null);
   const panelToggleRef = useRef(null);
   const settingsToggleRef = useRef(null);
@@ -233,6 +237,16 @@ function ConversationDialog({ data, messages, images, selectedImage, targets, ta
   const [panelOpen, setPanelOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 700px)").matches);
+  const voice = useMyNewtVoice({
+    scope: voiceContext.nodeId,
+    context: voiceContext,
+    disabled: busy || suspended || (compact && panelOpen),
+    onTranscript: (text, intent) => {
+      const draft = appendDictation(textValue(data.assistantMessage), text);
+      if (intent === "send" && draft.length <= assistantLimits.message) send(draft);
+      else update({ assistantMessage: draft });
+    }
+  });
   useEffect(() => {
     const media = window.matchMedia("(max-width: 700px)");
     const sync = () => setCompact(media.matches);
@@ -279,7 +293,9 @@ function ConversationDialog({ data, messages, images, selectedImage, targets, ta
       <section className="assistant-dialog-chat" aria-label="Conversation" inert={compact && panelOpen} aria-hidden={compact && panelOpen ? true : undefined}>
         <Conversation messages={messages} onPreview={onPreview} />
         <PromptProposal data={data} busy={busy} update={update} />
-        <Composer data={data} busy={busy} update={update} send={send} canGeneratePrompt={canGeneratePrompt} />
+        <Composer data={data} busy={busy} update={update} send={send} canGeneratePrompt={canGeneratePrompt} voice={voice} />
+        {voice.error && <p className="assistant-error" role="alert">{voice.error}</p>}
+        {textValue(data.assistantMessage).length > assistantLimits.message && <p className="assistant-error" role="alert">Shorten your message to {assistantLimits.message} characters before sending.</p>}
         {data.error && <p className="assistant-error" role="alert">{data.error}</p>}
       </section>
       <div id={panelId} className="assistant-dialog-drawer" inert={!panelOpen} aria-hidden={!panelOpen}>
@@ -300,7 +316,7 @@ export function AssistantNodeBody(props) {
   return <AssistantBody key={scope} {...props} />;
 }
 
-function AssistantBody({ node, config, outputPort, incoming = {}, onUpdate, onRun, running,
+function AssistantBody({ node, config, outputPort, incoming = {}, onUpdate, onRun, running, workflowContext,
   onConnectStart, onDisconnectInput, connectedPortKeys = new Set(), targets = [], onPreview, hidden = false }) {
   const [conversationOpen, setConversationOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -324,7 +340,8 @@ function AssistantBody({ node, config, outputPort, incoming = {}, onUpdate, onRu
   };
   const canGeneratePrompt = Boolean(target && target.data.status !== "running" && !target.data.outpaintBusy
     && textValue(data.resultText).trim() && !textValue(data.assistantProposal).trim());
-  const send = () => {
+  const send = voiceDraft => {
+    if (voiceDraft && !busy) return onRun(node, "assistant-chat", voiceDraft);
     if (!busy && (textValue(data.assistantMessage).trim() || canGeneratePrompt)) {
       onRun(node, textValue(data.assistantMessage).trim() ? "assistant-chat" : "assistant-generate-prompt");
     }
@@ -362,6 +379,7 @@ function AssistantBody({ node, config, outputPort, incoming = {}, onUpdate, onRu
     </section>
     {data.error && <p className="assistant-error" role="alert">{data.error}</p>}
     {conversationOpen && !hidden && <ConversationDialog data={data} messages={messages} images={images} selectedImage={selectedImage}
+      voiceContext={{ projectId: workflowContext?.projectId, projectName: workflowContext?.projectName, nodeId: node.id, source: "chat" }}
       targets={targets} target={target} busy={busy} update={update} send={send} canGeneratePrompt={canGeneratePrompt}
       suspended={previewOpen}
       onPreview={onPreview ? item => {

@@ -145,6 +145,17 @@ test("OpenAI parser uses Standard only, never Batch/Flex or malformed columns", 
   assert.throws(() => parseOpenAiPricing("<html>Cloudflare error</html>"));
 });
 
+test("Director 6.3 uses the Standard output and 30m write columns, never 12h or Fast prices", () => {
+  const header = "| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |";
+  const separator = "|" + " --- |".repeat(11);
+  const row = "| gpt-6.3-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |";
+  const page = ["Prices per 1M tokens.", "", "### Standard pricing data", "", header, separator, row,
+    "", "### Fast pricing data", "", header, separator, row.replace("$8.00", "$16.00")].join("\n");
+  const astra = parseOpenAiPricing(page).find(item => item.id === "openai:gpt-6.3-astra");
+  assert.deepEqual(astra.entry.points.map(point => point.amount), [8, 0.4, 10, 40, 16, 0.8, 20, 60]);
+  assert.throws(() => parseOpenAiPricing(page.replace("30m write", "12h write")), /columns changed/);
+});
+
 test("Google monitor extracts tables without executing page scripts or interpreting HTML as prices", () => {
   assert.deepEqual(googlePricingTables("<script>throw new Error()</script><table><tr><th>Paid Tier</th><td>$2</td></tr></table>"), ["Paid Tier $2"]);
   assert.throws(() => googlePricingTables("<html>timeout</html>"));
@@ -280,6 +291,8 @@ test("OpenAI estimates use verified short/long rates and preserve explicit test/
   const f = await fixture(t); await f.service.refresh(); setPricingCatalog(f.service.catalog());
   assert.equal(myNewtTokenCost("gpt-6-astra", { input_tokens: 300000, output_tokens: 1000 }), 6.075);
   assert.equal(myNewtTokenCost("gpt-6-astra", { input_tokens: 1000, output_tokens: 1000 }), 0.06);
+  assert.equal(myNewtTokenCost("gpt-6.3-astra", { input_tokens: 300000, output_tokens: 1000 }), 4.86);
+  assert.equal(myNewtTokenCost("gpt-6.3-astra", { input_tokens: 1000, output_tokens: 1000 }), 0.048);
   assert.equal(myNewtVoiceCost(60), 0.0045);
   const captured = currentOpenAiRates(myNewtModelRates);
   assert.equal(myNewtReasoningAllowance({ model: "gpt-6-astra", maxOutputTokens: 1000 }, 1000, false, captured), 0.0625);

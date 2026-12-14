@@ -3,16 +3,31 @@ import { isCoverageNode } from "../coveragePresets.js";
 import { normalizeMyNewtFavoriteModels } from "./favoriteModels.js";
 
 export const MY_NEWT_MODEL = "gpt-6-astra";
-export const myNewtDefaults = Object.freeze({
+export const myNewtBudgetLabels = Object.freeze({ llm: "LLM", image: "Image", video: "Video", audio: "Audio" });
+const taskBudgets = Object.freeze({ llm: 10, image: 10, video: 50, audio: 5 });
+
+function budgetLimit(value, fallback) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(1000, Math.max(0, value)) : fallback;
+}
+
+export function myNewtTaskBudgets(value) {
+  return Object.fromEntries(Object.entries(taskBudgets).map(([key, limit]) => [key, budgetLimit(value?.[key], limit)]));
+}
+
+// Loading an older project must not grant permissions that weren't saved.
+export const myNewtSavedDefaults = Object.freeze({
   brief: "", jobId: "", favoriteImageModel: "", favoriteVideoModel: "", allowExisting: false, allowImages: false, allowVideos: false,
-  approveRuns: true, approvePlan: true, autoReview: false, allowUnpricedGenerations: false, allowMediaInspection: true, localOnly: false, budget: 5, maxSteps: 40, maxMinutes: 60, intelligence: "high", reasoningMode: "auto"
+  approveRuns: true, approvePlan: true, autoReview: false, allowUnpricedGenerations: false, allowMediaInspection: true, localOnly: false, budget: 5, taskBudgets, maxSteps: 40, maxMinutes: 60, intelligence: "high", reasoningMode: "auto"
+});
+export const myNewtDefaults = Object.freeze({
+  ...myNewtSavedDefaults, budget: 100, allowExisting: true, allowImages: true, allowVideos: true, autoReview: true, allowUnpricedGenerations: true
 });
 
 // Only creative inputs are editable. Credentials, runtime flags, locks, and outputs never are.
 export const myNewtFields = Object.freeze({
   plainText: ["text"], text: ["text"],
   imageModel: ["prompt", "model", "resolution", "aspectRatio", "quality", "batchCount"],
-  videoModel: ["prompt", "model", "resolution", "aspectRatio", "duration", "generateAudio", "batchCount", "negativePrompt"],
+  videoModel: ["prompt", "model", "resolution", "aspectRatio", "duration", "generateAudio", "batchCount"],
   coverage: ["model", "coverageMethod", "resolution", "quality"],
   style: ["stylePreset", "gradePreset"],
   camera: ["shotPreset", "lensPreset", "typePreset"],
@@ -37,7 +52,8 @@ export function myNewtSettings(data = {}) {
     localOnly: data.localOnly === true,
     intelligence: myNewtIntelligence(data.intelligence).value,
     reasoningMode: ["auto", "economy", "best"].includes(data.reasoningMode) ? data.reasoningMode : "auto",
-    budget: clamp(data.budget, myNewtDefaults.budget, 0.25, 1000),
+    budget: budgetLimit(Number(data.budget), myNewtSavedDefaults.budget),
+    taskBudgets: myNewtTaskBudgets(data.taskBudgets),
     maxSteps: Math.round(clamp(data.maxSteps, 40, 1, 100)),
     maxMinutes: Math.round(clamp(data.maxMinutes, 60, 1, 240))
   };

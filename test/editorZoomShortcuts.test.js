@@ -43,21 +43,25 @@ test("keyboard zoom uses icon steps and limits, including old or invalid saved v
   assert.equal(editorZoomStep(8, -1), 8);
 });
 
-test("canvas routing zooms only its sole selected Editor, never another node or an active drag", () => {
+test("canvas routing zooms only its sole unlocked Editor, never another node or an active drag", () => {
   const source = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
   const start = source.indexOf("      const editorZoomDirection = editorTimelineZoomDirection(event);");
   const end = source.indexOf('\n      if (event.key === "Backspace"', start);
   assert.ok(start > 0 && end > start);
-  const route = new Function("event", "canvasRef", "dragState", "selectedNodeIds", "nodes", "updateNode", "editorTimelineZoomDirection", "editorZoomStep", source.slice(start, end));
+  const route = new Function("event", "canvasRef", "dragState", "selectedNodeIds", "nodes", "updateNode", "editorTimelineZoomDirection", "editorZoomStep", "groupView", source.slice(start, end));
+  const groupView = { lockedIds: new Set(["b"]) };
   const canvas = element(), nodes = [{ id: "a", type: "editor", data: { editorZoom: 48 } }, { id: "b", type: "editor", data: { editorZoom: 80 } }, { id: "text", type: "plainText" }];
   const run = (selected, target = canvas, dragState = null) => {
     const calls = [], event = keyEvent("+", { target });
-    route(event, { current: canvas }, dragState, selected, nodes, (...args) => calls.push(args), editorTimelineZoomDirection, editorZoomStep);
+    route(event, { current: canvas }, dragState, selected, nodes, (...args) => calls.push(args), editorTimelineZoomDirection, editorZoomStep, groupView);
     return { calls, event };
   };
   const accepted = run(["a"]);
   assert.deepEqual(accepted.calls, [["a", { editorZoom: 48 * 1.4 }]]);
   assert.equal(accepted.event.defaultPrevented, true);
+  assert.deepEqual(run(["b"]).calls, []);
+  groupView.lockedIds.clear();
+  assert.deepEqual(run(["b"]).calls, [["b", { editorZoom: 80 * 1.4 }]]);
   for (const selected of [[], ["text"], ["a", "b"], ["a", "text"], ["missing"]]) assert.deepEqual(run(selected).calls, []);
   assert.deepEqual(run(["a"], element("button")).calls, []);
   assert.deepEqual(run(["a"], canvas, { type: "nodes" }).calls, []);

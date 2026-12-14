@@ -1,3 +1,4 @@
+import { groupConnectionError } from "../../src/canvasGroups.js";
 import { isReframeNode } from "../../src/cameraCoverage.js";
 
 // Exercise the actual canvas handlers with isolated state, never a saved project.
@@ -22,7 +23,7 @@ export function createConnectionHarness(source, options = {}) {
   return {
     state,
     finishConnection(event) {
-      return handler("finishConnection", "canCreateEdge", {
+      const bindings = {
         draftEdge: state.draftEdge,
         dragState: state.dragState,
         document: options.document,
@@ -42,7 +43,13 @@ export function createConnectionHarness(source, options = {}) {
         resetCoverageOutputPatch: () => ({ resultItems: [] }),
         screenToScene: (x, y) => ({ x, y }),
         openNodeContextMenuAtPoint
-      })(event);
+      };
+      const replacesInput = handler("replacesInput", "canvasConnectionError", bindings);
+      const canvasConnectionError = handler("canvasConnectionError", "getSelectedGroupsForNodeIds", {
+        ...bindings, replacesInput, groupConnectionError, edges: state.edges,
+        groupView: options.groupView || { owner: new Map() }
+      });
+      return handler("finishConnection", "canCreateEdge", { ...bindings, replacesInput, canvasConnectionError })(event);
     },
     openContextMenu(event) {
       return handler("openCanvasContextMenu", "openNodeContextMenuAtPoint", { openNodeContextMenuAtPoint })(event);

@@ -2,10 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  buildKreaMiniMaxH3Input,
   buildKreaImageInput,
-  estimateKreaMiniMaxH3Cost,
-  estimateKreaKlingCost,
   extractKreaJobResultUrl,
   extractKreaJobResultUrls,
   kreaErrorMessage,
@@ -19,12 +16,6 @@ test("Fal remains preferred when Fal and Krea are both enabled", () => {
   assert.equal(resolveFalKreaProvider({ falKey: "fal-key", kreaKey: "krea-key" }), "fal");
   assert.equal(resolveFalKreaProvider({ falKey: "", kreaKey: "krea-key" }), "krea");
   assert.equal(resolveFalKreaProvider({ falKey: "", kreaKey: "" }), "");
-});
-
-test("Krea Kling 4 is independently available through its documented endpoint", () => {
-  assert.equal(supportsKreaModel("video", "Kling 4"), true);
-  assert.equal(kreaEndpointForModel("video", "Kling 4"), "/generate/video/kling/kling-4");
-  assert.equal(kreaEndpointForModel("video", "Kling O3 Pro"), "/generate/video/kling/kling-3.0");
 });
 
 test("Krea job lookups briefly retry a not-found response", () => {
@@ -71,38 +62,8 @@ test("current shared NewtNode models resolve to Krea endpoints", () => {
 
   assert.equal(kreaEndpointForModel("video", "Seedance 2.0"), "/generate/video/bytedance/seedance-2");
   assert.equal(kreaEndpointForModel("video", "Seedance 2.5"), "/generate/video/bytedance/seedance-2-5");
-  assert.equal(kreaEndpointForModel("video", "MiniMax H3"), "/generate/video/minimax/hailuo-3");
-  assert.equal(kreaEndpointForModel("video", "Kling O3 Pro"), "/generate/video/kling/kling-3.0");
   assert.equal(kreaEndpointForModel("model3d", "Hunyuan 3D 3.1 Pro"), "/generate/3d/tencent/hunyuan3d-3.1-pro");
   assert.equal(supportsKreaModel("image", "REVE 2.1"), false);
-});
-
-test("MiniMax H3 Krea input matches the current unified endpoint schema", () => {
-  assert.deepEqual(buildKreaMiniMaxH3Input({
-    prompt: "Image 1 crosses toward Video 1",
-    startImage: "https://example.com/start.png",
-    endImage: "https://example.com/end.png",
-    referenceImages: Array.from({ length: 12 }, (_value, index) => `https://example.com/image-${index}.png`),
-    referenceVideos: Array.from({ length: 5 }, (_value, index) => `https://example.com/video-${index}.mp4`),
-    referenceAudios: Array.from({ length: 4 }, (_value, index) => `https://example.com/audio-${index}.wav`),
-    aspectRatio: "Adaptive",
-    duration: "15 seconds"
-  }), {
-    prompt: "Image 1 crosses toward Video 1",
-    start_image: "https://example.com/start.png",
-    end_image: "https://example.com/end.png",
-    aspect_ratio: "adaptive",
-    reference_images: Array.from({ length: 9 }, (_value, index) => `https://example.com/image-${index}.png`),
-    reference_videos: Array.from({ length: 3 }, (_value, index) => `https://example.com/video-${index}.mp4`),
-    reference_audios: Array.from({ length: 3 }, (_value, index) => `https://example.com/audio-${index}.wav`),
-    duration: 15
-  });
-});
-
-test("MiniMax H3 Krea cost follows the current output and reference rates", () => {
-  const cost = estimateKreaMiniMaxH3Cost({ durationSeconds: 10, referenceImageCount: 7 });
-  assert.equal(cost.amountUsd, 1.449);
-  assert.equal(cost.referenceImageCostUsd, 0.084);
 });
 
 test("OpenAI Image 2 Krea input preserves high quality, references, and output controls", () => {
@@ -146,9 +107,4 @@ test("Krea job URL extraction accepts string, object, and typed model results", 
     }),
     "https://example.com/model.glb"
   );
-});
-
-test("Krea Kling cost uses mode and audio-specific published rates", () => {
-  assert.equal(estimateKreaKlingCost({ durationSeconds: 5, generateAudio: false, mode: "pro" }).amountUsd, 1.176);
-  assert.equal(estimateKreaKlingCost({ durationSeconds: 5, generateAudio: true, mode: "4k" }).amountUsd, 2.205);
 });

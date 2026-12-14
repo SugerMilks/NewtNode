@@ -51,5 +51,5 @@ test("ReFrame is manual, image-typed and never leaks fidelity prompts", () => {
   const mediaType = isolated("nodeResultMediaType", "buildIncomingByNode"); assert.equal(mediaType(node), "image");
   assert.match(source, /if \(isReframeNode\(source\)\) return \[\];/);
   assert.match(source, /manualOnly: \[[^\]]*"cameraCoverage"/);
-  assert.match(source, /replacesSingleCoverageInput = .*isReframeNode/);
+  assert.match(source, /function replacesInput\(to\)[^}]+isReframeNode\(target\)[^\n]+to\.port === "imageIn"/);
 });

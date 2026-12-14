@@ -10,12 +10,17 @@
 .quick-image-edit button[aria-label] { width: 36px; height: 36px; padding: 8px; }
 .quick-edit-toolbar { display: flex; gap: 8px; align-items: center; min-height: 52px; padding: 8px 16px; box-sizing: border-box; }
 .quick-edit-toolbar button[aria-pressed="true"] { color: #e6cf35; border-color: #a79527; }
+.quick-edit-marker-tool { position: relative; display: flex; z-index: 1; }
+.quick-edit-marker-tool .quick-edit-marker-tip { top: calc(100% + 6px); bottom: auto; width: min(300px, calc(100vw - 56px)); pointer-events: none; }
+.quick-edit-marker-tip span { display: block; background: rgba(221, 198, 49, .1); border-radius: 5px; padding: 7px 8px; }
 .quick-edit-comparison { display: flex; gap: 4px; }
 .quick-edit-stage { position: relative; display: flex; align-items: center; justify-content: center; flex: 1; min-height: 100px; overflow: clip; isolation: isolate; contain: paint; background: #101010; touch-action: none; cursor: grab; }
 .quick-edit-stage.marking { cursor: crosshair; }
 .quick-edit-image { position: relative; flex: 0 0 auto; transform-origin: center; will-change: transform; }
 .quick-edit-image img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; pointer-events: none; }
 .quick-edit-image .quick-edit-result { position: absolute; inset: 0; }
+.quick-edit-wipe { position: absolute; pointer-events: none; }
+.quick-edit-wipe .comparison-divider { pointer-events: auto; }
 .quick-image-edit button.quick-edit-marker { position: absolute; transform: translate(-50%, -50%) scale(var(--marker-scale, 1)); width: 24px; height: 24px; min-height: 24px; padding: 0; border: 1px solid #151515; border-radius: 50%; color: #151515; background: #e6cf35; font-size: 12px; font-weight: 700; line-height: 1; box-shadow: 0 0 0 1px #fff7; }
 .quick-image-edit .quick-edit-marker:hover:not(:disabled) { background: #fff08a; }
 .quick-edit-progress { position: absolute; right: 16px; top: 16px; display: flex; align-items: center; gap: 8px; padding: 10px; background: #191919ed; border-radius: 6px; pointer-events: none; }

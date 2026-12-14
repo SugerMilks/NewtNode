@@ -106,7 +106,7 @@ export class ProviderPricing {
         if (references || options.hasVideoReference || /OpenAI/.test(options.model) || /auto/i.test(options.duration)) return fallback;
         const input = options.kind === "image" ? buildAtlasImageRequest({ model: options.model, prompt: "Price estimate", resolution: options.resolution, aspectRatio: options.aspectRatio })
           : buildAtlasVideoRequest({ model: options.model, prompt: "Price estimate", duration: options.duration, resolution: options.resolution,
-            aspectRatio: options.aspectRatio, generateAudio: options.model === "MiniMax H3" || options.generateAudio });
+            aspectRatio: options.aspectRatio, generateAudio: options.generateAudio });
         quote = await this.atlasInput(input, key);
       }
     } catch { return fallback; }

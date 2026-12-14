@@ -3,7 +3,7 @@ import { workflowContextPayload } from "../workflowContext.js";
 import { normalizeVideoGenerationResult } from "./videoModels.js";
 import { selectedSeedanceDraft, finishedSeedanceDraftState, seedanceFinishedResult, seedanceDraftCompletionResolutions } from "../seedanceDraft.js";
 
-export async function finishSeedanceDraft({ node, workflowContext, getCurrent, update, complete = nodeApi.completeSeedanceDraft }) {
+export async function finishSeedanceDraft({ node, workflowContext, getCurrent, update, blockedReason = "", complete = nodeApi.completeSeedanceDraft }) {
   const draft = selectedSeedanceDraft(node.data);
   if (!draft || node.data.status === "running") return { status: "skipped" };
   const receiptId = draft.seedanceDraft.receiptId;
@@ -14,6 +14,7 @@ export async function finishSeedanceDraft({ node, workflowContext, getCurrent, u
     update(finishedSeedanceDraftState(node.data, receiptId, finished));
     return { status: "complete" };
   }
+  if (blockedReason) return { status: "error", error: new Error(blockedReason) };
   const operation = crypto.randomUUID();
   update({ status: "running", seedanceFinishing: operation, seedanceFinishingResolution: resolution, error: "" });
   const current = () => {

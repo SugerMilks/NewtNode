@@ -137,12 +137,16 @@ test("the backend will not finish when an approved media deliverable is absent",
   const job = await start(); assert.equal(job.status, "waiting"); assert.match(job.message, /Completion check/);
 });
 
-test("follow-up tasks retain created-node access, outputs context and independent budget/checkpoint", async (t) => {
+test("follow-up tasks retain created-node access, outputs context and independent category budgets/checkpoint", async (t) => {
   const { service, start } = await fixture(t, { invoke: async () => response("finish", { message: "Finished" }) });
   const first = await start({}, { checkpoint: myNewtCheckpoint(graph) }); first.createdIds = ["image"];
   const second = await start({}, { parentId: first.id, brief: "Make the second frame wider", checkpoint: myNewtCheckpoint(graph, "Before follow-up") });
   assert.notEqual(first.id, second.id); assert.deepEqual(second.createdIds, ["image"]); assert.deepEqual(second.newIds, []);
   assert.equal(second.parentId, first.id); assert.equal(second.checkpoint.name, "Before follow-up");
+  const usage = service.public(second).budgetUsage;
+  assert.ok(first.spent > 0 && second.spent > 0);
+  assert.equal(usage.llm.spent, second.spent);
+  assert.equal(usage.overall.spent, first.spent + second.spent);
   assert.equal((await service.history(owner)).length, 2);
   const restored = await service.recover(second.id, owner);
   assert.equal(restored.job.status, "stopped"); assert.ok(restored.checkpoint.graph.nodes.length);
@@ -220,6 +224,96 @@ test("independent canvas updates do not change the task's spend, reservations or
   assert.equal(job.spent, before.spent); assert.deepEqual(job.reservations, before.reservations);
   assert.equal(job.settings.budget, before.budget); assert.equal(calls, before.calls);
   assert.equal(service.public(job).remaining, before.budget - before.spent);
+});
+
+test("category limits reserve, settle, retain unpriced estimates and block independently", () => {
+  const job = { spent: 0, settings: { budget: 100, taskBudgets: { llm: 1, image: 2, video: 3, audio: 4 } } };
+  for (const [index, category] of ["llm", "image", "video", "audio"].entries()) {
+    const label = category === "llm" ? "storyboard-qc" : `generate-${category}`;
+    const limit = index + 1;
+    reserveMyNewtCost(job, category, limit, label);
+    assert.throws(() => reserveMyNewtCost(job, "blocked", 0.01, label), /task budget/);
+    assert.throws(() => reserveMyNewtCost(job, "unpriced", null, label, { allowUnpriced: true }), /task budget/);
+    settleMyNewtCost(job, category, limit - 0.25);
+    settleMyNewtCost(job, category, limit);
+    assert.equal(job.spentByCategory[category], limit - 0.25);
+    reserveMyNewtCost(job, category, 0.25, label);
+    settleMyNewtCost(job, category, null);
+    assert.equal(job.reservations[category].state, "uncertain");
+  }
+  assert.equal(job.spent, 9);
+  assert.equal(reservedTotal(job), 1);
+});
+
+test("zero LLM allowance blocks the first paid step, and a full image batch checks its own cap", async t => {
+  const { service, start } = await fixture(t, { invoke: async () => response("run", { nodeId: "image" }) });
+  const blocked = await start({ budget: 100, taskBudgets: { llm: 0 } });
+  assert.equal(blocked.status, "paused");
+  assert.match(blocked.message, /LLM task budget/);
+  assert.equal(blocked.steps, 0);
+  await service.control(blocked.id, { ...owner, action: "stop" });
+  const job = await start({ budget: 100, taskBudgets: { image: 1 }, approveRuns: false });
+  const actionId = job.pending.id;
+  await service.prepare(job.id, { ...owner, actionId, preview: { estimatedCost: 1.25, count: 9 } });
+  assert.equal(await service.claim(job.id, { ...owner, actionId, clientId: "test" }), null);
+  assert.match(job.message, /Image task budget.*complete node batch/);
+  assert.equal(job.status, "paused");
+  assert.deepEqual(job.receipts, {});
+});
+
+test("nested costs stay in their category, cached receipts settle once, and a budget failure pauses before relay", async t => {
+  let submissions = 0;
+  const { service, start } = await fixture(t, { invoke: async () => response("run", { nodeId: "image" }),
+    relay: async () => { submissions++; return { status: 200, data: { cost: { amountUsd: 1 } } }; } });
+  const job = await start({ budget: 100, taskBudgets: { image: 1 }, approveRuns: false });
+  const action = { ...owner, actionId: job.pending.id, clientId: "test" };
+  await service.claim(job.id, action);
+  const image = { ...action, sequence: 1, route: "/api/node/generate-image", body: { nodeId: "image", model: "Nano Banana Pro" } };
+  await service.request(job.id, image);
+  await service.request(job.id, image);
+  await service.request(job.id, { ...image, sequence: 2, route: "/api/node/storyboard-qc" });
+  const { budgetUsage } = service.public(job);
+  assert.equal(budgetUsage.image.remaining, 0);
+  assert.ok(budgetUsage.llm.spent > 1);
+  assert.equal(budgetUsage.video.remaining, 50);
+  await assert.rejects(service.request(job.id, { ...image, sequence: 3 }), /Image task budget/);
+  assert.equal(job.status, "paused");
+  assert.equal(submissions, 2);
+  assert.equal(Object.keys(job.receipts).length, 2);
+});
+
+test("project ceiling includes older node IDs and unsettled costs after restart but never other projects", async t => {
+  const { service, start } = await fixture(t);
+  const previous = await start({ budget: 100 });
+  await service.control(previous.id, { ...owner, action: "stop" });
+  await service.edit(previous.id, job => {
+    reserveMyNewtCost(job, "video", 45, "generate-video");
+    settleMyNewtCost(job, "video", 45);
+    reserveMyNewtCost(job, "pending", 5, "generate-image");
+  });
+  const restored = new MyNewtService({ directory: service.directory, getKey: () => "mock",
+    invoke: async () => response("ask", { message: "Review" }) });
+  await restored.ready;
+  const replacement = { projectId: owner.projectId, nodeId: "new-agent" };
+  const { tasks, projectUsage } = await restored.history({ ...replacement, includeProjectUsage: true });
+  assert.equal(tasks.length, 0);
+  assert.equal(projectUsage.spent, previous.spent);
+  assert.equal(projectUsage.reserved, 5);
+  const run = async projectId => {
+    const task = await restored.start({ ...replacement, projectId, brief: "Review the workflow", settings: { budget: 50 }, snapshot: snapshot() });
+    await wait(restored);
+    return restored.public(restored.jobs.get(task.id));
+  };
+  const blocked = await run(owner.projectId);
+  assert.equal(blocked.status, "paused");
+  assert.equal(blocked.spent, 0);
+  assert.equal(blocked.budgetUsage.video.remaining, 50);
+  assert.equal(blocked.remaining, 0);
+  assert.match(blocked.message, /Overall project budget/);
+  const independent = await run("other");
+  assert.equal(independent.status, "waiting");
+  assert.equal(independent.budgetUsage.overall.spent, independent.spent);
+  assert.equal(independent.budgetUsage.overall.reserved, 0);
 });
 
 test("budget reservations belong to one task and explain the unsubmitted next-call allowance", () => {

@@ -226,9 +226,9 @@ test("image maximum references are retained, including duplicates", async (t) =>
   assert.equal(h.client.upload.mock.callCount(), 10);
 });
 
-test("video frame preprocessing preserves source aspect for 2.5/H3 and requested aspect for 2.0", async (t) => {
+test("video frame preprocessing preserves source aspect for 2.5 and requested aspect for 2.0", async (t) => {
   for (const [model, id, sourceAspect] of [["Seedance 2.0", "bytedance/seedance-2.0", false],
-    ["Seedance 2.5", "bytedance/seedance-2.5", true], ["MiniMax H3", "minimax/h3", true]]) {
+    ["Seedance 2.5", "bytedance/seedance-2.5", true]]) {
     const h = setup(t);
     const start = asset("start.png");
     const options = Object.freeze({ model, prompt, startImage: start, endImage: "/uploads/end.png", aspectRatio: "9:16", generateAudio: false });
@@ -238,8 +238,8 @@ test("video frame preprocessing preserves source aspect for 2.5/H3 and requested
     assert.equal(body.ratio, sourceAspect ? "adaptive" : "9:16");
     assert.equal(result.sourceAspect, sourceAspect);
     assert.equal(body.image, url("start.png"));
-    assert.equal(body[model === "MiniMax H3" ? "end_image" : "last_image"], url("end.png"));
-    assert.equal(body.generate_audio, model === "MiniMax H3" ? undefined : false);
+    assert.equal(body.last_image, url("end.png"));
+    assert.equal(body.generate_audio, false);
     assert.equal(h.client.upload.mock.calls[0].arguments[0], start);
     assert.deepEqual(h.events, [["validate", "video"], ["upload", "start.png"], ["read", "/uploads/end.png"], ["upload", "end.png"], ["generate", "video"]]);
     assert.equal(options.aspectRatio, "9:16");
@@ -251,22 +251,21 @@ test("video frame preprocessing preserves source aspect for 2.5/H3 and requested
 });
 
 test("text video requests preserve aspect and Seedance audio toggles without source-aspect mode", async (t) => {
-  for (const model of ["Seedance 2.0", "Seedance 2.5", "MiniMax H3"]) for (const generateAudio of [false, true]) {
+  for (const model of ["Seedance 2.0", "Seedance 2.5"]) for (const generateAudio of [false, true]) {
     const h = setup(t);
     const result = await h.media.video({ model, prompt, aspectRatio: "1:1", generateAudio }, key);
     const body = submitted(h);
     assert.ok(body.model.endsWith("/text-to-video"));
     assert.equal(body.ratio, "1:1");
     assert.equal(result.sourceAspect, false);
-    // H3 has native audio and no disable field; local silencing remains the caller's responsibility.
-    assert.equal(body.generate_audio, model === "MiniMax H3" ? undefined : generateAudio);
+    assert.equal(body.generate_audio, generateAudio);
     assert.equal(h.client.upload.mock.callCount(), 0);
     assert.equal(h.readLocalAsset.mock.callCount(), 0);
   }
 });
 
 test("video references retain native bytes, per-type order, audio and mention bindings", async (t) => {
-  for (const model of ["Seedance 2.0", "Seedance 2.5", "MiniMax H3"]) {
+  for (const model of ["Seedance 2.0", "Seedance 2.5"]) {
     const h = setup(t);
     const native = asset("native.png");
     const options = Object.freeze({ model, prompt: "[Image1] beside Image2 with [Video1] and Audio1.",
@@ -279,37 +278,30 @@ test("video references retain native bytes, per-type order, audio and mention bi
     assert.equal(h.client.upload.mock.calls[1].arguments[0], native);
     assert.deepEqual(h.client.upload.mock.calls.map((call) => call.arguments[0].fileName), ["first.png", "native.png", "clip.mp4", "track.wav"]);
     assert.deepEqual(h.readLocalAsset.mock.calls.map((call) => call.arguments[0]), ["/uploads/first.png", "/uploads/clip.mp4", "/uploads/track.wav"]);
-    if (model === "MiniMax H3") {
-      assert.deepEqual(body.refers, [{ url: url("first.png"), type: "image" }, { url: url("native.png"), type: "image" },
-        { url: url("clip.mp4"), type: "video" }, { url: url("track.wav"), type: "audio" }]);
-      assert.equal(body.prompt, options.prompt);
-    } else {
-      assert.deepEqual(body.reference_images, [url("first.png"), url("native.png")]);
-      assert.deepEqual(body.reference_videos, [url("clip.mp4")]);
-      assert.deepEqual(body.reference_audios, [url("track.wav")]);
-      assert.equal(body.prompt, model === "Seedance 2.5" ? "@Image1 beside @Image2 with @Video1 and @Audio1."
-        : "image 1 beside image 2 with video 1 and audio 1.");
-      assert.equal(body.generate_audio, false);
-      assert.equal(body.omni_reference_task_type, model === "Seedance 2.5" ? "reference" : undefined);
-    }
+    assert.deepEqual(body.reference_images, [url("first.png"), url("native.png")]);
+    assert.deepEqual(body.reference_videos, [url("clip.mp4")]);
+    assert.deepEqual(body.reference_audios, [url("track.wav")]);
+    assert.equal(body.prompt, model === "Seedance 2.5" ? "@Image1 beside @Image2 with @Video1 and @Audio1."
+      : "image 1 beside image 2 with video 1 and audio 1.");
+    assert.equal(body.generate_audio, false);
+    assert.equal(body.omni_reference_task_type, model === "Seedance 2.5" ? "reference" : undefined);
   }
 });
 
-test("video preflight rejects every per-type cap, H3 total cap and invalid routes before reads/uploads", async (t) => {
+test("video preflight rejects every per-type cap and invalid routes before reads/uploads", async (t) => {
   const invalid = [];
-  for (const [model, caps] of [["Seedance 2.0", [9, 3, 3]], ["Seedance 2.5", [30, 10, 10]], ["MiniMax H3", [9, 3, 3]]]) {
+  for (const [model, caps] of [["Seedance 2.0", [9, 3, 3]], ["Seedance 2.5", [30, 10, 10]]]) {
     for (const [index, field] of ["images", "videos", "audios"].entries()) {
       invalid.push({ model, images: localRefs(1), [field]: localRefs(caps[index] + 1, field === "audios" ? "wav" : field === "videos" ? "mp4" : "png") });
     }
     invalid.push({ model, startImage: "/uploads/start.png", images: localRefs(1) }, { model, endImage: "/uploads/end.png" });
   }
   invalid.push(
-    { model: "MiniMax H3", images: localRefs(9), videos: localRefs(3, "mp4"), audios: localRefs(1, "wav") },
-    { model: "MiniMax H3", resolution: "480P" }, { model: "Seedance 2.5", duration: 31 },
+    { model: "Seedance 2.5", duration: 31 },
     { model: "Seedance 2.0", duration: 16 }, { model: "Seedance 2.5", resolution: "8K" },
-    { model: "Seedance 2.0", audios: localRefs(1, "wav") }, { model: "MiniMax H3", audios: localRefs(1, "wav") },
+    { model: "Seedance 2.0", audios: localRefs(1, "wav") },
     { model: "Seedance 2.5", prompt: "[Image2] moves", images: localRefs(1) },
-    { model: "Kling O3 Pro", startImage: "/uploads/start.png" }, { model: "Kling O3 4K" }
+    { model: "Unavailable model", startImage: "/uploads/start.png" }
   );
   for (const options of invalid) {
     const h = setup(t);
@@ -324,14 +316,14 @@ test("video asset validation receives native sources and preprocessed ratio/audi
   const start = asset("start.png");
   h.validateVideoAssets.mock.mockImplementation(async (options) => {
     noTransfers(h);
-    assert.equal(options.model, "MiniMax H3");
+    assert.equal(options.model, "Seedance 2.5");
     assert.equal(options.aspectRatio, "auto");
-    assert.equal(options.generateAudio, true);
+    assert.equal(options.generateAudio, false);
     assert.equal(options.startImage, start);
     assert.equal(options.endImage, "/uploads/end.png");
     assert.deepEqual(options.images, []);
   });
-  await h.media.video({ model: "MiniMax H3", prompt, startImage: start, endImage: "/uploads/end.png",
+  await h.media.video({ model: "Seedance 2.5", prompt, startImage: start, endImage: "/uploads/end.png",
     aspectRatio: "16:9", generateAudio: false }, key);
   assert.equal(h.validateVideoAssets.mock.callCount(), 1);
   assert.equal(h.client.generate.mock.callCount(), 1);
@@ -361,13 +353,12 @@ test("native video/audio validation failures stop uploads and generation without
 });
 
 test("video references at their limits are uploaded without truncation", async (t) => {
-  for (const [model, counts] of [["Seedance 2.0", [9, 3, 3]], ["Seedance 2.5", [30, 10, 10]], ["MiniMax H3", [6, 3, 3]]]) {
+  for (const [model, counts] of [["Seedance 2.0", [9, 3, 3]], ["Seedance 2.5", [30, 10, 10]]]) {
     const h = setup(t);
     await h.media.video({ model, prompt, images: localRefs(counts[0]), videos: localRefs(counts[1], "mp4"), audios: localRefs(counts[2], "wav") }, key);
     const body = submitted(h);
     assert.equal(h.client.upload.mock.callCount(), counts.reduce((sum, count) => sum + count, 0));
-    if (model === "MiniMax H3") assert.equal(body.refers.length, 12);
-    else for (const [index, field] of ["images", "videos", "audios"].entries()) assert.equal(body[`reference_${field}`].length, counts[index]);
+    for (const [index, field] of ["images", "videos", "audios"].entries()) assert.equal(body[`reference_${field}`].length, counts[index]);
   }
 });
 

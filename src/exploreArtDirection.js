@@ -24,9 +24,55 @@ export const exploreMediumGuidance = Object.freeze({
   "Strange as Fuk": "Inventive surreal art direction with coherent visual logic. Explore unexpected spatial and material ideas within the brief; protect referenced identities, anatomy, branding and any locked scene content."
 });
 
+export const characterDesignTask = "Character Design";
+
 // Each axis has nine deliberately contrasting strategies. These are starting points
 // for the planner, not fixed scenes or a substitute for the user's explicit constraints.
 const axes = {
+  silhouette: [
+    "An upright column of long, clean shapes with a narrow footprint.",
+    "A low, compact silhouette built from interlocking rounded masses.",
+    "Broad upper forms tapering toward a lighter, narrower base.",
+    "A grounded triangular outline with visual weight near the base.",
+    "An angular, wiry rhythm with clear negative space between forms.",
+    "A flowing S-curve with soft transitions between large and small shapes.",
+    "A sturdy, squared-off shape language with a strong center of gravity.",
+    "An asymmetric contour, balancing one dominant mass against smaller ones.",
+    "A striking contrast between one oversized primary form and fine, delicate secondary shapes."
+  ],
+  features: [
+    "Long planes, a pronounced profile and a subtle resting expression.",
+    "Soft, rounded contours with wide-set focal features and an open gaze.",
+    "A strong horizontal brow and a blunt, compact profile.",
+    "A tapered face with sharply defined cheek planes and an alert gaze.",
+    "A broad face with a low brow and a quiet, steady expression.",
+    "A high forehead, small concentrated features and a curious expression.",
+    "An expressive, slightly asymmetric face with a recognizable half-smile.",
+    "A heavy lower face balanced against finely detailed eyes.",
+    "A delicate profile with a bold, distinctive outer head shape."
+  ],
+  wardrobe: [
+    "Functional, close-fitting construction with precise seams and minimal hardware.",
+    "One loose enveloping outer shape with generous folds.",
+    "Structured, formal tailoring with a deliberate vertical rhythm.",
+    "Soft, overlapping layers with a hand-finished edge.",
+    "Hardwearing repaired materials that suggest a history of use.",
+    "A single graphic motif repeated at two different scales.",
+    "An asymmetric fastening or drape that creates a clear diagonal.",
+    "Contrasting rigid panels and flexible joints arranged around the character's work.",
+    "An understated outfit with a single distinctive signature detail."
+  ],
+  gesture: [
+    "Calm authority, standing tall with relaxed shoulders.",
+    "Curiosity, a slight forward lean and an attentive gaze.",
+    "A guarded stance, elbows close and weight drawn back.",
+    "Unhurried confidence with the weight settled on one side.",
+    "A poised, balanced stance suggesting readiness to move.",
+    "Easy warmth, an open stance with a subtle head tilt.",
+    "Measured precision, deliberate hand placement and economical movement.",
+    "A light, springy posture with a playful shift of balance.",
+    "Quiet determination, firmly planted feet and a steady gaze."
+  ],
   camera: [
     "Ground-level, very wide-angle perspective; foreground scale and upward convergence make the subject monumental.",
     "True overhead view; read the subject as a graphic arrangement rather than an eye-level portrait.",
@@ -102,10 +148,17 @@ function shuffle(values, random) {
   return result;
 }
 
-export function exploreContrastBriefs({ count, exploreMode, action, preserveImageContent, creativeTask, supplied, random = Math.random }) {
+export function exploreContrastBriefs({ count, exploreMode, action, preserveImageContent, hasCharacter, creativeTask, supplied, random = Math.random }) {
   const enabled = exploreMode !== false && ["explore", "push"].includes(action);
-  const keys = !enabled ? [] : preserveImageContent ? ["lighting", "palette", "texture", "tonalDesign"]
-    : [creativeTask === "Brand / Logo" || creativeTask === "Abstract" ? "graphicView" : "camera", "composition", "lighting", "palette", "artDirection", "texture"];
+  let keys = [];
+  if (enabled && preserveImageContent) keys = ["lighting", "palette", "texture", "tonalDesign"];
+  else if (enabled && creativeTask === characterDesignTask) {
+    keys = hasCharacter || action === "push"
+      ? ["gesture", "lighting", "texture", "tonalDesign"]
+      : ["silhouette", "features", "wardrobe", "gesture", "texture", "palette"];
+  } else if (enabled) {
+    keys = [creativeTask === "Brand / Logo" || creativeTask === "Abstract" ? "graphicView" : "camera", "composition", "lighting", "palette", "artDirection", "texture"];
+  }
   if (supplied != null) {
     if (!Array.isArray(supplied) || supplied.length !== (enabled ? count : 0)
       || supplied.some(brief => !brief || typeof brief !== "object" || Array.isArray(brief) || Object.keys(brief).length !== keys.length

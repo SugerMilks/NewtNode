@@ -1,3 +1,4 @@
+import { imageRecipe } from "../generationRecipes.js";
 import { nodeApi } from "../api/newtApi.js";
 import { isNanoBanana3Model } from "../nanoBanana3.js";
 import { characterSheetGenerationSettings } from "../characterSheetModels.js";
@@ -7,7 +8,7 @@ import { characterVideoBaseReferences } from "../characterVideoSheets.js";
 import { isAutoCharacterWardrobe } from "../characterAutoWardrobe.js";
 import { workflowContextPayload } from "../workflowContext.js";
 
-export async function runImageModelGeneration({ node, prompt, aspectRatio, imagePromptItems, workflowContext, index }) {
+export async function runImageModelGeneration({ node, prompt, aspectRatio, imagePromptItems, workflowContext, index, recipeContext }) {
   const imagePromptUrls = imagePromptItems.map((item) => item.url);
   const imagePromptLabels = imagePromptItems.map((item) => item.label);
   const { response, data } = await nodeApi.generateImage({
@@ -31,7 +32,9 @@ export async function runImageModelGeneration({ node, prompt, aspectRatio, image
   const images = Array.isArray(data.images) && data.images.length ? data.images : [data.image].filter(Boolean);
   if (!images.length || images.some((image) => !image?.localUrl))
     throw new Error(`Run ${index + 1}: Image generation returned no saved image. Check History before running again.`);
+  const recipe = imageRecipe({ node, prompt, aspectRatio, imagePromptItems, recipeContext });
   return images.map((image, imageIndex) => ({
+    generationRecipe: recipe,
     url: image.localUrl,
     thumbnailUrl: image.thumbnailUrl || "",
     type: "image",

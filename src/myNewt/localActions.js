@@ -74,10 +74,10 @@ export function myNewtLocalAction(brief, snapshot = {}, settings = {}, createdId
       if (!port) throw new Error("The source output is unavailable.");
       return local(`Connect "${source.data.title}" to "${target.data.title}". No generation.`, "connect", { from: { nodeId: source.id, port }, to: { nodeId: target.id, port: "sourceIn" } });
     }
-    match = text.match(/^set "([^"\n]+)" (text|prompt|negative prompt|scene name|character name) to "([^"\n]*)"$/i);
+    match = text.match(/^set "([^"\n]+)" (text|prompt|scene name|character name) to "([^"\n]*)"$/i);
     if (match) {
       const node = unique(nodes, match[1], "node");
-      const key = ({ text: "text", prompt: "prompt", "negative prompt": "negativePrompt", "scene name": "sceneName", "character name": "characterName" })[normalized(match[2])];
+      const key = ({ text: "text", prompt: "prompt", "scene name": "sceneName", "character name": "characterName" })[normalized(match[2])];
       const patch = { [key]: match[3] };
       validateLocalUpdate(node, patch, snapshot, permissions, createdIds);
       return local(`Update "${node.data.title}" ${match[2].toLowerCase()} exactly as provided. No generation.`, "update", { nodeId: node.id, patch });

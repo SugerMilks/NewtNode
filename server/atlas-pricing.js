@@ -9,16 +9,11 @@ const equalRecord = (a, b) => a && b && sorted(Object.keys(a)) === sorted(Object
   && Object.entries(a).every(([key, value]) => b[key] === value);
 
 function expectedRules(spec) {
-  if (spec.kind === "image") return [
+  return [
     `Resolution base prices per image: ${Object.entries(spec.resolutions).map(([resolution, price]) => `${resolution.toUpperCase()} $${price}`).join(", ")}.`,
     "Web Search adds $0.014 when enabled.", ...(spec.imageSearch ? ["Image Search adds $0.014 when enabled."] : []),
     "Total price = selected resolution price \u00d7 output image count + optional formula add-ons."
   ];
-  return spec.reference ? [
-    "Output duration and reference-video duration use the rate for the selected resolution.",
-    "The first five reference images are included; each additional reference image is charged separately.",
-    "Prompt expansion adds a fixed per-request charge when enabled.", "Use View to calculate the combined total for a request."
-  ] : ["Output duration uses the rate for the selected resolution.", "Prompt expansion adds a fixed per-request charge when enabled."];
 }
 
 // Compare rule language independently of prices; never evaluate provider formulas or page scripts.
@@ -38,11 +33,10 @@ export function parseAtlasPricing(data) {
     }
     if (!spec) return { ...result, observed, issue: "Atlas published runtime/token pricing requires review; no fixed estimate applied." };
     try {
-      const parameters = spec.kind === "image" ? ["resolution", "num_images", "enable_web_search", ...(spec.imageSearch ? ["enable_image_search"] : [])]
-        : ["duration", "resolution", "prompt_expansion", ...(spec.reference ? ['refers.#(type=="video")#.url', 'refers.#(type=="image")#.url'] : [])];
+      const parameters = ["resolution", "num_images", "enable_web_search", ...(spec.imageSearch ? ["enable_image_search"] : [])];
       if (model.display !== true || model.billing_category !== "composite" || model.type !== spec.kind
         || model.requires_runtime_quote !== true || (model.currency != null && model.currency !== "USD")
-        || model.billing_mode != null || model.pricing_mode !== (spec.kind === "image" ? "default_estimate" : "per_second")
+        || model.billing_mode != null || model.pricing_mode !== "default_estimate"
         || !/^sha256:[a-f0-9]{64}$/.test(model.price_version) || !Array.isArray(model.pricing_params)
         || sorted(model.pricing_params) !== sorted(parameters) || !Array.isArray(model.billing_explanation?.lines)
         || ruleText(model.billing_explanation.lines) !== ruleText(expectedRules(spec))) throw new Error("Atlas billing rules changed; review required.");

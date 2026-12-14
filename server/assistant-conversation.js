@@ -1,4 +1,5 @@
 import { assistantLimits, normalizeAssistantRequest, buildAssistantPrompt, assistantInstructions, parseAssistantResponse } from "../src/assistantConversation.js";
+import { assistantKnowledge } from "./assistant-knowledge.js";
 import { creativeFinalOutputText } from "./creative-llm.js";
 import { resolveSmartTextFalModel, resolveSmartTextOpenAiModel } from "../src/smartTextModel.js";
 
@@ -41,7 +42,7 @@ export async function processAssistantConversation(request, {
     : { frames: [], videos: [] };
   const prompt = buildAssistantPrompt(request, review.frames);
   const options = {
-    prompt, systemPrompt: assistantInstructions(), falModel: falTextModel, openAiModel: openAiTextModel,
+    prompt, systemPrompt: assistantInstructions(await assistantKnowledge(request)), falModel: falTextModel, openAiModel: openAiTextModel,
     responseMimeType: "application/json", reasoningEffort: "low",
     route: "assistant-chat"
   };
@@ -59,6 +60,7 @@ export async function processAssistantConversation(request, {
     }
     return {
       ...parseAssistantResponse(creativeFinalOutputText(result.text), request.abilities),
+      ...(request.turnMode === "advice" ? { brief: "" } : {}),
       model: result.model, provider: result.provider, endpoint: result.endpoint,
       submittedPrompt: prompt, usage: result.usage || result.usages?.[0] || null,
       videoReview: review.videos, helperUsages: result.usages?.slice(1) || []

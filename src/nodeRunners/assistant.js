@@ -3,7 +3,7 @@ import { workflowContextPayload } from "../workflowContext.js";
 import { assistantLimits, normalizeAssistantRequest, normalizeAssistantControls, parseAssistantResponse } from "../assistantConversation.js";
 import { assistantTextInputs, assistantReferenceItems, assistantSelectedImage, assistantRevisionSource } from "../assistantGraph.js";
 
-export async function runAssistantConversation({ node, incoming = {}, imageInputs = [], videoInputs = [], modelImageInputs = [], generationContext, workflowContext, canRevise = false, canCreateSet = false, canGenerate = false }) {
+export async function runAssistantConversation({ node, incoming = {}, imageInputs = [], videoInputs = [], modelImageInputs = [], generationContext, workspace, workflowContext, canRevise = false, canCreateSet = false, canGenerate = false }) {
   const references = node.data.assistantUseReferences !== false;
   if (references && (incoming.imageIn || []).length !== imageInputs.length) throw new Error("An Assistant image reference is not ready.");
   if (references && (incoming.videoIn || []).length !== videoInputs.length) throw new Error("An Assistant video reference is not ready.");
@@ -37,7 +37,7 @@ export async function runAssistantConversation({ node, incoming = {}, imageInput
       autoRevise: canRevise && Boolean(revisionSource?.url) && node.data.assistantAutoRevise !== false,
       imageSets: canCreateSet && node.data.assistantImageSets !== false,
       generate: canGenerate && node.data.assistantGenerateImages !== false },
-    generationContext
+    generationContext, workspace
   });
   const { response, data } = await nodeApi.assistantChat({ ...request, ...workflowContextPayload(workflowContext), nodeId: node.id, nodeTitle: node.data.title });
   if (!response.ok) throw new Error(data.error || "Assistant conversation failed.");

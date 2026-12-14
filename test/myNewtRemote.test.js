@@ -343,6 +343,17 @@ test("budget changes cannot silently increase a remotely submitted or queued tas
   assert.equal((await f.command(auth, "start", { budget: 50 })).status, 200);
 });
 
+test("a changed category limit invalidates stale and queued remote starts even at the same project limit", async t => {
+  const f = await fixture(t), auth = await f.pair();
+  const taskBudgets = { llm: 1, image: 2, video: 3, audio: 4 };
+  await f.heartbeat({ taskBudgets });
+  assert.equal((await f.command(auth)).status, 409);
+  const queued = await f.command(auth, "start", { taskBudgets });
+  assert.equal(queued.status, 200);
+  await f.heartbeat({ taskBudgets: { ...taskBudgets, image: 5 } });
+  assert.equal(f.remote.room.commands.get(queued.body.id).status, "cancelled");
+});
+
 test("concurrent pairing accepts a code only once and a persistence failure does not create a trusted device", async (t) => {
   const f = await fixture(t), pairing = await f.remote.hostAction("pair", f.host);
   const results = await Promise.all([1, 2].map(() => f.http("/remote-api/pair", { body: { code: pairing.code } })));

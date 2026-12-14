@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { nodeMenuEntries, nodeTypeDefinitions, nodeTypeLabel } from "../src/nodeRegistry.js";
 import { utilityImageModelNames, utilityModelDescriptions } from "../src/modelOptions.js";
-import { myNewtDefaults } from "../src/myNewt/contract.js";
+import { myNewtDefaults, myNewtSavedDefaults, myNewtSettings } from "../src/myNewt/contract.js";
 import { clearStaleRunningState } from "../src/workflowState.js";
 import { migrateOpenAiImageSettings } from "../src/openAiImage26.js";
 import { migrateSeedreamSettings } from "../src/seedream55.js";
@@ -19,23 +19,30 @@ test("Newt is first in the shared sidebar and context-menu catalog with its exis
   assert.equal(editor.match(/\{visibleNodeCatalog\.map\(\(item\) =>/g)?.length, 2);
 });
 
-test("new and saved Newt nodes use the new default without changing custom titles or task data", async () => {
+test("only fresh Newt nodes enable automation by default; saved permissions, titles and tasks survive", async () => {
   const editor = await readFile(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
   const load = (name) => {
     const start = editor.indexOf(`function ${name}(`);
     assert.ok(start >= 0);
     const end = editor.indexOf("\nfunction ", start + 1);
     assert.ok(end > start);
-    return new Function("nodeTypeLabel", "myNewtDefaults", "clearStaleRunningState", "migrateOpenAiImageSettings", "migrateSeedreamSettings", "migrateNanoBananaSettings", `${editor.slice(start, end)}\nreturn ${name};`)(nodeTypeLabel, myNewtDefaults, clearStaleRunningState, migrateOpenAiImageSettings, migrateSeedreamSettings, migrateNanoBananaSettings);
+    return new Function("nodeTypeLabel", "myNewtDefaults", "myNewtSavedDefaults", "clearStaleRunningState", "migrateOpenAiImageSettings", "migrateSeedreamSettings", "migrateNanoBananaSettings", `${editor.slice(start, end)}\nreturn ${name};`)(nodeTypeLabel, myNewtDefaults, myNewtSavedDefaults, clearStaleRunningState, migrateOpenAiImageSettings, migrateSeedreamSettings, migrateNanoBananaSettings);
   };
   const create = load("createDefaultNodeData"), normalize = load("normalizeCurrentNode");
-  assert.deepEqual(create("myNewt", "My Newt", 1), { title: "Newt", ...myNewtDefaults });
+  const fresh = create("myNewt", "My Newt", 1);
+  assert.deepEqual(fresh, { title: "Newt", ...myNewtDefaults });
+  for (const key of ["allowExisting", "allowImages", "allowVideos", "autoReview", "allowUnpricedGenerations"]) {
+    assert.equal(myNewtSettings(fresh)[key], true, key);
+    assert.equal(myNewtSettings(normalize({ type: "myNewt", data: {} }).data)[key], false, key);
+    const custom = { ...fresh, [key]: false };
+    assert.deepEqual(normalize({ type: "myNewt", data: custom }).data, custom);
+  }
   for (const title of [undefined, "", "My Newt", "Newt", "My Newt Assistant", "Studio Assistant"]) {
     const node = { id: "existing-agent", type: "myNewt", x: 123, y: 456, data: { title, budget: 12, jobId: "saved-task", myNewtSummary: { status: "paused" }, brief: "Original request" } };
     const original = structuredClone(node);
     const expectedTitle = !title || title === "My Newt" ? "Newt" : title;
     const result = normalize(node);
-    assert.deepEqual(result, { ...node, data: { ...myNewtDefaults, ...node.data, title: expectedTitle } });
+    assert.deepEqual(result, { ...node, data: { ...myNewtSavedDefaults, ...node.data, title: expectedTitle } });
     assert.deepEqual(normalize(result), result);
     assert.deepEqual(node, original);
   }

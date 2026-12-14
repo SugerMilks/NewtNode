@@ -162,7 +162,7 @@ test("Film Director scene tabs preserve independent scene packages", () => {
     text: "@Kim enters @Kitchen.",
     shotList: "CUT 1 — @Kim enters.",
     resultText: "Opening final prompt",
-    skillVideoModel: "Kling O3 Pro",
+    skillVideoModel: "Unavailable model",
     skillResolution: "1080p",
     skillAspectRatio: "9:16",
     skillDirectorAudioMode: "full",
@@ -188,7 +188,7 @@ test("Film Director scene tabs preserve independent scene packages", () => {
   const restoredFirstScene = switchFilmDirectorScene(editedSecondScene, "scene-1");
   assert.equal(restoredFirstScene.sceneName, "Opening");
   assert.equal(restoredFirstScene.resultText, "Opening final prompt");
-  assert.equal(restoredFirstScene.skillVideoModel, "Kling O3 Pro");
+  assert.equal(restoredFirstScene.skillVideoModel, "", "retired model falls back to Connected Model");
   assert.equal(restoredFirstScene.skillResolution, "1080p");
   assert.equal(restoredFirstScene.skillAspectRatio, "9:16");
   assert.equal(restoredFirstScene.skillDirectorAudioMode, "full");

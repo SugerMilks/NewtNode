@@ -65,7 +65,7 @@ export function MyNewtRemotePage() {
     const id = crypto.randomUUID();
     setPending({ id, draft: note ? draft : "" });
     try {
-      await request("command", { id, connectionId: state.connectionId, budget: state.budget, action, note, jobId: state.job?.id || "", version: state.job?.controlVersion || "" }, state.csrf);
+      await request("command", { id, connectionId: state.connectionId, budget: state.budget, taskBudgets: state.taskBudgets, action, note, jobId: state.job?.id || "", version: state.job?.controlVersion || "" }, state.csrf);
       await refresh();
     } catch (err) {
       if (err.status) setPending(null);
@@ -80,6 +80,8 @@ export function MyNewtRemotePage() {
     finally { setBusy(false); }
   }
   const job = state?.job;
+  const projectUsage = state?.projectUsage || job;
+  const projectRemaining = Math.max(0, (state?.budget || 0) - (projectUsage?.spent || 0) - (projectUsage?.reserved || 0));
   const terminal = !job || ["complete", "stopped"].includes(job.status);
   const awaiting = !!pending || state?.commands.some((item) => ["queued", "delivered"].includes(item.status));
   const disabled = busy || !connected || !state?.online || state?.requiresConfirmation || !state?.connectionId || awaiting;
@@ -97,11 +99,11 @@ export function MyNewtRemotePage() {
       <section className="project"><div><h2>{state.projectName || "No open project"}</h2><p className={connected && state.online ? "online" : "offline"}><Circle size={10} fill="currentColor" />{connected && state.online ? "Home editor online" : "Home editor offline"}</p></div><span className="task-status">{state.requiresConfirmation ? "Confirm project" : !state.connectionId ? "Waiting" : job?.status?.replaceAll("-", " ") || "Ready"}</span></section>
       {!state.connectionId ? <p className="message" role="status">Waiting for an open project with Newt.</p> : state.requiresConfirmation ? <section className="project-confirmation">
         <h3>Connect to {state.projectName || "this project"}?</h3>
-        <p className="estimate">Task budget: {money(state.budget)}</p>
+        <p className="estimate">Project budget: {money(state.budget)}</p>
         <button className="primary" disabled={busy || !connected || !state.online} onClick={connectProject}><Link size={18} />Connect to this project</button>
       </section> : <>
-      <dl className="costs"><div><dt>Budget</dt><dd>{money(job?.budget ?? state.budget)}</dd></div><div><dt>Spent</dt><dd>{money(job?.spent ?? 0)}</dd></div><div><dt>Reserved</dt><dd>{money(job?.reserved ?? 0)}</dd></div><div><dt>Remaining</dt><dd>{money(job?.remaining ?? state.budget)}</dd></div></dl>
-      {job?.unpricedCount > 0 && <p role="status">{job.unpricedCount} generation costs unknown. Budget totals exclude these charges.</p>}
+      <dl className="costs"><div><dt>Project</dt><dd>{money(state.budget)}</dd></div><div><dt>Spent</dt><dd>{money(projectUsage?.spent ?? 0)}</dd></div><div><dt>Reserved</dt><dd>{money(projectUsage?.reserved ?? 0)}</dd></div><div><dt>Remaining</dt><dd>{money(projectRemaining)}</dd></div></dl>
+      {projectUsage?.unpricedCount > 0 && <p role="status">{projectUsage.unpricedCount} generation costs unknown. Budget totals exclude these charges.</p>}
       {job && <section className="task"><h3>Current Task</h3><p>{job.brief}</p>{job.message && <p className="message" role="status">{job.message}</p>}</section>}
       {job?.plan && <section><h3>Workflow Plan</h3><p>{job.plan.summary}</p><ol className="steps">{job.plan.steps.map((step) => <li key={step.id}>{step.status === "complete" ? <Check size={16} /> : <Circle size={14} />}<span>{step.title}</span></li>)}</ol><p className="estimate">{job.execution === "local" ? "Local action: $0.00" : `Media estimate: ${money(job.plan.estimatedGenerationCost)} + reasoning usage`}</p></section>}
       {preview && <section><h3>Next Generation</h3><strong>{preview.title}</strong><p>{[preview.model, preview.provider, preview.count ? `${preview.count} output${preview.count === 1 ? "" : "s"}` : "", preview.resolution, preview.aspectRatio, preview.duration, preview.audio].filter(Boolean).join(" | ")}</p>
@@ -119,7 +121,7 @@ export function MyNewtRemotePage() {
       {awaiting && <p className="message" role="status">Waiting for home acknowledgement...</p>}
       {pending && connected && error && !state.commands.some((item) => item.id === pending.id) && <button onClick={() => { if (window.confirm("Confirm you have checked the current task and activity. Clearing this notice does not cancel a command that may already have arrived.")) { setPending(null); setError(""); } }}>Clear pending notice</button>}
       <section className="direction"><label htmlFor="direction">{terminal ? "New direction" : "Additional direction"}</label><textarea id="direction" value={draft} maxLength={16000} rows={4} placeholder={terminal ? "What would you like to create?" : "Add a revision or answer..."} onChange={(event) => setDraft(event.target.value)} />
-        {terminal && <p className="estimate">Next task budget: {money(state.budget)}</p>}
+        {state.taskBudgets && <p className="estimate">Task limits: LLM {money(state.taskBudgets.llm)}, Image {money(state.taskBudgets.image)}, Video {money(state.taskBudgets.video)}, Audio {money(state.taskBudgets.audio)}</p>}
         <div className="actions"><button className="primary" disabled={disabled || !draft.trim()} onClick={() => command(terminal ? job ? "continue" : "start" : "note")}><Send size={18} />{terminal ? job ? "Continue task" : "Start task" : "Send direction"}</button>{terminal && job && <button disabled={disabled || !draft.trim()} onClick={() => command("start")}><Play size={18} />New task</button>}</div>
       </section>
       {!!job?.outputs?.length && <section><h3>Results</h3><div className="results">{job.outputs.map((output, index) => <figure key={index}>{output.mediaUrl && (output.mediaType === "video" ? <video controls preload="metadata" src={output.mediaUrl} /> : output.mediaType === "audio" ? <audio controls preload="metadata" src={output.mediaUrl} /> : <a href={output.mediaUrl} target="_blank" rel="noreferrer"><img src={output.mediaUrl} alt={output.label} loading="lazy" /></a>)}<figcaption>{output.label}</figcaption>{output.text && <p>{output.text}</p>}</figure>)}</div></section>}

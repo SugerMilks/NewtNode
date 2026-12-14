@@ -20,6 +20,7 @@ export function useMyNewt(adapter) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState([]);
+  const [projectUsage, setProjectUsage] = useState(null);
   const controlling = useRef(false);
   const controlError = useRef("");
   const [completionBurst, setCompletionBurst] = useState("");
@@ -44,7 +45,8 @@ export function useMyNewt(adapter) {
     return () => clearTimeout(timer);
   }, [completionBurst]);
   const snapshot = () => myNewtSnapshot({ ...live.current.getGraph(), projectId: live.current.projectId, projectName: live.current.projectName, catalog: live.current.catalog, presets: live.current.presets });
-  const settingsKey = JSON.stringify(myNewtSettings(agent?.data));
+  const settings = myNewtSettings(agent?.data);
+  const settingsKey = JSON.stringify(settings);
   const localPreview = myNewtLocalAction(agent?.data.brief, { ...adapter.getGraph(), catalog: adapter.catalog, presets: adapter.presets }, agent?.data);
   useEffect(() => {
     if (!jobId || !agent) return;
@@ -65,8 +67,13 @@ export function useMyNewt(adapter) {
 
   useEffect(() => {
     let cancelled = false;
+    setProjectUsage(null);
     if (!agent) { setHistory([]); return; }
-    myNewtApi.history(identity).then((items) => { if (!cancelled) setHistory(items); }).catch(() => {});
+    myNewtApi.history({ ...identity, includeProjectUsage: true }).then(result => {
+      if (cancelled) return;
+      setHistory(result.tasks || result);
+      setProjectUsage(result.projectUsage || null);
+    }).catch(() => {});
     return () => { cancelled = true; };
   }, [adapter.projectId, agent?.id, jobId, job?.status]);
 
@@ -126,6 +133,13 @@ export function useMyNewt(adapter) {
       const graph = a.getGraph();
       const p = action.payload || {};
       assertMyNewtProtection(graph, action, { local: task.execution === "local" });
+      let editIds = [];
+      if (["protect", "release-protection", "arrange"].includes(action.operation)) editIds = p.nodeIds || [];
+      if (["update", "assign"].includes(action.operation)) editIds = [p.nodeId];
+      if (action.operation === "connect") editIds = [p.to?.nodeId];
+      if (graph.groups?.some(group => group.locked && group.nodeIds.some(id => editIds.includes(id)))) {
+        throw new Error("Unlock the group before asking Newt to edit its nodes.");
+      }
       if (myNewtCanvasOperations.includes(action.operation)) {
         assertMyNewtCanvasAction(graph, action, task);
         if (myNewtCanvasSignature(action.expected, action) !== myNewtCanvasSignature(snapshot(), action)) throw new Error("Canvas work changed after planning. Read the current project before organizing it.");
@@ -261,10 +275,14 @@ export function useMyNewt(adapter) {
   const celebrating = !!completionBurst && completionBurst === taskKey && job?.status === "complete";
   const protectedNodes = myNewtProtectedNodes(adapter.getGraph());
   const releaseProtection = (id) => {
+    if (live.current.getGraph().groups?.some(group => group.locked && group.nodeIds.includes(id))) {
+      setError("Unlock the group before releasing approved work.");
+      return;
+    }
     if (busy || executing.current || (job && !["paused", "waiting", "complete", "stopped"].includes(job.status))) { setError("Pause Newt before releasing approved work."); return; }
     live.current.snapshot();
     live.current.update(id, { myNewtProtection: null });
   };
-  const remote = useMyNewtRemote({ ...identity, projectName: adapter.projectName, jobId, budget: myNewtSettings(agent?.data).budget, busy, control, getControlError: () => controlError.current });
-  return { job, error, busy, control, history, selectTask, localPreview, protectedNodes, releaseProtection, remote, focusNode: (id) => live.current.focusNode(id), celebrating, projectId: adapter.projectId, projectName: adapter.projectName };
+  const remote = useMyNewtRemote({ ...identity, projectName: adapter.projectName, jobId, budget: settings.budget, taskBudgets: settings.taskBudgets, busy, control, getControlError: () => controlError.current });
+  return { job, error, busy, control, history, projectUsage, selectTask, localPreview, protectedNodes, releaseProtection, remote, focusNode: (id) => live.current.focusNode(id), celebrating, projectId: adapter.projectId, projectName: adapter.projectName };
 }

@@ -21,14 +21,13 @@ try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/test/browser/reframeUtility.html`);
   const state = () => page.locator('[aria-label="State"]').textContent().then(JSON.parse);
   const videoTool = () => page.getByRole("combobox", { name: "Video utility tool" });
-  await page.locator(".model-settings-drawer select").first().selectOption("ReFrame");
+  assert.equal(await page.locator(".model-settings-drawer option").filter({ hasText: "ReFrame" }).count(), 0);
+  await page.getByRole("button", { name: "Load legacy ReFrame" }).click();
   await videoTool().waitFor();
-  assert.equal((await state()).data.model, "Nano Banana 3");
   assert.equal(await page.getByRole("tab", { name: "Video", exact: true }).getAttribute("aria-selected"), "true");
   assert.equal(await page.locator('[data-port-role="input"]').getAttribute("data-port-id"), "imageIn");
   assert.equal(await page.locator('[data-port-role="output"]').getAttribute("data-port-id"), "utilityOut");
   assert.equal(await page.getByRole("button", { name: "Run Wan Fun Control", exact: true }).count(), 0);
-  await page.getByRole("button", { name: "Load legacy ReFrame" }).click();
   await page.getByRole("button", { name: "Select Wide" }).waitFor();
   assert.equal((await state()).type, "utility");
   assert.equal((await state()).data.model, "Nano Banana Pro");
@@ -52,15 +51,9 @@ try {
   for (const [name, width, height] of [["desktop", 1440, 1300], ["mobile", 390, 844]]) {
     await page.setViewportSize({ width, height });
     await page.waitForFunction(() => document.querySelector(".coverage-monitor img")?.naturalWidth > 0);
-    const canvas = page.locator(".coverage-diagram canvas");
-    await canvas.scrollIntoViewIfNeeded();
-    const pixels = await sharp(await canvas.screenshot()).stats();
-    assert.ok(pixels.channels.some(channel => channel.stdev > 15), `${name}: camera diagram is not blank`);
-    const before = await canvas.screenshot();
-    await page.getByRole("spinbutton", { name: "Orbit", exact: true }).fill("80");
-    await page.waitForTimeout(150);
-    assert.ok(!before.equals(await canvas.screenshot()), `${name}: camera diagram responds`);
-    await page.getByRole("spinbutton", { name: "Orbit", exact: true }).fill("0");
+    const pixels = await sharp(await page.locator(".coverage-monitor img").screenshot()).stats();
+    assert.ok(pixels.channels.some(channel => channel.stdev > 15), `${name}: saved shot is not blank`);
+    assert.equal(await page.locator(".coverage-generate").count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${name}: no page overflow`);
     const bounds = await videoTool().boundingBox(); assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
     await page.locator("article").screenshot({ path: path.join(screenshots, `${name}.png`) });

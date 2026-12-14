@@ -54,7 +54,8 @@ function render(scroll = { left: 0, maximum: 1400 }, count = 12, busy = false, d
   const updates = [];
   const tree = ExploreNodeBody({ node: { id: "explore", data: { status: busy ? "running" : "complete", model: "Nano Banana Pro", aspectRatio: "16:9", resolution: "1K", ...data,
     resultItems: Array.from({ length: count }, (_, index) => ({ url: `/result-${index}.png`, label: `Direction ${index + 1}` })) } },
-    config: { input: [{ id: "promptIn" }], output: [] }, incoming: {}, imageModels: ["Nano Banana Pro", "OpenAI Image 2.6 Flare"], ratios: ["16:9"], resolutions: ["1K", "2K"], qualities: ["low", "medium", "high"], prompt: "A perfume bottle",
+    config: { input: [{ id: "promptIn" }], output: [] }, incoming: {}, imageModels: ["Nano Banana Pro", "OpenAI Image 2.6 Flare"], prompt: "A perfume bottle",
+    modelOptions: model => ({ ratios: model === "Nano Banana Pro" ? ["16:9"] : ["16:9", "2:1"], resolutions: ["1K", "2K"], qualities: model === "Nano Banana Pro" ? [] : ["low", "medium", "high"] }),
     onUpdate: (...args) => updates.push(args), modelPatch: model => ({ model }) });
   const find = (predicate, value = tree) => {
     if (!value || typeof value !== "object") return null;
@@ -71,6 +72,22 @@ test("Explore controls show Flare medium with nine directions and an enabled run
   assert.equal(fixture.label("Directions").props.value, 9);
   assert.equal(fixture.label("Directions").props.max, 25);
   assert.equal(fixture.find(item => item.props?.className === "primary-button explore-run").props.disabled, false);
+});
+
+test("Mix Models limits formats, guards the total and supports removing the first model", () => {
+  const settings = { ...exploreDefaults(), settingsOpen: true, exploreExtraModels: ["Nano Banana Pro"] };
+  const fixture = render(undefined, 0, false, settings);
+  assert.ok(fixture.label("Explore image models"));
+  assert.equal(fixture.label("Aspect ratio").props.children[1].length, 1);
+  assert.equal(fixture.label("Quality").props.value, "medium");
+  assert.equal(fixture.label("Nano Banana Pro").props.checked, true);
+  fixture.label(settings.model).props.onChange();
+  assert.equal(fixture.updates[0][1].model, "Nano Banana Pro");
+  assert.deepEqual(fixture.updates[0][1].exploreExtraModels, []);
+  for (const data of [{ ...settings, directionCount: 1 }, { ...settings, exploreExtraModels: ["Seedream 5.5"] }]) {
+    const blocked = render(undefined, 0, false, data);
+    assert.equal(blocked.find(item => item.props?.className === "primary-button explore-run").props.disabled, true);
+  }
 });
 
 test("Creative Range explains its effect on hover and to assistive technology without changing slider behavior", () => {
@@ -109,9 +126,9 @@ test("Explore exposes independent Random selectors and a persistent default-on m
   }
   assert.deepEqual(fixture.updates, [["explore", { exploreMode: false }], ["explore", { styleFamily: "Random" }], ["explore", { gradePreset: "Random" }]]);
   const closed = render(undefined, 0, false, { settingsOpen: false, exploreMode: false });
-  assert.equal(closed.label("Explore Mode").props.checked, false);
+  assert.equal(closed.label("Explore Mode"), null);
   assert.equal(closed.label("Style family"), null);
-  assert.equal(render(undefined, 0, true).label("Explore Mode").props.disabled, true);
+  assert.equal(render(undefined, 0, true, { settingsOpen: true }).label("Explore Mode").props.disabled, true);
 });
 
 test("Explore References starts collapsed even with a legacy expanded setting", () => {

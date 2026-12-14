@@ -6,7 +6,7 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
   const state = () => page.locator('output[aria-label="State"]').textContent().then(JSON.parse);
   const calls = () => page.locator('output[aria-label="Calls"]').textContent().then(JSON.parse);
   const button = name => page.getByRole("button", { name, exact: true });
-  const generate = button("Generate Camera Pass"), refine = button("Refine"), upscale = button("Upscale");
+  const refine = button("Refine"), upscale = button("Upscale");
   const assertSpinners = async count => {
     assert.equal(await page.locator(".coverage-shot-progress").count(), count);
     assert.equal(await page.locator('.coverage-gallery button[aria-busy="true"]').count(), count);
@@ -24,19 +24,12 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
     await page.waitForFunction(() => document.querySelector("video")?.readyState >= 2);
     await button("Capture full-resolution PNG at playhead").click();
   };
-  await generate.click(); await check((await state()).coverageJob.id);
-  await button("View newly completed camera pass").click();
   const firstPass = (await state()).coveragePassId;
   await button("Load shots").click();
   const idleThumbnail = await button("Select Shot 1").boundingBox();
   await page.getByRole("checkbox", { name: "Hold jobs", exact: true }).check();
   await page.getByRole("checkbox", { name: "Hold refinements" }).check();
-  await generate.dblclick();
-  const passJob = (await state()).coverageJob.id;
-  const passRequest = (await calls()).lastStart;
-  assert.equal((await calls()).start, 2, "double click submits one camera pass");
   await assertSpinners(0);
-  await page.getByRole("combobox", { name: "Camera pass preset" }).selectOption("Height Study");
   await refine.dblclick();
   assert.equal((await calls()).refine, 1, "same-shot duplicate refinement is blocked");
   await assertSpinners(1);
@@ -61,7 +54,7 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
   await button("Select Shot 2").click();
   assert.equal(await refine.isEnabled(), true);
   await upscale.dblclick();
-  assert.equal((await calls()).start, 3, "one upscale can run alongside the pass and another shot's refinement");
+  assert.equal((await calls()).start, 1, "one upscale can run alongside another shot's refinement");
   await assertSpinners(2);
   assert.equal(await button("Select Shot 2").locator(".coverage-shot-progress").getAttribute("aria-label"), "Upscaling Shot 2");
   await page.locator(".coverage-gallery").screenshot({ path: path.join(screenshots, "thumbnail-progress.png") });
@@ -93,11 +86,7 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
   await assertSpinners(1);
   assert.equal((await state()).coverageShots[1].label, "Named while upscaling");
   assert.equal((await state()).coverageShots[1].versions.length, 2);
-  await check(passJob);
   assert.equal((await state()).coveragePassId, firstPass); assert.equal((await state()).coverageView, "shot");
-  assert.equal((await state()).coveragePreset, "Height Study", "next-pass settings are not replaced on completion");
-  assert.equal((await state()).coveragePasses.at(-1).label, passRequest.label);
-  assert.deepEqual((await state()).coveragePasses.at(-1).trajectory[2].azimuth, passRequest.poses[1].azimuth);
   await button("Finish latest refinement").click();
   await page.waitForFunction(() => JSON.parse(document.querySelector('output[aria-label="State"]').textContent).coverageShotJobs.length === 0);
   assert.equal((await state()).resultItems.length, 18, "all parallel results survive and publish to Preview");
@@ -126,9 +115,8 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
   page.on("dialog", dialog => dialog.accept());
   await button("Release this job from the node. Does not cancel the provider request.").click();
 
-  // Reopen with three simultaneous operations: receipts resume by GET, refinement never replays.
+  // Reopening may resume an upscale receipt, but must not replay a refinement.
   await page.getByRole("checkbox", { name: "Hold jobs", exact: true }).check();
-  await generate.click();
   await button("Select Version choice preserved").click(); await refine.click();
   await button("Select Named while upscaling").click(); await upscale.click();
   const pending = await state(), counts = await calls();
@@ -141,7 +129,6 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
   await page.waitForTimeout(100);
   assert.equal((await state()).coverageShots[0].versions.length, pending.coverageShots[0].versions.length, "late unmounted reply is ignored");
   await page.getByRole("checkbox", { name: "Hold jobs", exact: true }).uncheck();
-  await check(pending.coverageJob.id);
   await check(pending.coverageShotJobs.find(j => j.kind === "upscale").id);
   assert.equal((await calls()).start, counts.start, "recovering receipts never resubmits");
   await button("Select Version choice preserved").click(); assert.equal(await refine.isDisabled(), true);
@@ -164,7 +151,7 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
   // A copy must not inherit any background operations or trigger new paid work.
   await page.getByRole("checkbox", { name: "Hold jobs", exact: true }).check();
   await page.getByRole("checkbox", { name: "Hold refinements" }).check();
-  await generate.click(); await refine.click();
+  await refine.click();
   await button("Select Named while upscaling").click(); await upscale.click();
   await page.screenshot({ path: path.join(screenshots, "concurrent-desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 1100 });

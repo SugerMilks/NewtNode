@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { CameraCoverageNodeBody } from "../../src/components/CameraCoverageNodeBody.jsx";
-import { cameraCoverageDefaults, coverageOutputPatch, coverageTrajectory, coverageFramingPoses, newCoveragePoses } from "../../src/cameraCoverage.js";
+import { cameraCoverageDefaults, coverageOutputPatch } from "../../src/cameraCoverage.js";
 import { clearStaleRunningState, resetCopiedNodeRuntime } from "../../src/workflowState.js";
 import { outputItemFromDataTransfer } from "../../src/mediaAssets.js";
 import "../../src/styles.css";
@@ -12,14 +12,15 @@ const image = "/storyboard/MOOD_BOARD.png";
 const outputImage = "/outputs/coverage-qa.png";
 const video = "/test/browser/coverage-test.mp4";
 function Harness() {
-  const [node, setNode] = React.useState({ id: "qa-camera", type: "cameraCoverage", data: { ...cameraCoverageDefaults(), title: "ReFrame", masterImage: { url: image, label: "Master still" }, coverageView: "master" } });
+  const [node, setNode] = React.useState({ id: "qa-camera", type: "cameraCoverage", data: { ...cameraCoverageDefaults(), title: "ReFrame", masterImage: { url: image, label: "Master still" }, coverageView: "master",
+    coveragePassId: "saved", coveragePasses: [{ id: "saved", label: "Saved pass", url: video, duration: 2, fps: 24 }] } });
   const [epoch, setEpoch] = React.useState(0), [costs, setCosts] = React.useState(false), [calls, setCalls] = React.useState({ start: 0, read: 0, refine: 0, capture: 0 });
   const jobs = React.useRef(new Map());
   const behavior = React.useRef({ fail: false, slow: false, hold: false, holdRefine: false, pending: [] });
   const [disabled, setDisabled] = React.useState(false), [dropped, setDropped] = React.useState(null);
   const [imageRequests, setImageRequests] = React.useState([]);
   const api = React.useMemo(() => ({
-    start: async body => { setCalls(c => ({ ...c, start: c.start + 1, lastStart: body })); const reply = { ...body, id: body.requestId, requestId: "mock-provider-request", status: "queued", trajectory: body.poses ? coverageTrajectory(coverageFramingPoses(body.poses, body.pathMode, body.protectFraming, body.framingRoom), body.pathMode) : [] }; jobs.current.set(reply.id, reply); return reply; },
+    start: async body => { setCalls(c => ({ ...c, start: c.start + 1, lastStart: body })); const reply = { ...body, id: body.requestId, requestId: "mock-provider-request", status: "queued" }; jobs.current.set(reply.id, reply); return reply; },
     job: async id => { setCalls(c => ({ ...c, read: c.read + 1 })); const job = jobs.current.get(id); return behavior.current.hold ? job : { ...job, status: "complete", result: { url: job.kind === "pass" ? video : `${outputImage}?upscale=${id}`, width: 960, height: 540, duration: 3, fps: 24 } }; },
     capture: async body => { setCalls(c => ({ ...c, capture: c.capture + 1 })); if (behavior.current.slow) await new Promise(r => setTimeout(r, 700));
       return { image: { localUrl: `${outputImage}?frame=${body.frameTime}&id=${crypto.randomUUID()}` }, width: 960, height: 540 }; }

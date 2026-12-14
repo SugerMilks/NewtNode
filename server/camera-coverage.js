@@ -1,7 +1,7 @@
 import path from "node:path";
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { cameraCoverageEndpoint, cameraCoverageUpscaleEndpoint, validateCoverageRequest, coverageProviderInput, coverageCost } from "../src/cameraCoverage.js";
+import { cameraCoverageUpscaleEndpoint, validateCoverageRequest, coverageProviderInput } from "../src/cameraCoverage.js";
 
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
 const digest = value => createHash("sha256").update(value).digest("hex");
@@ -48,13 +48,13 @@ export function createCameraCoverageService({ directory, getKey, clientFor, prep
           return publicJob(existing);
         }
         const key = String(getKey() || "").trim();
-        if (!key) throw error("Enable your Fal API key in Settings for ReFrame and Topaz Upscale. Other providers are not used for these operations.");
-        const endpoint = request.kind === "pass" ? cameraCoverageEndpoint : cameraCoverageUpscaleEndpoint;
+        if (!key) throw error("Enable your Fal API key in Settings for Topaz Upscale.");
+        const endpoint = cameraCoverageUpscaleEndpoint;
         const client = clientFor(key, endpoint);
         // Local validation and upload precede the durable paid-submission intent.
         const imageUrl = await prepareImage(request.sourceUrl, client, request);
         const job = { id: body.requestId, fingerprint, credential: digest(key), request, context, endpoint,
-          createdAt: new Date().toISOString(), status: "submitting", cost: request.kind === "pass" ? coverageCost(request.duration, request.resolution) : { amountUsd: null, currency: "USD", mediaType: "image", pricingBasis: "Topaz High Fidelity V2; settled charge when available" } };
+          createdAt: new Date().toISOString(), status: "submitting", cost: { amountUsd: null, currency: "USD", mediaType: "image", pricingBasis: "Topaz High Fidelity V2; settled charge when available" } };
         await write(job);
         try {
           log({ event: "submit", endpoint, context: { route: "camera-coverage", node: context.nodeId } });
@@ -65,7 +65,7 @@ export function createCameraCoverageService({ directory, getKey, clientFor, prep
           log({ event: "enqueued", endpoint, requestId: job.requestId });
         } catch (e) {
           job.status = "uncertain";
-          job.error = `Submission could not be confirmed. Check Fal History before starting another pass. No automatic retry was made. ${e.message}`;
+          job.error = `Submission could not be confirmed. Check Fal History before starting another upscale. No automatic retry was made. ${e.message}`;
           await write(job);
         }
         return publicJob(job);

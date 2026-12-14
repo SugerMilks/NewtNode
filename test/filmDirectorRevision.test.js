@@ -14,7 +14,7 @@ test("Film Director revision prompts preserve the package while prioritizing use
     revisionNotes: "Remove the dialogue from CUT 2 and make CUT 3 a wide shot.",
     durationLabel: "15-second",
     durationSeconds: "15",
-    videoModel: "Kling O3 Pro",
+    videoModel: "HappyWan Prime",
     resolution: "1080p",
     aspectRatio: "21:9",
     audioMode: "silent",
@@ -41,7 +41,7 @@ test("Film Director revision prompts preserve the package while prioritizing use
   assert.match(prompt, /"aspectRatio":"16:9"/);
   assert.match(prompt, /"audioMode":"production"/);
   assert.match(prompt, /Current resolution:\n1080p/);
-  assert.match(prompt, /Current video model:\nKling O3 Pro/);
+  assert.match(prompt, /Current video model:\nHappyWan Prime/);
   assert.match(prompt, /Current aspect ratio:\n21:9/);
   assert.match(prompt, /Current audio mode:\nsilent/);
 });
@@ -103,6 +103,8 @@ test("Film Director revision state updates every dependent node section atomical
   const patch = filmDirectorRevisionStatePatch(
     {
       sceneName: "Old Scene",
+      skillDirectorLocks: { setup: true, motion: false, shotList: true },
+      skillDirectorStaleStages: { shotList: true },
       skillDurationSeconds: "15",
       skillVideoModel: "Seedance 2.0",
       skillResolution: "1080p",
@@ -119,7 +121,7 @@ test("Film Director revision state updates every dependent node section atomical
     {
       sceneName: "New Scene",
       durationSeconds: "10",
-      videoModel: "MiniMax H3",
+      videoModel: "Seedance 2.5",
       resolution: "4K",
       aspectRatio: "9:16",
       audioMode: "silent",
@@ -135,7 +137,7 @@ test("Film Director revision state updates every dependent node section atomical
 
   assert.equal(patch.sceneName, "New Scene");
   assert.equal(patch.skillDurationSeconds, "10");
-  assert.equal(patch.skillVideoModel, "MiniMax H3");
+  assert.equal(patch.skillVideoModel, "Seedance 2.5");
   assert.equal(patch.skillResolution, "4K");
   assert.equal(patch.skillAspectRatio, "9:16");
   assert.equal(patch.skillDirectorAudioMode, "silent");
@@ -149,7 +151,8 @@ test("Film Director revision state updates every dependent node section atomical
   assert.equal(patch.shotList, "New cuts");
   assert.equal(patch.shotListNotes, "New continuity");
   assert.equal(patch.resultText, "New final prompt");
-  assert.deepEqual(patch.skillDirectorLocks, { setup: true, style: true, motion: true, scene: true, shotList: true });
+  assert.deepEqual(patch.skillDirectorLocks, { setup: true, motion: false, shotList: true });
+  assert.deepEqual(patch.skillDirectorStaleStages, {});
   assert.equal(patch.skillDirectorBuilt, true);
 });
 

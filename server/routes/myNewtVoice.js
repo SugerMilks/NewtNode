@@ -4,7 +4,7 @@ import { voiceMimeTypes } from "../my-newt-voice.js";
 
 export function registerMyNewtVoiceRoutes(app, { getKey, transcribe, recordUsage }) {
   const upload = multer({
-    storage: multer.memoryStorage(), limits: { fileSize: MY_NEWT_VOICE_MAX_BYTES, files: 1, fields: 3, fieldSize: 1024 },
+    storage: multer.memoryStorage(), limits: { fileSize: MY_NEWT_VOICE_MAX_BYTES, files: 1, fields: 4, fieldSize: 1024 },
     fileFilter: (_req, file, callback) => callback(voiceMimeTypes.has(file.mimetype.split(";")[0]) ? null : new Error("Unsupported microphone recording format."), true)
   }).single("audio");
   let pending = 0;
@@ -22,7 +22,9 @@ export function registerMyNewtVoiceRoutes(app, { getKey, transcribe, recordUsage
         const result = await transcribe({ audio: req.file, key, signal: abort.signal });
         let warning;
         try {
-          await recordUsage({ ...result, projectId: req.body.projectId, projectName: req.body.projectName, nodeId: req.body.nodeId });
+          await recordUsage({ durationSeconds: result.durationSeconds, amountUsd: result.amountUsd,
+            nodeTitle: req.body.source === "chat" ? "Chat Model" : "Newt",
+            projectId: req.body.projectId, projectName: req.body.projectName, nodeId: req.body.nodeId });
         } catch {
           warning = "The transcript is ready, but its estimated cost could not be saved to History.";
         }

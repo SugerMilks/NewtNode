@@ -13,7 +13,6 @@ import { applyFilmDirectorAudioPolicyToPrompt, normalizeFilmDirectorAudioMode } 
 import { runSkillDirectorNode } from "../src/nodeRunners/skillDirector.js";
 import { buildVideoGenerationRequest } from "../src/nodeRunners/videoModels.js";
 import { filmDirectorSetupInputIsLocked } from "../src/filmDirectorScenes.js";
-import { isKling4Model } from "../src/kling4.js";
 
 const music = { url: "/uploads/music.wav", label: "Production track" };
 const director = { approach: "music-video", audioMode: "production", musicReference: music, videoModel: "Seedance 2.5" };
@@ -28,7 +27,7 @@ test("only Music Video and Montage activate the Director Music input", () => {
   assert.equal(filmDirectorSupportsMusic("unknown"), false);
   assert.equal(filmDirectorUsesMusic("montage", [{ url: " " }]), false);
   assert.equal(filmDirectorMusicVideoError({ approach: "montage" }), "");
-  assert.match(filmDirectorMusicVideoError({ approach: "montage", audioInputs: [music], videoModel: "Kling O3 Pro" }), /does not accept/);
+  assert.match(filmDirectorMusicVideoError({ approach: "montage", audioInputs: [music], videoModel: "Unavailable model" }), /Director music requires/);
 });
 
 test("inactive Director music is excluded from every planning action without deleting its connection", async (t) => {
@@ -50,8 +49,8 @@ test("inactive Director music is excluded from every planning action without del
 });
 
 test("Montage forwards optional music without forcing singing or changing unconnected audio", () => {
-  for (const model of ["Seedance 2.0", "Seedance 2.5", "MiniMax H3"]) {
-    const request = buildVideoGenerationRequest({ node: { data: { model, generateAudio: false } }, filmDirector: { ...director, approach: "montage", videoModel: model }, referenceImageUrls: ["/uploads/subject.png"], referenceAudioUrls: ["/uploads/ignored.wav"] });
+  for (const model of ["Seedance 2.0", "Seedance 2.5", "HappyWan", "HappyWan Prime"]) {
+    const request = buildVideoGenerationRequest({ node: { data: { model, generateAudio: false } }, prompt: "Montage", filmDirector: { ...director, approach: "montage", videoModel: model }, referenceImageUrls: ["/uploads/subject.png"], referenceAudioUrls: ["/uploads/ignored.wav"] });
     assert.deepEqual(request.referenceAudioUrls, [music.url]);
     assert.equal(request.generateAudio, true);
   }
@@ -96,8 +95,8 @@ test("the actual canvas connection validator rejects drops onto inactive Music p
 test("Music Video requires real audio and rejects unsupported video models", () => {
   assert.equal(filmDirectorMusicVideoError({ approach: "cinematic" }), "");
   assert.match(filmDirectorMusicVideoError({ approach: "music-video" }), /Connect an audio file/);
-  for (const videoModel of ["", "Seedance 2.0", "Seedance 2.5", "MiniMax H3"]) assert.equal(filmDirectorMusicVideoError({ approach: "music-video", audioInputs: [music], videoModel }), "");
-  assert.match(filmDirectorMusicVideoError({ approach: "music-video", audioInputs: [music], videoModel: "Kling O3 Pro" }), /Kling does not accept/);
+  for (const videoModel of ["", "Seedance 2.0", "Seedance 2.5", "HappyWan", "HappyWan Prime"]) assert.equal(filmDirectorMusicVideoError({ approach: "music-video", audioInputs: [music], videoModel }), "");
+  assert.match(filmDirectorMusicVideoError({ approach: "music-video", audioInputs: [music], videoModel: "Unavailable model" }), /Director music requires/);
   assert.equal(filmDirectorSetupInputIsLocked({ setup: true }, "musicIn"), true);
 });
 
@@ -117,8 +116,8 @@ test("Director rejects missing music before calling a paid API and sends full-re
 });
 
 test("video requests use only the Director's selected music, enable sound and refuse routes that drop audio", () => {
-  for (const model of ["Seedance 2.0", "Seedance 2.5", "MiniMax H3"]) {
-    const request = buildVideoGenerationRequest({ node: { data: { model, generateAudio: false } }, filmDirector: { ...director, videoModel: model }, referenceImageUrls: ["/uploads/subject.png"], referenceAudioUrls: ["/uploads/unrelated.wav"] });
+  for (const model of ["Seedance 2.0", "Seedance 2.5", "HappyWan", "HappyWan Prime"]) {
+    const request = buildVideoGenerationRequest({ node: { data: { model, generateAudio: false } }, prompt: "Song", filmDirector: { ...director, videoModel: model }, referenceImageUrls: ["/uploads/subject.png"], referenceAudioUrls: ["/uploads/unrelated.wav"] });
     assert.deepEqual(request.referenceAudioUrls, [music.url]);
     assert.equal(request.generateAudio, true);
   }
@@ -126,8 +125,10 @@ test("video requests use only the Director's selected music, enable sound and re
   assert.throws(() => buildVideoGenerationRequest({ ...args, filmDirector: { ...director, musicReference: null } }), /Connect an audio/);
   assert.throws(() => buildVideoGenerationRequest({ ...args, startFrameUrls: ["/uploads/first.png"] }), /reference-to-video/);
   assert.throws(() => buildVideoGenerationRequest({ ...args, endFrameUrls: ["/uploads/last.png"] }), /reference-to-video/);
-  assert.throws(() => buildVideoGenerationRequest({ ...args, filmDirector: { ...director, videoModel: "Kling O3 Pro" } }), /Kling does not accept/);
-  assert.throws(() => buildVideoGenerationRequest({ ...args, filmDirector: { ...director, videoModel: "MiniMax H3" } }), /reference image or video/);
+  for (const model of ["Wan Fun Control", "SAM 3 Video"]) {
+    assert.equal(buildVideoGenerationRequest({ ...args, node: { data: { model } } }).filmDirector, null);
+    assert.equal(buildVideoGenerationRequest({ ...args, filmDirector: { ...director, videoModel: model } }).model, "Seedance 2.5");
+  }
   const cinematic = buildVideoGenerationRequest({ ...args, filmDirector: { ...director, approach: "cinematic", audioMode: "silent" }, referenceAudioUrls: ["/uploads/direct.wav"] });
   assert.deepEqual(cinematic.referenceAudioUrls, ["/uploads/direct.wav"]);
   assert.equal(cinematic.generateAudio, false);
@@ -197,7 +198,6 @@ test("Music Video preserves Character identity but excludes competing Character 
   const end = editor.indexOf("function storyboardVideoReferencePromptPiece(", start);
   const dependencies = {
     filmDirectorUsesMusic,
-    isKling4Model,
     directorPackageConnections: (items) => items,
     connectedAssetItems: () => [{ url: music.url }],
     directCharacterVoiceReferencePrompts: () => [],

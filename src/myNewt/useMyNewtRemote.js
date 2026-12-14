@@ -47,7 +47,7 @@ export function useMyNewtRemote(context) {
           if (!owner || cancelled) return;
           const acknowledged = receipt.current;
           const next = await myNewtApi.remote("heartbeat", { ...owner, projectId: c.projectId, nodeId: c.nodeId,
-            projectName: c.projectName, jobId: c.jobId, budget: c.budget, busy: c.busy, receipt: acknowledged });
+            projectName: c.projectName, jobId: c.jobId, budget: c.budget, taskBudgets: c.taskBudgets, busy: c.busy, receipt: acknowledged });
           if (cancelled || credentials.current !== owner) return;
           if (receipt.current === acknowledged) receipt.current = null;
           const { command, ...status } = next;
@@ -56,7 +56,8 @@ export function useMyNewtRemote(context) {
             // Never replay delivered commands, including across project switches or reconnections.
             const latest = live.current;
             let ok = false;
-            if (currentKey.current === key && command.jobId === latest.jobId && command.budget === latest.budget) {
+            if (currentKey.current === key && command.jobId === latest.jobId && command.budget === latest.budget
+              && JSON.stringify(command.taskBudgets) === JSON.stringify(latest.taskBudgets)) {
               ok = await latest.control(command.action, command.note, { jobId: command.jobId, version: command.version });
             }
             if (credentials.current === owner) receipt.current = { id: command.id, ok, message: ok ? "Accepted by the home editor." : latest.getControlError?.() || "The home editor did not accept this command. Review task status; no automatic retry was made." };

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   creativeOpenAiModel, creativeFalModel, creativeSchemas, openAiLlmBody, falLlmInput, creativeFinalOutputText, validateCreativeResponse,
-  directorReasoningSkill, storyboardReasoningSkill
+  directorLlmModels, directorReasoningSkill, storyboardReasoningSkill
 } from "../server/creative-llm.js";
 import { myNewtTokenCost } from "../src/myNewt/intelligence.js";
 import { storyboardDirectorExpansionInstruction } from "../src/storyboardShotExpansion.js";
@@ -18,19 +18,32 @@ import { currentAtlasLlmRates } from "../src/atlasLlmPricing.js";
 import { explorePlanningInstructions, explorePlanSchema } from "../src/explore.js";
 
 const route = "film-director-style";
+const directorModels = directorLlmModels({});
 const output = JSON.stringify({ styleDirection: "Muted color, motivated light, restrained performances." });
 const request = { route, prompt: "A quiet scene", systemPrompt: "Return JSON only", reasoningEffort: "high", responseMimeType: "application/json" };
 
-test("creative defaults select Astra without changing Smart Text or media models", () => {
+test("only Director selects Astra 6.3 for text and vision on Fal and OpenAI", () => {
   assert.equal(creativeOpenAiModel, "gpt-6-astra");
   assert.equal(creativeFalModel, "openai/gpt-6-astra");
-  const body = openAiLlmBody({ ...request, model: creativeOpenAiModel });
+  assert.deepEqual(directorModels.text, { falModel: "openai/gpt-6.3-astra", openAiModel: "gpt-6.3-astra", atlasModel: "gpt-6-astra" });
+  assert.deepEqual(directorModels.vision, directorModels.text);
+  const body = openAiLlmBody({ ...request, model: directorModels.text.openAiModel });
   assert.equal(body.reasoning.effort, "high");
   assert.equal(body.text.format.type, "json_schema");
   assert.equal(body.text.format.strict, true);
   assert.equal(body.store, false);
   assert.ok(body.max_output_tokens >= 8000);
   for (const key of ["temperature", "top_p", "logprobs"]) assert.equal(Object.hasOwn(body, key), false);
+});
+
+test("Director keeps legacy overrides and allows independent Fal vision and Atlas models", () => {
+  const legacy = directorLlmModels({ SKILL_DIRECTOR_OPENAI_MODEL: "shared", SKILL_DIRECTOR_FAL_MODEL: "fal-text" });
+  assert.equal(legacy.vision.falModel, "fal-text");
+  assert.equal(legacy.vision.atlasModel, "shared");
+  const custom = directorLlmModels({ FILM_DIRECTOR_OPENAI_MODEL: "direct", FILM_DIRECTOR_ATLAS_MODEL: "atlas",
+    FILM_DIRECTOR_FAL_MODEL: "text", FILM_DIRECTOR_VISION_FAL_MODEL: "vision", SKILL_DIRECTOR_VISION_FAL_MODEL: "legacy" });
+  assert.deepEqual(custom.text, { falModel: "text", openAiModel: "direct", atlasModel: "atlas" });
+  assert.deepEqual(custom.vision, { ...custom.text, falModel: "vision" });
 });
 
 test("every creative route has an enforceable contract and bounded output", () => {
@@ -134,21 +147,21 @@ function adapterFixture({ provider = "openai", data, onRequest = () => {}, onUpl
 test("direct OpenAI transport sends Astra High and schema, recording actual model token costs", async () => {
   const api = adapterFixture({ data: { status: "completed", output_text: output, usage: { input_tokens: 1000, output_tokens: 100 } }, onRequest: (url, body) => {
     assert.equal(url, "https://api.openai.com/v1/responses");
-    assert.equal(body.model, creativeOpenAiModel);
+    assert.equal(body.model, "gpt-6.3-astra");
     assert.equal(body.reasoning.effort, "high");
     assert.equal(body.text.format.strict, true);
   } });
-  const result = await api.runTextLlm(request);
+  const result = await api.runTextLlm({ ...request, ...directorModels.text });
   assert.equal(result.text, output);
-  assert.equal(result.usage.cost, 0.015);
+  assert.equal(result.usage.cost, 0.012);
 });
 
 test("Fal transport sends Astra and retains provider-reported usage", async () => {
   const api = adapterFixture({ provider: "fal", data: { output, usage: { cost: 0.023 } }, onRequest: (url, body) => {
-    assert.equal(url, "openrouter/router"); assert.equal(body.model, creativeFalModel);
+    assert.equal(url, "openrouter/router"); assert.equal(body.model, "openai/gpt-6.3-astra");
     assert.equal(body.reasoning, true, "Mandatory reasoning must not be disabled");
   } });
-  const result = await api.runTextLlm(request);
+  const result = await api.runTextLlm({ ...request, ...directorModels.text });
   assert.equal(result.usage.cost, 0.023);
 });
 
@@ -157,10 +170,10 @@ test("Fal mood-board analysis explicitly enables mandatory reasoning and still v
   const api = adapterFixture({ provider: "fal", data: { output: visualOutput, usage: { cost: 0.02 } }, onRequest: (url, body) => {
     assert.equal(url, "openrouter/router/vision");
     if (!(body.reasoning ?? false)) throw new Error("Reasoning is mandatory for this endpoint and cannot be disabled.");
-    assert.equal(body.model, creativeFalModel);
+    assert.equal(body.model, "openai/gpt-6.3-astra");
     assert.deepEqual(body.image_urls, ["/outputs/mood-board.png"]);
   } });
-  const result = await api.runMediaDescriptionLlm({ ...request, route: "film-director-visual-analysis", inputs: [{ url: "/outputs/mood-board.png" }] });
+  const result = await api.runMediaDescriptionLlm({ ...request, ...directorModels.vision, route: "film-director-visual-analysis", inputs: [{ url: "/outputs/mood-board.png" }] });
   assert.equal(result.text, visualOutput);
   assert.equal(result.usages[0].cost, 0.02);
 });
@@ -260,23 +273,24 @@ test("Fal reasoning is not used as scene output and reasoning-only results retai
 
 test("an incomplete paid response retains billing metadata while rejecting the draft", async () => {
   const api = adapterFixture({ data: { status: "incomplete", output_text: output, usage: { input_tokens: 1000, output_tokens: 100 } } });
-  await assert.rejects(api.runTextLlm(request), (error) => {
+  await assert.rejects(api.runTextLlm({ ...request, ...directorModels.text }), (error) => {
     assert.match(error.message, /incomplete/);
-    assert.equal(error.cost.amountUsd, 0.015);
-    assert.equal(error.llmResult.model, creativeOpenAiModel);
+    assert.equal(error.cost.amountUsd, 0.012);
+    assert.equal(error.llmResult.model, "gpt-6.3-astra");
     return true;
   });
 });
 
 test("visual analysis uses full image content, image labels and the Astra schema", async () => {
   const api = adapterFixture({ data: { output_text: JSON.stringify({ assets: [{ tag: "@Hero", description: "Neutral reference garment." }] }) }, onRequest: (_url, body) => {
-    assert.equal(body.model, creativeOpenAiModel);
+    assert.equal(body.model, "gpt-6.3-astra");
+    assert.equal(body.reasoning.effort, "low");
     const content = body.input[0].content;
     assert.equal(content[1].text, "@Hero");
     assert.equal(Buffer.from(content[2].image_url.split(",")[1], "base64").toString(), "full-resolution-reference");
     assert.equal(body.text.format.name, "film_director_visual_analysis");
   } });
-  const result = await api.runMediaDescriptionLlm({ ...request, route: "film-director-visual-analysis", inputs: [{ url: "/outputs/full.png", label: "@Hero" }] });
+  const result = await api.runMediaDescriptionLlm({ ...request, ...directorModels.vision, reasoningEffort: "low", route: "film-director-visual-analysis", inputs: [{ url: "/outputs/full.png", label: "@Hero" }] });
   assert.match(result.text, /@Hero/);
 });
 
@@ -408,7 +422,7 @@ test("Atlas Director revision preserves Astra High, all scene fields and strict 
     assert.equal(body.text.format.name, "film_director_revision");
     assert.equal(body.text.format.strict, true);
   } });
-  const result = await api.runTextLlm({ ...request, route: "film-director-revision" });
+  const result = await api.runTextLlm({ ...request, ...directorModels.text, route: "film-director-revision" });
   assert.deepEqual(JSON.parse(result.text), revised);
   assert.equal(result.provider, "atlas");
   assert.equal(result.usage.cost, 0.015);
@@ -417,10 +431,11 @@ test("Atlas Director revision preserves Astra High, all scene fields and strict 
 test("Atlas image analysis retains labels and full-resolution content without Fal uploads", async () => {
   const api = adapterFixture({ provider: "atlas", data: { output_text: JSON.stringify({ assets: [{ tag: "@Hero", description: "Same hero." }] }), usage: { cost: 0.018 } }, onRequest: (url, body) => {
     assert.equal(url, llmResponseEndpoints.atlas);
+    assert.equal(body.model, "openai/gpt-6-astra");
     assert.equal(body.input[0].content[1].text, "@Hero");
     assert.match(body.input[0].content[2].image_url, /^data:image\/png;base64,/);
   } });
-  const result = await api.runMediaDescriptionLlm({ ...request, route: "film-director-visual-analysis", inputs: [{ url: "/outputs/hero.png", label: "@Hero" }] });
+  const result = await api.runMediaDescriptionLlm({ ...request, ...directorModels.vision, route: "film-director-visual-analysis", inputs: [{ url: "/outputs/hero.png", label: "@Hero" }] });
   assert.equal(result.usages[0].cost, 0.018);
 });
 

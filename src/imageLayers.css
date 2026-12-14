@@ -80,7 +80,26 @@
 .layers-snap-guide-y { left: 0; right: 0; height: 1px; transform: translateY(-.5px); }
 .layers-selection-box .layers-resize { pointer-events: auto; }
 .layers-transform-panel { flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; border: 0; border-bottom: 1px solid #353535; margin: 0; padding: 10px 12px; min-width: 0; }
-.layers-editor-grid aside:has(.layers-transform-panel) { overflow-y: auto; }
+.layers-editor-grid aside:has(.layers-transform-panel, .layers-curves-panel) { overflow-y: auto; }
+.layers-curves-panel { flex: none; display: grid; gap: 10px; padding: 10px 12px 12px; border-bottom: 1px solid #353535; }
+.layers-curves-heading { display: flex; align-items: center; gap: 6px; }
+.layers-curves-heading strong { margin-right: auto; }
+.image-layers-dialog .layers-curves-heading button { height: 24px; padding: 3px 6px; font-size: 12px; }
+.image-layers-dialog .layers-curves-heading button:last-child { width: 24px; }
+.layers-curve-channels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 3px; background: #101010; border-radius: 6px; }
+.layers-curves-panel[data-channel="red"], .layers-curve-channels [data-channel="red"] { --curve-line: #ff827b; }
+.layers-curves-panel[data-channel="green"], .layers-curve-channels [data-channel="green"] { --curve-line: #77dc98; }
+.layers-curves-panel[data-channel="blue"], .layers-curve-channels [data-channel="blue"] { --curve-line: #84baff; }
+.image-layers-dialog .layers-curve-channels button { --channel: var(--curve-line, #f4f0e8); position: relative; border: 0; padding: 6px; background: transparent; color: #bdbdbd; font-size: 12px; font-weight: 600; }
+.layers-curve-channels [data-channel="rgb"] { --curve-line: #f4f0e8; }
+.image-layers-dialog .layers-curve-channels button:hover:not(:disabled) { color: var(--channel); }
+.image-layers-dialog .layers-curve-channels button[aria-pressed="true"] { background: #373737; color: var(--channel); }
+.layers-curve-channels [data-edited="true"]::after { content: ""; position: absolute; right: 5px; width: 4px; height: 4px; border-radius: 50%; background: var(--channel); }
+.layers-curves-panel .output-curves-graph { width: 100%; height: clamp(156px, 24vh, 238px); }
+@media (max-width: 700px) {
+  .layers-curves-panel { order: -1; gap: 6px; padding-block: 8px; }
+  .layers-curves-panel .output-curves-graph { height: 154px; }
+}
 .layers-transform-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .image-layers-dialog .layers-transform-heading button { width: 24px; height: 24px; padding: 3px; }
 .layers-transform-size { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; gap: 8px; align-items: end; }
@@ -95,11 +114,6 @@
 .image-layers-dialog .layers-rotate svg { width: 14px; height: 14px; min-width: 14px; flex: 0 0 14px; }
 .layers-comparing .layers-object { pointer-events: none; outline: none; }
 .layers-wipe-original { position: absolute; inset: 0; background: inherit; pointer-events: none; }
-.layers-wipe-divider { position: absolute; top: 0; bottom: 0; width: 32px; transform: translateX(-50%); cursor: ew-resize; touch-action: none; user-select: none; }
-.layers-wipe-divider::before { content: ""; position: absolute; top: 0; bottom: 0; left: 15px; width: 2px; background: #fff; box-shadow: 0 0 3px #000; pointer-events: none; }
-.layers-wipe-handle { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid #eee; border-radius: 50%; background: #202020; color: #fff; pointer-events: none; }
-.layers-wipe-divider:focus-visible { outline: none; }
-.layers-wipe-divider:focus-visible .layers-wipe-handle { outline: 2px solid #e6cf35; outline-offset: 2px; }
 .layers-compare-label { position: absolute; top: 8px; padding: 4px 6px; border-radius: 4px; background: #111b; color: #fff; font-size: 11px; pointer-events: none; }
 .layers-compare-before { left: 8px; }
 .layers-compare-after { right: 8px; }
@@ -111,8 +125,8 @@
 .image-layers-dialog .layers-resize-s { left: calc(50% - 6px); right: auto; cursor: ns-resize; }
 .image-layers-dialog .layers-resize-e { top: calc(50% - 6px); bottom: auto; cursor: ew-resize; }
 .image-layers-dialog .layers-resize-w { top: calc(50% - 6px); bottom: auto; left: 0; right: auto; cursor: ew-resize; }
-.layers-hand, .layers-hand .layers-object, .layers-hand .layers-wipe-divider { cursor: grab; touch-action: none; }
-.layers-panning, .layers-panning .layers-object, .layers-panning .layers-wipe-divider { cursor: grabbing; }
+.layers-hand, .layers-hand .layers-object, .layers-hand .comparison-divider { cursor: grab; touch-action: none; }
+.layers-panning, .layers-panning .layers-object, .layers-panning .comparison-divider { cursor: grabbing; }
 .layers-editor-grid aside { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid #353535; container-type: size; }
 .raster-layer-edit { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; padding: 14px; scrollbar-gutter: stable; }
 .raster-layer-edit > * { flex-shrink: 0; }

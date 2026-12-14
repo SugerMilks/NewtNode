@@ -1,4 +1,11 @@
 import React from "react";
+import { canvasGroupView, hasMultipleCanvasItems, wholeGroupSelection, lockedGroupConnection, groupConnectionError, groupOptions, groupPortMatches, groupPortChoices, canCollapseGroup, remapGroupPorts } from "./canvasGroups.js";
+import { CompactGroup, GroupBackdrop } from "./components/CanvasGroups.jsx";
+import { applyCanvasPositions, groupExpansionPositions } from "./canvasGroupLayout.js";
+import { GroupPorts, PortMatches } from "./components/NodePorts.jsx";
+import { ActionMenu, AskNodeDialog, RecipeDialog } from "./components/NodeActions.jsx";
+import { alternativeGraph, connectionPath, nodeMediaResult, nodeQuestionContext, publishedSource } from "./nodeActions.js";
+import { recreateRecipe } from "./generationRecipes.js";
 import { VideoOutpaintControls, VideoOutpaintModelControl } from "./components/VideoOutpaintControls.jsx";
 import { normalizeUtilityOutpaintSettings, videoOutpaintModelName } from "./videoOutpaint.js";
 import { normalizeOutpaintPromptMode } from "./videoOutpaintPrompt.js";
@@ -14,7 +21,7 @@ import { storyboardContinuityRules, storyboardContinuityFrames, storyboardRender
 import { setStoryboardFrameDragImage } from "./storyboardFrameDrag.js";
 import { StoryboardScriptImport, StoryboardScriptSource } from "./components/StoryboardScriptImport.jsx";
 import { useStoryboardBoardOutput, storyboardBoardIsCurrent, storyboardBoardBuildSignature, storyboardBoardCanBuild } from "./useStoryboardBoardOutput.js";
-import { exploreDefaults, normalizeExploreData, exploreModels } from "./explore.js";
+import { exploreDefaults, normalizeExploreData, exploreModels, exploreResumeItems } from "./explore.js";
 import { cameraCoverageDefaults, normalizeCameraCoverageData, selectCoverageVersion, isReframeNode, isReframeTool, reframeOutputPort,
   reframeToolSelectionPatch, reframeUtilityTransition } from "./cameraCoverage.js";
 import { vectorDefaults, normalizeVectorData } from "./ideogramVector.js";
@@ -59,9 +66,10 @@ import { SidebarMenu } from "./components/SidebarMenu.jsx";
 import { CanvasTabs } from "./components/CanvasTabs.jsx";
 import { normalizeProjectCanvases, canvasGraph, replaceCanvasGraph, snapshotCanvases, copyCanvasGraph, transferCanvasNodes, nodeIsWorking, canvasName, defaultCanvasViewport } from "./projectCanvases.js";
 import { pauseEditorPlayback, editorPlayback } from "./editorPlayback.js";
-import { keepSingleMyNewt, myNewtDefaults, myNewtFields, myNewtRunStages, validateMyNewtPatch } from "./myNewt/contract.js";
+import { keepSingleMyNewt, myNewtDefaults, myNewtSavedDefaults, myNewtFields, myNewtRunStages, validateMyNewtPatch } from "./myNewt/contract.js";
 import {
   Aperture,
+  Pin,
   MessageSquareText,
   Box,
   Camera,
@@ -126,6 +134,7 @@ import { FrameItNodeBody } from "./components/FrameItNodeBody.jsx";
 import {
   Model3DViewer,
   OutputPreviewLightbox,
+  PreviewCompare,
   ProjectOutputDrawer,
   ResultPane,
   useNewtNodeImageFallback,
@@ -177,6 +186,7 @@ import {
   displayMediaUrl,
   hasOutputItemDragData,
   hasSupportedDroppedFile,
+  isLocalDraggableMediaUrl,
   isOutputItemCompatibleWithNode,
   mimeForOutputItem,
   nodeTypeForDroppedFile,
@@ -211,6 +221,8 @@ import {
   characterBaseGenerationSignature,
   characterBaseVariant,
   characterBaseVideoGenerationSignature,
+  characterCinematicBackdropPrompt,
+  characterCinematicWardrobeBackdropPrompt,
   characterNeutralBaseWardrobePrompt,
   characterVideoIdentityContinuityPrompt,
   characterVideoNeutralBaseWardrobePrompt,
@@ -252,12 +264,6 @@ import {
   storyboardImageModelOptions,
   imageModelAutoAspectRatio,
   imageResolutionOptions,
-  klingO34kAspectRatioOptions,
-  klingO34kDurationOptions,
-  klingO34kResolutionOptions,
-  klingO3ProAspectRatioOptions,
-  klingO3ProDurationOptions,
-  klingO3ProResolutionOptions,
   lensPresetNames,
   lensPresetPrompts,
   model3DDescription,
@@ -300,14 +306,7 @@ import { isSeedance25Model, seedance25Krea4kHint } from "./seedance25.js";
 import { selectedSeedanceDraft, supportsSeedanceDraft, seedanceDraftProviderName, seedanceDraftHint, seedanceDraftCompletionResolutions, seedanceDraftResolutionLabel, seedanceFinishedResult, seedanceDraftExpiresAt, seedanceDraftLifetimeDays } from "./seedanceDraft.js";
 import { finishSeedanceDraft } from "./nodeRunners/seedanceDraft.js";
 import { supportsAtlasVideoModel } from "./atlasVideos.js";
-import { isKling4Model, kling4DurationOptions, kling4ResolutionOptions, kling4AspectRatioOptions } from "./kling4.js";
 import { isHappyWanModel, happyWanDurationOptions, happyWanResolutionOptions, happyWanAspectRatioOptions } from "./happyWan.js";
-import {
-  isMiniMaxH3Model,
-  minimaxH3AspectRatioOptions,
-  minimaxH3DurationOptions,
-  minimaxH3ResolutionOptions
-} from "./minimaxH3.js";
 import { isSeedream55Model, seedream55ResolutionOptions, seedream55AspectRatios, seedream55Ratios, normalizeSeedream55Resolution, migrateSeedreamModel, migrateSeedreamSettings } from "./seedream55.js";
 import { migrateNanoBananaModel, migrateNanoBananaSettings, isNanoBanana3Model, nanoBanana3ResolutionOptions, nanoBanana3AspectRatios, nanoBanana3Ratios, nanoBanana3ThinkingLevels, nanoBanana3ThinkingDefault } from "./nanoBanana3.js";
 import {
@@ -356,7 +355,8 @@ import {
   settleSequential
 } from "./nodeRunner.js";
 import { run3DModelGeneration, runAutoAspectGeneration, runCharacterSheetGeneration, runCharacterWardrobeEdit, runCoverageGeneration, runImageModelGeneration } from "./nodeRunners/mediaModels.js";
-import { runSkillDirectorNode } from "./nodeRunners/skillDirector.js";
+import { runDirectorPlan, runSkillDirectorNode } from "./nodeRunners/skillDirector.js";
+import { directorRevisionConfirmation, filmDirectorPlan } from "./filmDirectorPlan.js";
 import {
   appendFilmDirectorRevisionVersionHistory,
   filmDirectorRevisionStatePatch,
@@ -386,6 +386,7 @@ import { AssistantNodeBody } from "./components/AssistantNodeBody.jsx";
 import { assistantTitle, assistantImageTargets, assistantTarget, assistantSelectedImage, assistantRevisionSource, assistantLinkedImages, assistantLinkedImagePatch, assistantImageCompletionPatch, assistantCanAutoRevise, assistantCanGenerate, assistantCanCreateSet, assistantGenerationSignature, assistantEditedImagePatch, assistantRevisionPrompt } from "./assistantGraph.js";
 import { runAssistantImageSet } from "./nodeRunners/assistantImageSet.js";
 import { runAssistantConversation } from "./nodeRunners/assistant.js";
+import { assistantWorkspace } from "./assistantWorkspace.js";
 import { assistantCompletionPatch, normalizeAssistantLook, normalizeAssistantControls } from "./assistantConversation.js";
 import { isAssistantQuickAction, prepareAssistantQuickAction, assistantQuickActionCompletionPatch } from "./assistantQuickActions.js";
 import { smartTextGenerationContext, migrateSmartTextInputs } from "./smartTextPrompt.js";
@@ -400,7 +401,7 @@ import {
   normalizeVideoGenerationResult,
   videoModelSupportsFilmDirector
 } from "./nodeRunners/videoModels.js";
-import { buildProjectOutputItems } from "./projectOutputs.js";
+import { buildProjectOutputItems, historyOutputUrls, historyProjectMatches } from "./projectOutputs.js";
 import { storyboardBoardSheetLayout } from "./storyboardBoardLayout.js";
 import { requireStoryboardPlanResponse, storyboardQcUnavailable } from "./storyboardPlanValidation.js";
 import { assertStoryboardCharacterTags, resolveStoryboardFrameCast, storyboardPlannedCastPatch, storyboardCastPrompt } from "./storyboardCast.js";
@@ -416,6 +417,7 @@ import {
   clearStaleRunningState,
   cloneEdge,
   cloneGraphState,
+  cloneGroup,
   cloneNode,
   createNodeId,
   dedupeEdges,
@@ -481,8 +483,7 @@ const nodeHelpContent = {
   },
   cameraCoverage: {
     title: "ReFrame",
-    lines: ["Connect or upload a master still, choose a camera path, then generate an H3 Max pass through your enabled Fal account. Each pass is a separately billed video request.",
-      "This is generated multi-view coverage, not a reconstructed Gaussian-splat scene. The diagram shows requested positions only. Unseen areas, identity, exact framing and OTS coverage are not guaranteed; review the pass before selecting shots.",
+    lines: ["Open an existing camera pass to review it and capture shots.",
       "Scrub the pass and use the camera to save full-resolution PNGs. Space plays or pauses; Left and Right step frames while the monitor is focused. Frame extraction is local; Auto Refine is on by default and starts one billed image refinement after capture.",
       "Rename, reorder or remove saved shots. Removing a shot affects this node only. The image output sends the selected version; Preview can display every saved version.",
       "Upscale uses Fal Topaz High Fidelity V2. Refine uses your selected enabled image model with a viewpoint-preserving prompt. Both are separately billed and retain the original; hold Compare to inspect it.",
@@ -507,7 +508,7 @@ const nodeHelpContent = {
   text: {
     title: "Chat Model",
     lines: [
-      "Discuss ideas with connected Text, Image and Video context. Conversation stays with this node.",
+      "Ask about NewtNode workflows or develop a brief for connected nodes. Conversation stays with this node.",
       "Descriptions and prompt revisions update the yellow output by default. Turn off Automatically update Prompt in Settings for manual approval.",
       "Use the Settings gear in chat for context, image actions and prompt settings. Image requests can generate paid results with the connected model; exact preservation during revisions depends on that model."
     ]
@@ -516,7 +517,7 @@ const nodeHelpContent = {
     title: "Director",
     lines: [
       "Builds a cinematic video plan from characters, locations, props, style, and scene direction.",
-      "Lock each section in order, build the scene, then connect the blue director output to a video model."
+      "Lock only what you want to keep. Build Final Prompt updates the affected sections in order: Style, Camera, then Shot List. Connect the blue Director output to a video model."
     ]
   },
   image: {
@@ -548,7 +549,8 @@ const nodeHelpContent = {
     title: "Preview",
     lines: [
       "Reviews connected images, videos, and layouts without generating new media.",
-      "Use the Layout tab to arrange frames, edit images, and export ordered frame files."
+      "Use the Layout tab to arrange frames, edit images, and export ordered frame files.",
+      "Compare two connected images, versions, or Layout frames with a draggable divider."
     ]
   },
   autoAspect: {
@@ -663,7 +665,7 @@ const maxCharacterCustomSheets = 16;
 const characterSheetPrompt =
   "Make one image:\n\nStudy the reference image of the character and preserve the person's identity, physical features, proportions, image quality, and visual style as closely as possible.\n\nCreate one high-resolution horizontal character photo sheet on a clean white background. The final image must contain exactly six panels and exactly six total depictions of the same character. Follow this fixed layout precisely:\n- On the left side, place two tall vertical full-body panels side by side: one full body front view, then one full body side profile.\n- On the right side, place four equal 1:1 square face close-up panels in a clean 2 by 2 grid: top left is a left side face profile, top right is a right side face profile, bottom left is a front face portrait with a resting neutral expression, and bottom right is a front face portrait with a natural talking expression with the mouth slightly open.\n\nEach panel must contain exactly one view only. Keep the grid clean, evenly spaced, and clearly separated by simple white spacing. Do not generate any additional views, duplicate depictions, merged two-in-one panels, alternate variations, split sheets, comparison images, multiple sheets, text, labels, props, frames, or borders.";
 const cinematicCharacterSheetPrompt =
-  "Make one image:\n\nStudy the reference image of the character and preserve the person's identity, physical features and proportions as closely as possible. It's important the image is realistic with natural skin texture and natural skin tones. Preserve only the skin detail and texture naturally visible in the reference image, with subtle tonal variation, natural translucency, and restrained matte-to-satin highlights. Do not invent, exaggerate, sharpen, or outline pores, wrinkles, blemishes, facial lines, or other skin features that are not clearly present in the reference. Skin must not look plastic, waxy, airbrushed, porcelain, oily, overly smooth, glossy, synthetic, or digitally retouched. Avoid excessive specular highlights, HDR sheen, beauty-filter smoothing, and CG skin texture. High-end cinematic still frame, shot on ARRI Alexa 35, high quality prime lens, high dynamic range, shallow depth of field, atmospheric cinematography, subtle halation, very gentle lens bloom that does not soften identity-defining detail, fine film grain, realistic lens softness, very slight atmospheric haze, imperfect real-camera texture, high production value, feature film look.\n\nThe final image must contain exactly six panels and exactly six total depictions of the same character placed on the same solid, evenly lit neutral gray background. The background's target sRGB color is RGB(125, 125, 125), HEX #7D7D7D. Keep the exposed backdrop uniform across all six panels, with no gradients, vignettes, texture, or color casts. Apply the cinematic lighting and color treatment to the character without tinting, brightening, or darkening the backdrop. Keep the white spacing between panels white; the gray color applies only to each panel's background. Follow this fixed layout precisely:\n- On the left side, place two tall vertical full-body panels side by side: one full body front view, then one full body side profile.\n- On the right side, place four equal 1:1 square face close-up panels in a clean 2 by 2 grid: top left is a left side face profile, top right is a right side face profile, bottom left is a front face portrait with a resting neutral expression, and bottom right is a front face portrait with a natural talking expression with the mouth slightly open.\n\nEach panel must contain exactly one view only. Keep the grid clean, evenly spaced, and clearly separated by simple white spacing. Do not generate any additional views, duplicate depictions, merged two-in-one panels, alternate variations, split sheets, comparison images, multiple sheets, text, labels, props, frames, or borders.";
+  "Make one image:\n\nStudy the reference image of the character and preserve the person's identity, physical features and proportions as closely as possible. It's important the image is realistic with natural skin texture and natural skin tones. Preserve only the skin detail and texture naturally visible in the reference image, with subtle tonal variation, natural translucency, and restrained matte-to-satin highlights. Do not invent, exaggerate, sharpen, or outline pores, wrinkles, blemishes, facial lines, or other skin features that are not clearly present in the reference. Skin must not look plastic, waxy, airbrushed, porcelain, oily, overly smooth, glossy, synthetic, or digitally retouched. Avoid excessive specular highlights, HDR sheen, beauty-filter smoothing, and CG skin texture. High-end cinematic still frame, shot on ARRI Alexa 35, high quality prime lens, high dynamic range, shallow depth of field, atmospheric cinematography, subtle halation, very gentle lens bloom that does not soften identity-defining detail, fine film grain, realistic lens softness, very slight atmospheric haze, imperfect real-camera texture, high production value, feature film look.\n\nThe final image must contain exactly six panels and exactly six total depictions of the same character. " + characterCinematicBackdropPrompt + " Follow this fixed layout precisely:\n- On the left side, place two tall vertical full-body panels side by side: one full body front view, then one full body side profile.\n- On the right side, place four equal 1:1 square face close-up panels in a clean 2 by 2 grid: top left is a left side face profile, top right is a right side face profile, bottom left is a front face portrait with a resting neutral expression, and bottom right is a front face portrait with a natural talking expression with the mouth slightly open.\n\nEach panel must contain exactly one view only. Keep the grid clean, evenly spaced, and clearly separated by simple white spacing. Do not generate any additional views, duplicate depictions, merged two-in-one panels, alternate variations, split sheets, comparison images, multiple sheets, text, labels, props, frames, or borders.";
 const characterVoicePrompt = characterDialoguePrompt;
 const composerReferencePrompt = (writtenPrompt = "") => {
   const cleanWrittenPrompt = String(writtenPrompt || "").trim();
@@ -1107,6 +1109,40 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   const incomingByNode = React.useMemo(() => buildIncomingByNode(nodes, edges), [nodes, edges]);
   const visibleGraph = React.useMemo(() => canvasGraph({ nodes, edges, groups }, activeCanvasId), [nodes, edges, groups, activeCanvasId]);
   const visibleNodes = visibleGraph.nodes;
+  const groupView = React.useMemo(() => canvasGroupView(visibleGraph, groupPortDefinition), [visibleGraph, incomingByNode]);
+  const groupPorts = React.useMemo(() => {
+    const exposed = new Set(), members = new Set();
+    for (const group of groups) {
+      if (group.canvasId !== activeCanvasId || group.collapsed) continue;
+      for (const id of group.nodeIds) members.add(id);
+      for (const ref of group.exposedPorts || []) exposed.add(ref.nodeId + ":" + ref.port);
+    }
+    return { exposed, members };
+  }, [groups, activeCanvasId]);
+  const groupMovePending = React.useRef(false);
+  const expandingGroup = React.useRef(null);
+  const [actionMenu, setActionMenu] = React.useState(null);
+  const [nodeDialog, setNodeDialog] = React.useState(null);
+  const [hoveredEdge, setHoveredEdge] = React.useState(null);
+  React.useEffect(() => {
+    setActionMenu(null);
+    setNodeDialog(null);
+    setHoveredEdge(null);
+  }, [active, projectId, activeCanvasId]);
+  const tracedEdges = React.useMemo(() => hoveredEdge && !draftEdge && !dragState
+    ? connectionPath(visibleGraph.edges, hoveredEdge) : null, [hoveredEdge, visibleGraph.edges, draftEdge, dragState]);
+  const draftFrom = draftEdge?.from;
+  const matchingPorts = React.useMemo(() => {
+    if (!draftFrom) return null;
+    const matches = new Set();
+    for (const node of visibleNodes) {
+      if (node.id === draftFrom.nodeId) continue;
+      for (const port of inputPortDefinitionsForNode(node)) {
+        if (!canvasConnectionError(draftFrom, { nodeId: node.id, port: port.id })) matches.add(node.id + ":" + port.id);
+      }
+    }
+    return matches;
+  }, [draftFrom, visibleNodes, edges, groupView]);
   const canvasesForSave = React.useMemo(() => snapshotCanvases(canvases, activeCanvasId, viewport), [canvases, activeCanvasId, viewport]);
   const canvasActivity = React.useMemo(() => Object.fromEntries(canvases.map(canvas => [canvas.id, {
     running: nodes.some(node => node.canvasId === canvas.id && nodeIsWorking(node)),
@@ -1114,6 +1150,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   }])), [canvases, nodes]);
   const connectedPortKeys = React.useMemo(() => buildConnectedPortKeys(edges), [edges]);
   const selectedNodeSet = React.useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
+  const showSelectionActions = hasMultipleCanvasItems(groupView, selectedNodeIds);
   const enabledImageModels = React.useMemo(
     () => (modelPreferencesReady ? enabledImageModelOptions(modelPreferences) : imageModelOptions),
     [modelPreferences, modelPreferencesReady]
@@ -1253,7 +1290,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
             }
           };
         }
-        if (node.type === "videoModel" && !isSam3VideoModel(node.data.model) && !enabledVideoModels.includes(node.data.model)) {
+        if (node.type === "videoModel" && videoModelOptions.includes(node.data.model) && !enabledVideoModels.includes(node.data.model)) {
           return { ...node, data: { ...node.data, model: fallbackVideoModel } };
         }
         return node;
@@ -1269,6 +1306,32 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       return normalizedEdges;
     });
   }, [edges, nodes]);
+
+  // Measure the newly visible cards before paint, only on an explicit expansion.
+  React.useLayoutEffect(() => {
+    if (!expandingGroup.current) return;
+    const opening = visibleGraph.groups.find(group => group.id === expandingGroup.current);
+    expandingGroup.current = null;
+    if (!opening || opening.collapsed || !canvasRef.current) return;
+    const positions = groupExpansionPositions(visibleGraph, groupView, opening, {
+      nodeRect: placementRect,
+      groupRect: group => {
+        const card = groupView.cards.get(group.id);
+        if (card) return getNodeBounds(card.members[0].id);
+        const bounds = groupToRect(group);
+        // A resized backdrop can be narrower than its controls.
+        const header = canvasRef.current.querySelector(`[data-group-id="${CSS.escape(group.id)}"] .group-header`);
+        if (header) {
+          bounds.right = Math.max(bounds.right, group.x + header.offsetLeft + header.offsetWidth);
+          bounds.bottom = Math.max(bounds.bottom, group.y + header.offsetTop + header.offsetHeight);
+        }
+        return bounds;
+      },
+      snap: snapToGrid
+    });
+    if (positions.nodes.size) setNodes(current => applyCanvasPositions(current, positions.nodes));
+    if (positions.groups.size) setGroups(current => applyCanvasPositions(current, positions.groups));
+  }, [visibleGraph, groupView, snapToGrid]);
 
   React.useLayoutEffect(() => {
     if (!active) return undefined;
@@ -1337,11 +1400,6 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     }
   }, []);
 
-  React.useLayoutEffect(() => {
-    if (!active) return;
-    syncGroupMembership();
-  }, [active, nodes, groups]);
-
   React.useEffect(() => {
     if (!active || metadataLoadedRef.current) return;
     metadataLoadedRef.current = true;
@@ -1408,7 +1466,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       }
 
       const editorZoomDirection = editorTimelineZoomDirection(event);
-      if (editorZoomDirection && event.target === canvasRef.current && !dragState && selectedNodeIds.length === 1) {
+      if (editorZoomDirection && event.target === canvasRef.current && !dragState && selectedNodeIds.length === 1 && !groupView.lockedIds.has(selectedNodeIds[0])) {
         const editor = nodes.find(node => node.id === selectedNodeIds[0] && node.type === "editor");
         if (editor) {
           event.preventDefault();
@@ -1595,6 +1653,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     const scene = sceneRef.current;
     const canvas = canvasRef.current;
     if (scene) {
+      scene.style.setProperty("--comparison-scale", String(1 / Math.max(0.4, nextViewport.scale)));
       scene.style.transform = `translate3d(${nextViewport.x}px, ${nextViewport.y}px, 0) scale(${nextViewport.scale})`;
     }
     if (canvas) {
@@ -1648,7 +1707,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
     const nextPositions = {};
     canvas.querySelectorAll("[data-port-key]").forEach((element) => {
-      const card = element.closest("[data-node-card-id]");
+      const card = element.closest("[data-node-card-id], [data-group-card-id]");
       if (!card || card.hidden) return;
       const cardRect = card.getBoundingClientRect();
       const renderedScale = card.offsetWidth > 0 ? cardRect.width / card.offsetWidth : viewportRef.current.scale;
@@ -1664,7 +1723,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   }
 
   function updateSelectionBounds() {
-    if (selectedNodeIds.length < 2) {
+    if (!showSelectionActions) {
       setSelectionBounds(null);
       return;
     }
@@ -1680,7 +1739,10 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
   function getSelectionBounds(nodeIds) {
     const bounds = nodeIds.map(getNodeBounds).filter((rect) => rect.right > rect.left && rect.bottom > rect.top);
-    getSelectedGroupsForNodeIds(nodeIds).forEach((group) => bounds.push(groupToRect(group)));
+    for (const group of getSelectedGroupsForNodeIds(nodeIds)) {
+      if (group.collapsed || groupView.hiddenGroups.has(group.id)) continue;
+      bounds.push(groupToRect(group));
+    }
     return rectBounds(bounds);
   }
 
@@ -1702,23 +1764,31 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     };
   }
 
+  // Only a deliberate move or resize changes membership. Collapsing, running a
+  // node, and passing over unrelated cards must never adopt or lose a member.
   function syncGroupMembership() {
-    if (!groups.length || !canvasRef.current) return;
-
-    setGroups((current) => {
-      let changed = false;
-      const nextGroups = current.map((group) => {
-        if (group.canvasId !== activeCanvasId) return group;
-        const nodeIds = getNodeIdsInsideGroup(group);
-        const nextNodeIds = nodeIds;
-
-        if (sameStringList(group.nodeIds || [], nextNodeIds)) return group;
-        changed = true;
-        return { ...group, nodeIds: nextNodeIds };
-      });
-
-      return changed ? nextGroups : current;
+    if (!groups.length || !["nodes", "groupResize"].includes(dragState?.type)) return;
+    const moved = new Set(dragState.nodes?.filter(start => {
+      const node = nodes.find(n => n.id === start.id);
+      return node && !groupView.owner.has(node.id) && (node.x !== start.x || node.y !== start.y);
+    }).map(n => n.id));
+    const next = groups.map(group => {
+      if (group.canvasId !== activeCanvasId || group.collapsed || group.locked || groupView.hiddenGroups.has(group.id)) return group;
+      const resize = dragState.type === "groupResize" && dragState.groupId === group.id;
+      if (!resize && (!moved.size || dragState.groups?.some(start => start.id === group.id))) return group;
+      const bounds = groupToRect(group);
+      const inside = new Set(group.nodeIds);
+      for (const node of visibleNodes) {
+        if (groupView.owner.has(node.id) || groupView.lockedIds.has(node.id) || (!resize && !moved.has(node.id))) continue;
+        const rect = getNodeBounds(node.id);
+        if (pointInRect(bounds, { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 })) inside.add(node.id);
+        else inside.delete(node.id);
+      }
+      const nodeIds = [...inside];
+      if (sameStringList(group.nodeIds, nodeIds)) return group;
+      return { ...group, nodeIds, exposedPorts: group.exposedPorts?.filter(ref => inside.has(ref.nodeId)) };
     });
+    if (next.some((group, i) => group !== groups[i])) setGroups(next);
   }
 
   const consumedLookRequest = React.useRef("");
@@ -2038,12 +2108,16 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
   function removeNodes(nodeIds) {
     if (!nodeIds.length) return;
+    if (groups.some(group => group.locked && group.nodeIds.some(id => nodeIds.includes(id)))) {
+      setSaveStatus("Unlock the group before deleting its nodes");
+      return;
+    }
     pushUndoSnapshot();
     const ids = new Set(nodeIds);
     setNodes((current) => current.filter((node) => !ids.has(node.id)));
     setEdges((current) => current.filter((edge) => !ids.has(edge.from.nodeId) && !ids.has(edge.to.nodeId)));
     setGroups((current) =>
-      current.map((group) => group.canvasId !== activeCanvasRef.current ? group : ({ ...group, nodeIds: (group.nodeIds || []).filter((id) => !ids.has(id)) })).filter((group) => group.canvasId !== activeCanvasRef.current || group.nodeIds.length)
+      current.map((group) => group.canvasId !== activeCanvasRef.current ? group : ({ ...group, nodeIds: (group.nodeIds || []).filter((id) => !ids.has(id)), exposedPorts: group.exposedPorts?.filter(ref => !ids.has(ref.nodeId)) })).filter((group) => group.canvasId !== activeCanvasRef.current || group.nodeIds.length)
     );
     setSelectedNodeIds((current) => current.filter((id) => !ids.has(id)));
     setSelectedEdgeId((current) => {
@@ -2054,8 +2128,12 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
   function removeEdges(edgeIds) {
     if (!edgeIds.length) return;
-    pushUndoSnapshot();
     const ids = new Set(edgeIds);
+    if (edgesRef.current.some(edge => ids.has(edge.id) && lockedGroupConnection(groupView, edge.from, edge.to))) {
+      setSaveStatus("Unlock the group before changing its internal connections");
+      return;
+    }
+    pushUndoSnapshot();
     const autoAspectInputsRemoved = new Set(
       edgesRef.current
         .filter((edge) => ids.has(edge.id))
@@ -2079,13 +2157,23 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   function createGroupFromSelection() {
     if (selectedNodeIds.length < 2) return;
 
+    if (selectedNodeIds.some(id => groupView.lockedIds.has(id))) {
+      setSaveStatus("Unlock the selected group before regrouping its nodes");
+      return;
+    }
+    if (selectedNodeIds.some(id => groupView.owner.has(id))) {
+      setSaveStatus("Expand the selected group before regrouping its nodes");
+      return;
+    }
+    const existing = visibleGraph.groups.find(group => group.nodeIds.length === selectedNodeIds.length && group.nodeIds.every(id => selectedNodeSet.has(id)));
+    if (existing) { setSaveStatus("These nodes are already grouped"); return; }
     const bounds = getNodeSetBounds(selectedNodeIds);
     if (!bounds) {
       setSaveStatus("Could not find selected node bounds");
       return;
     }
 
-    pushUndoSnapshot();
+    pushGroupUndo();
     const color = groupPalette[groups.length % groupPalette.length];
     const group = {
       id: `group-${Date.now()}`,
@@ -2099,6 +2187,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     };
 
     setGroups((current) => [...current, group]);
+    setSelectedNodeIds([]);
     setSelectedEdgeId(null);
     setSaveStatus(`Grouped ${selectedNodeIds.length} nodes`);
   }
@@ -2114,7 +2203,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     const currentNodes = nodesRef.current.filter(node => node.canvasId === activeCanvasId);
     const next = arrangeNodesOnGrid(currentNodes, selectedNodeIds, {
       bounds: new Map(currentNodes.map(node => [node.id, placementRect(node)])),
-      groups: visibleGraph.groups.map(group => ({ ...group, nodeIds: getNodeIdsInsideGroup(group) }))
+      groups: visibleGraph.groups
     });
     if (!next.changed) { setSaveStatus("Selected nodes are already aligned"); return; }
     pushUndoSnapshot();
@@ -2138,50 +2227,76 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   }
 
   function removeGroup(groupId) {
-    pushUndoSnapshot();
+    pushGroupUndo();
     setGroups((current) => current.filter((group) => group.id !== groupId));
     setSaveStatus("Group removed");
   }
 
+  function toggleGroup(group, key) {
+    if (key === "collapsed" && !group.collapsed && !canCollapseGroup(group, visibleGraph.groups)) {
+      setSaveStatus(group.nodeIds.length ? "Expand the overlapping group first" : "This group is empty");
+      return;
+    }
+    const expanding = key === "collapsed" && group.collapsed;
+    pushGroupUndo(expanding);
+    if (expanding) expandingGroup.current = group.id;
+    updateGroup(group.id, { [key]: !group[key] });
+    setActionMenu(null);
+    setSelectedNodeIds([]);
+    setSelectedEdgeId(null);
+    setHoveredEdge(null);
+    setDraftEdge(null);
+    focusCanvasSelection(canvasRef.current);
+  }
+
+  function togglePortExposure(groupId, ref) {
+    const group = visibleGraph.groups.find(g => g.id === groupId);
+    if (!group || groupView.lockedIds.has(ref.nodeId) || !group.nodeIds.includes(ref.nodeId)) return;
+    const ports = group.exposedPorts || [];
+    const rest = ports.filter(p => !groupPortMatches(p, ref));
+    pushGroupUndo();
+    updateGroup(groupId, { exposedPorts: rest.length === ports.length ? [...ports, ref] : rest });
+    focusCanvasSelection(canvasRef.current);
+    setSaveStatus(rest.length === ports.length ? "Exposed on " + group.name : "Manual exposure removed");
+  }
+
   function startGroupDrag(event, group) {
-    if (event.target.closest("input, textarea, select, button, .group-resize-handle")) return;
+    if (event.button !== 0 || event.target.closest("input, textarea, select, button, .group-resize-handle")) return;
+    if (group.locked && !group.collapsed && !event.target.closest(".group-header")) return;
     event.preventDefault();
     event.stopPropagation();
     focusCanvasSelection(canvasRef.current);
-    pushUndoSnapshot();
-
-    const groupNodeIds = getNodeIdsInsideGroup(group);
-    const movableNodeIds = groupNodeIds;
-    const nodeSet = new Set(movableNodeIds);
-    const pointer = screenToScene(event.clientX, event.clientY);
-
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setSelectedNodeIds(movableNodeIds);
+    const ids = new Set(group.nodeIds);
+    if (event.shiftKey || (group.collapsed && group.nodeIds.every(id => selectedNodeSet.has(id)))) {
+      selectedNodeIds.forEach(id => ids.add(id));
+    }
+    // An overlapping backdrop must not pull individual nodes out of a compact group.
+    for (const card of groupView.cards.values()) {
+      if (!card.members.every(n => ids.has(n.id))) card.members.forEach(n => ids.delete(n.id));
+    }
+    const selected = wholeGroupSelection(groupView, ids);
+    const members = nodes.filter(node => selected.includes(node.id));
+    const movable = getSelectedGroupsForNodeIds(selected);
+    if (!movable.includes(group)) movable.push(group);
+    const capture = event.target.closest("header, .group-header") || event.currentTarget;
+    capture.setPointerCapture(event.pointerId);
+    setSelectedNodeIds(selected);
     setSelectedEdgeId(null);
-    updateGroup(group.id, { nodeIds: movableNodeIds });
+    groupMovePending.current = true;
     setDragState({
-      type: "group",
-      groupId: group.id,
-      snapAnchor: canvasDragAnchor(nodes.filter(node => nodeSet.has(node.id)), group),
-      startPointer: pointer,
-      group: {
-        x: group.x,
-        y: group.y
-      },
-      nodes: nodes
-        .filter((node) => nodeSet.has(node.id))
-        .map((node) => ({
-          id: node.id,
-          x: node.x,
-          y: node.y
-        }))
+      type: "nodes",
+      groupMove: true,
+      snapAnchor: group.collapsed ? { x: group.x, y: group.y } : canvasDragAnchor(members, group),
+      startPointer: screenToScene(event.clientX, event.clientY),
+      groups: movable.map(({ id, x, y }) => ({ id, x, y })),
+      nodes: members.map(({ id, x, y }) => ({ id, x, y }))
     });
   }
 
   function startGroupResize(event, group) {
     event.preventDefault();
     event.stopPropagation();
-    pushUndoSnapshot();
+    pushGroupUndo();
     const pointer = screenToScene(event.clientX, event.clientY);
 
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -2285,11 +2400,13 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       && !nextSkillDirectorData.skillDirectorOutputStale
       && !isFilmDirectorSceneTransitionPatch(patch)
     ) {
-      const skillDirectorOutputPorts = new Set(["promptOut", "directorOut"]);
-      setEdges((current) => current.filter((edge) => !(edge.from.nodeId === nodeId && skillDirectorOutputPorts.has(edge.from.port))));
+      // Keep Director wires even when the prompt is cleared. Disconnecting one
+      // would silently make the Video Model's standalone prompt runnable again.
+      const stalePromptEdge = edge => edge?.from.nodeId === nodeId && edge.from.port === "promptOut";
+      setEdges((current) => current.filter(edge => !stalePromptEdge(edge)));
       setSelectedEdgeId((current) => {
         const selectedEdge = edgesRef.current.find((edge) => edge.id === current);
-        return selectedEdge?.from.nodeId === nodeId && skillDirectorOutputPorts.has(selectedEdge?.from.port) ? null : current;
+        return stalePromptEdge(selectedEdge) ? null : current;
       });
     }
 
@@ -2504,6 +2621,9 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     updateNode(node.id, { status: "uploading", error: "" });
 
     try {
+      if (mode === "video" && node.data.frameItVideoModel != null && !videoModelOptions.includes(node.data.frameItVideoModel)) {
+        throw new Error("This saved video model is unavailable. Use a Video Model node with an available model.");
+      }
       const frameItScene = normalizeFrameItScene(node.data.frameItScene);
       const { response: guideResponse, data: guideData } = await nodeApi.composerFrame({
         ...workflowRequestContext(),
@@ -3016,11 +3136,12 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     let generated = regenerateImage ? null : existingVariant?.generated || null;
     const needsImage = !(generated?.url || generated?.localUrl);
     if (needsImage) {
+      const wardrobePrompt = autoWardrobe ? characterAutoWardrobePrompt({ nonHuman: node.data.nonHumanCharacter === true })
+        : node.data.nonHumanCharacter === true ? nonHumanCharacterWardrobePrompt() : characterWardrobeEditPrompt;
       generated = await runCharacterWardrobeEdit({
         node,
         provider: generationProvider,
-        prompt: autoWardrobe ? characterAutoWardrobePrompt({ nonHuman: node.data.nonHumanCharacter === true })
-          : node.data.nonHumanCharacter === true ? nonHumanCharacterWardrobePrompt() : characterWardrobeEditPrompt,
+        prompt: node.data.cinematicCharacterSheet ? `${wardrobePrompt}\n\n${characterCinematicWardrobeBackdropPrompt}` : wardrobePrompt,
         baseSheet,
         wardrobe,
         workflowContext: workflowRequestContext(),
@@ -4701,6 +4822,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   }
 
   function startNodeDrag(event, node) {
+    if (event.button === 2) return;
     if (event.target.closest("input, textarea, select, button, label, summary, details, .preview-resize-handle, .storyboard-frame-card")) return;
     if (event.target.closest(".frame-it-canvas")) return;
     event.stopPropagation();
@@ -4770,6 +4892,11 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     }
 
     if (dragState?.type === "nodes") {
+      if (dragState.groupMove && groupMovePending.current) {
+        if (Math.hypot(pointer.x - dragState.startPointer.x, pointer.y - dragState.startPointer.y) * viewportRef.current.scale < 3) return;
+        groupMovePending.current = false;
+        pushUndoSnapshot();
+      }
       const { x: deltaX, y: deltaY } = canvasDragDelta(dragState.snapAnchor, {
         x: pointer.x - dragState.startPointer.x, y: pointer.y - dragState.startPointer.y
       }, snapToGrid && !event.altKey);
@@ -4803,38 +4930,6 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       );
     }
 
-    if (dragState?.type === "group") {
-      const { x: deltaX, y: deltaY } = canvasDragDelta(dragState.snapAnchor, {
-        x: pointer.x - dragState.startPointer.x, y: pointer.y - dragState.startPointer.y
-      }, snapToGrid && !event.altKey);
-      const dragged = new Map(dragState.nodes.map((item) => [item.id, item]));
-
-      setGroups((current) =>
-        current.map((group) =>
-          group.id === dragState.groupId
-            ? {
-                ...group,
-                x: dragState.group.x + deltaX,
-                y: dragState.group.y + deltaY
-              }
-            : group
-        )
-      );
-      setNodes((current) =>
-        current.map((node) => {
-          const start = dragged.get(node.id);
-          return start
-            ? {
-                ...node,
-                x: start.x + deltaX,
-                y: start.y + deltaY
-              }
-            : node;
-        })
-      );
-      return;
-    }
-
     if (dragState?.type === "groupResize") {
       const deltaX = pointer.x - dragState.startPointer.x;
       const deltaY = pointer.y - dragState.startPointer.y;
@@ -4858,7 +4953,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         .filter((node) => rectsIntersect(rect, getNodeBounds(node.id)))
         .map((node) => node.id);
       setDragState((current) => (current?.type === "marquee" ? { ...current, current: pointer } : current));
-      setSelectedNodeIds([...new Set([...dragState.baseSelection, ...selected])]);
+      setSelectedNodeIds(wholeGroupSelection(groupView, [...dragState.baseSelection, ...selected]));
     }
 
     if (dragState?.type === "nodeScaleResize") {
@@ -4891,6 +4986,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
   function stopNodeDrag() {
     if (dragState?.type === "pan") commitTransientViewport();
+    syncGroupMembership();
     setDragState(null);
     schedulePortPositionRefresh();
   }
@@ -4903,6 +4999,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       nextSelected = selectedNodeSet.has(nodeId) ? selectedNodeIds : [nodeId];
     }
 
+    nextSelected = wholeGroupSelection(groupView, nextSelected);
     setSelectedNodeIds(nextSelected);
     setSelectedEdgeId(null);
     return nextSelected;
@@ -4947,8 +5044,121 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     });
   }
 
+  function openNodeActions(event, railItem) {
+    if (event.defaultPrevented || event.shiftKey || event.target.closest("textarea, input, select, [contenteditable=true], dialog")) return;
+    const handle = event.target.closest(".inline-port");
+    if (handle) {
+      const { nodeId, portId: port, portRole: side } = handle.dataset;
+      if (!nodeId || !port || handle.disabled || groupView.lockedIds.has(nodeId)) return;
+      const ref = { nodeId, port, side };
+      const compact = groupView.owner.get(nodeId);
+      const portGroups = groupPortChoices(compact ? [compact.group] : visibleGraph.groups, ref);
+      if (!portGroups.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setContextMenu(null);
+      setActionMenu({ portGroups, ref, x: event.clientX, y: event.clientY });
+      return;
+    }
+    const card = event.target.closest("[data-node-card-id]");
+    const node = visibleNodes.find(n => n.id === card?.dataset.nodeCardId);
+    const clicked = event.target.closest("[data-result-url]")?.dataset;
+    const url = railItem?.url || clicked?.resultUrl || event.target.closest("[data-full-resolution-url]")?.dataset.fullResolutionUrl;
+    const source = railItem ? visibleNodes.find(n => nodeMediaResult(n, url)?.generationRecipe) || visibleNodes.find(n => nodeMediaResult(n, url))
+      : clicked?.resultSource ? visibleNodes.find(n => n.id === clicked.resultSource) : node;
+    if (!node && !railItem) return;
+    const item = nodeMediaResult(source, url) || railItem || null;
+    if (railItem && !["image", "video"].includes(item.type)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu(null);
+    setActionMenu({ node: node || source, source, item, x: event.clientX, y: event.clientY });
+  }
+
+  function addActionGraph(graph) {
+    pushUndoSnapshot();
+    setNodes(current => [...current, ...graph.nodes]);
+    setEdges(current => [...current, ...graph.edges]);
+    setSelectedEdgeId(null);
+    setSelectedNodeIds(graph.nodes.map(node => node.id));
+    const canvas = canvasRef.current.getBoundingClientRect();
+    const bounds = graphBoundsForNodes(graph.nodes);
+    const { x, y, scale } = viewportRef.current;
+    if (bounds.left * scale + x < 0 || bounds.right * scale + x > canvas.width ||
+        bounds.top * scale + y < 0 || bounds.bottom * scale + y > canvas.height) {
+      const zoom = Math.max(0.2, Math.min(scale, (canvas.width - 100) / (bounds.right - bounds.left), (canvas.height - 120) / (bounds.bottom - bounds.top)));
+      setViewport({ x: 50 - bounds.left * zoom, y: 80 - bounds.top * zoom, scale: zoom });
+    }
+  }
+
+  function handleNodeAction(action, groupId) {
+    const { node, source, item } = actionMenu;
+    setActionMenu(null);
+    if (action === "port") return togglePortExposure(groupId, actionMenu.ref);
+    if (action === "pin" || action === "unpin") {
+      if (groupView.lockedIds.has(source.id)) return setSaveStatus("Unlock the group before changing its pinned output");
+      pushUndoSnapshot();
+      setNodes(current => syncConnectedPreviewNodes(current.map(n => n.id !== source.id ? n :
+        { ...n, data: { ...n.data, pinnedOutput: action === "pin" ? item : null } }), source.id, edgesRef.current));
+      return;
+    }
+    if (action === "branch") {
+      const rect = placementRect(node);
+      const position = nonOverlappingPosition({ width: rect.right - rect.left, height: rect.bottom - rect.top },
+        { x: rect.right + 80, y: rect.top }, occupiedPlacementRects());
+      addActionGraph(alternativeGraph(node, edges, position));
+      return;
+    }
+    if (action === "recipe") {
+      if (!outputHistoryLoadedRef.current) loadOutputHistory();
+      setNodeDialog({ action, item, node: source });
+      return;
+    }
+    const incoming = incomingByNode[node.id] || {};
+    const portLabel = (n, port) => portDefinitionForNode(n, port, "input")?.label || portDefinitionForNode(n, port, "output")?.label || port;
+    const context = nodeQuestionContext(node, nodes, edges, portLabel, item);
+    const prompt = connectedText(incoming.promptIn || incoming.sceneDescriptionIn)
+      || node.data.prompt || node.data.sceneDescription || node.data.resultText || node.data.text || "";
+    const targets = node.type === "text" ? assistantImageTargets(node.id, nodes, edges) : [];
+    const target = node.type === "text" ? assistantTarget(node, targets) : null;
+    const selected = target ? assistantLinkedImages(node, targets).selected : null;
+    const workspace = assistantWorkspace(node, nodes, edges, incomingByNode, target, selected, enabledImageModels);
+    if (node.type !== "text") workspace.switches = { UseReferences: true, ReviewResult: true };
+    setNodeDialog({ action, node, context, prompt: String(prompt).slice(0, 16000), workspace,
+      item: item && isLocalDraggableMediaUrl(item.url) ? item : null });
+  }
+
+  function recreateSetup(recipe) {
+    const allowed = recipe.type === "imageModel" ? enabledImageModels : enabledVideoModels;
+    if (!allowed.includes(recipe.settings.model)) throw new Error("Enable " + recipe.settings.model + " in Settings first.");
+    const anchor = nodeDialog.node;
+    const graph = recreateRecipe(recipe, { createData: type => createNodeData(type, nodeTypeLabel(type), 1),
+      outputPort: type => getNodeConfig(type).output[0], canvasId: activeCanvasId, position: () => ({ x: 0, y: 0 }) });
+    const [model, ...inputs] = graph.nodes;
+    for (let i = 0; i < inputs.length; i += 3) {
+      const column = inputs.slice(i, i + 3);
+      let y = 0;
+      for (const input of column) {
+        input.x = model.x;
+        input.y = y;
+        y += estimatedNodeHeight(input.type) + 120;
+      }
+      model.x += Math.max(...column.map(input => estimatedNodeWidth(input.type))) + 120;
+    }
+    const bounds = graphBoundsForNodes(graph.nodes);
+    const preferred = anchor ? { x: placementRect(anchor).right + 100, y: anchor.y } : { x: graphBoundsForNodes(visibleNodes).right + 100, y: 100 };
+    const origin = nonOverlappingPosition({ width: bounds.right, height: bounds.bottom }, preferred, occupiedPlacementRects());
+    for (const node of graph.nodes) { node.x += origin.x; node.y += origin.y; }
+    for (const edge of graph.edges) {
+      const error = getConnectionError(edge.from, edge.to, graph.nodes);
+      if (error) throw new Error(error);
+    }
+    addActionGraph(graph);
+    setNodeDialog(null);
+  }
+
   function openCanvasContextMenu(event) {
-    if (event.target.closest("[data-node-card-id]")) return;
+    if (event.target.closest("[data-node-card-id], [data-group-id]")) return;
     event.preventDefault();
     openNodeContextMenuAtPoint(event.clientX, event.clientY);
   }
@@ -4972,7 +5182,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     event.stopPropagation();
     setSelectedEdgeId(null);
     const pointer = screenToScene(event.clientX, event.clientY);
-    const startPoint = getPortPoint(nodeId, port);
+    const startPoint = visiblePortPoint(nodeId, port);
     setDraftEdge({
       from: { nodeId, port },
       color,
@@ -4985,6 +5195,13 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   function disconnectInputPort(event, nodeId, port) {
     event.preventDefault();
     event.stopPropagation();
+    const card = groupView.owner.get(nodeId);
+    if (card) {
+      const external = groupView.edges.filter(edge => edge.to.nodeId === nodeId && edge.to.port === port);
+      removeEdges(external.map(edge => edge.id));
+      setDraftEdge(null);
+      return;
+    }
     pushUndoSnapshot();
     setEdges((current) => current.filter((edge) => !(edge.to.nodeId === nodeId && edge.to.port === port)));
     const targetNode = nodesRef.current.find((node) => node.id === nodeId);
@@ -5186,7 +5403,10 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
   function getNodeBounds(nodeId) {
     const canvas = canvasRef.current;
-    const element = canvas?.querySelector(`[data-node-card-id="${nodeId}"]`);
+    const card = groupView.owner.get(nodeId);
+    const element = card
+      ? canvas?.querySelector(`[data-group-card-id="${CSS.escape(card.group.id)}"]`)
+      : canvas?.querySelector(`[data-node-card-id="${CSS.escape(nodeId)}"]`);
     if (!canvas || !element || element.hidden) return { left: 0, top: 0, right: 0, bottom: 0 };
 
     const canvasRect = canvas.getBoundingClientRect();
@@ -5233,29 +5453,23 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     return next;
   }
 
-  function getNodeIdsInsideGroup(group) {
-    const groupRect = groupToRect(group);
-    return nodes
-      .filter((node) => {
-        if (node.canvasId !== group.canvasId) return false;
-        const bounds = getNodeBounds(node.id);
-        if (bounds.right > bounds.left && bounds.bottom > bounds.top) {
-          return pointInRect(groupRect, {
-            x: (bounds.left + bounds.right) / 2,
-            y: (bounds.top + bounds.bottom) / 2
-          });
-        }
+  function replacesInput(to) {
+    const target = nodesRef.current.find(node => node.id === to.nodeId);
+    return isComposerCharacterInputPort(to.port, target)
+      || ((isAutoAspectNode(target) || isCoverageNode(target) || isReframeNode(target)) && to.port === "imageIn")
+      || (target?.type === "audioModel" && to.port === "audioIn")
+      || (target?.type === "storyboard" && to.port === "sceneDescriptionIn");
+  }
 
-        return pointInRect(groupRect, node);
-      })
-      .map((node) => node.id);
+  function canvasConnectionError(from, to) {
+    return groupConnectionError(groupView, edges, from, to, replacesInput) || getConnectionError(from, to);
   }
 
   function getSelectedGroupsForNodeIds(nodeIds) {
     if (!groups.length || !nodeIds.length) return [];
     const selected = new Set(nodeIds);
     return groups.filter((group) => {
-      const groupNodeIds = getNodeIdsInsideGroup(group);
+      const groupNodeIds = group.nodeIds;
       return groupNodeIds.length > 0 && groupNodeIds.every((nodeId) => selected.has(nodeId));
     });
   }
@@ -5272,14 +5486,14 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     }
 
     const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-port-role='input']");
-    if (target) {
+    if (target && !target.disabled) {
       const to = {
         nodeId: target.dataset.nodeId,
         port: target.dataset.portId
       };
 
       if (to.nodeId !== draftEdge.from.nodeId) {
-        const connectionError = getConnectionError(draftEdge.from, to);
+        const connectionError = canvasConnectionError(draftEdge.from, to);
         if (connectionError) {
           setSaveStatus(connectionError);
           setDraftEdge(null);
@@ -5291,18 +5505,10 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         const targetNodeForConnection = nodesRef.current.find((node) => node.id === to.nodeId);
         const shouldResetAutoAspectOutput = isAutoAspectNode(targetNodeForConnection) && to.port === "imageIn";
         const shouldResetCoverageOutput = isCoverageNode(targetNodeForConnection) && to.port === "imageIn";
+        const singleInput = replacesInput(to);
         setEdges((current) => {
-          const replacesSingleComposerCharacterInput = isComposerCharacterInputPort(to.port, targetNodeForConnection);
-          const replacesSingleAutoAspectInput = isAutoAspectNode(targetNodeForConnection) && to.port === "imageIn";
-          const replacesSingleCoverageInput = (isCoverageNode(targetNodeForConnection) || isReframeNode(targetNodeForConnection)) && to.port === "imageIn";
-          const replacesSingleAudioInput = targetNodeForConnection?.type === "audioModel" && to.port === "audioIn";
-          const replacesSingleStoryboardSceneInput = targetNodeForConnection?.type === "storyboard" && to.port === "sceneDescriptionIn";
-          let nextEdges = current.filter((edge) => {
-            if (replacesSingleAudioInput && edge.to.nodeId === to.nodeId && edge.to.port === to.port) return false;
-            if (replacesSingleComposerCharacterInput && edge.to.nodeId === to.nodeId && edge.to.port === to.port) return false;
-            if (replacesSingleAutoAspectInput && edge.to.nodeId === to.nodeId && edge.to.port === to.port) return false;
-            if (replacesSingleCoverageInput && edge.to.nodeId === to.nodeId && edge.to.port === to.port) return false;
-            if (replacesSingleStoryboardSceneInput && edge.to.nodeId === to.nodeId && edge.to.port === to.port) return false;
+          const nextEdges = current.filter((edge) => {
+            if (singleInput && edge.to.nodeId === to.nodeId && edge.to.port === to.port) return false;
             return !(edge.from.nodeId === draftEdge.from.nodeId && edge.from.port === draftEdge.from.port && edge.to.nodeId === to.nodeId && edge.to.port === to.port);
           });
 
@@ -5337,7 +5543,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     if (source.canvasId && target.canvasId && source.canvasId !== target.canvasId) return "Use project assets to share media between canvases";
     if (!outputPortIdsForNode(source).includes(from.port)) return "Choose a valid output";
     if (!inputPortIdsForNode(target).includes(to.port)) return "Choose a valid input";
-    if (source.type === "skillDirector" && (!source.data?.skillDirectorBuilt || !source.data?.resultText)) return "Build Scene before connecting Director output";
+    if (source.type === "skillDirector" && (!source.data?.skillDirectorBuilt || !source.data?.resultText)) return "Build Final Prompt before connecting Director output";
     if (target.type === "skillDirector" && to.port === "musicIn" && !filmDirectorSupportsMusic(target.data?.skillApproach)) {
       return "Music is available for Music Video and Montage only";
     }
@@ -5622,6 +5828,38 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     return localPoint && node ? scenePortPoint(node, localPoint) : estimatePortPoint(nodeId, anchorPort);
   }
 
+  function groupPortDefinition(node, id, side) {
+    const port = portDefinitionForNode(node, id, side);
+    if (!port || port.disabled) return port;
+    if (node.type === "utility") {
+      if (!visiblePortIdsForNode(node).includes(id)) return null;
+      if (id === "utilityOut") return { ...port, color: portColors[utilityOutputType(node)] };
+    }
+    if (side === "input" && isVideoModelUnsupportedInput(node, id)) return null;
+    let disabledReason;
+    if (node.type === "skillDirector") {
+      if (side === "output") {
+        if (directorPromptIssue(node, incomingByNode)) {
+          disabledReason = "Build this scene before connecting Director output";
+        }
+      } else if (nodeIsWorking(node)) disabledReason = "Wait for the Director task to finish";
+      else if (filmDirectorSetupInputIsLocked(node.data.skillDirectorLocks, id)) disabledReason = "Unlock Scene Setup before changing this input";
+      else if (id === "musicIn" && !filmDirectorSupportsMusic(node.data.skillApproach)) disabledReason = "Music is available for Music Video and Montage only";
+    }
+    if (node.type === "storyboard" && side === "input") {
+      if (nodeIsWorking(node) || node.data.status === "exporting") disabledReason = "Storyboard is busy";
+      else if (node.data.useStoryboardStyle !== false && ["styleIn", "transferIn"].includes(id)) disabledReason = "Disable Storyboard Style to connect custom nodes";
+    }
+    return disabledReason ? { ...port, disabled: true, disabledReason } : port;
+  }
+
+  function visiblePortPoint(nodeId, portId) {
+    const card = groupView.owner.get(nodeId);
+    if (!card) return getPortPoint(nodeId, portId);
+    const local = portPositions[nodeId + ":" + portId];
+    return scenePortPoint(card.group, local || { x: 0, y: 24 });
+  }
+
   function estimatePortPoint(nodeId, portId) {
     const node = nodes.find((item) => item.id === nodeId);
     if (!node) return { x: 0, y: 0 };
@@ -5704,6 +5942,9 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     if (document.querySelector("dialog[open]")) return;
     try {
       const ids = new Set(selectedNodeIds);
+      if (groups.some(g => (g.collapsed || g.locked) && g.nodeIds.some(id => ids.has(id)) && !g.nodeIds.every(id => ids.has(id)))) {
+        throw new Error("Unlock and expand the group before transferring individual nodes.");
+      }
       const crossing = edges.some(edge => ids.has(edge.from.nodeId) !== ids.has(edge.to.nodeId));
       if (!copy && crossing && !window.confirm("Move the selected nodes? Connections to nodes left on this canvas will be disconnected.")) return;
       const next = transferCanvasNodes({ nodes, edges, groups }, selectedNodeIds, targetId, copy);
@@ -5739,6 +5980,25 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     setSaveStatus(`Imported ${newCanvases.length} canvas${newCanvases.length === 1 ? "" : "es"}`);
   }
 
+  // View-only undo must not roll back results that completed while the group was closed.
+  function groupSnapshot(withPositions = false) {
+    const positions = withPositions ? new Map(visibleGraph.nodes.map(({ id, x, y }) => [id, { x, y }])) : undefined;
+    return { groupOnly: true, groups: visibleGraph.groups.map(cloneGroup), positions, selectedNodeIds: [...selectedNodeIds], selectedEdgeId };
+  }
+
+  function pushGroupUndo(withPositions = false) {
+    undoStackRef.current = [...undoStackRef.current.slice(-39), groupSnapshot(withPositions)];
+    redoStackRef.current = [];
+  }
+
+  function restoreGroupSnapshot(snapshot, opposite) {
+    opposite.current = [...opposite.current.slice(-39), groupSnapshot(Boolean(snapshot.positions))];
+    if (snapshot.positions) setNodes(current => applyCanvasPositions(current, snapshot.positions));
+    setGroups(current => [...current.filter(group => group.canvasId !== activeCanvasId), ...snapshot.groups]);
+    setSelectedNodeIds(snapshot.selectedNodeIds);
+    setSelectedEdgeId(snapshot.selectedEdgeId);
+  }
+
   function pushUndoSnapshot(owner = activeCanvasRef.current) {
     if (owner !== activeCanvasRef.current) {
       const history = canvasHistoryRef.current.get(owner) || { undo: [], redo: [] };
@@ -5760,6 +6020,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
   function undoGraphChange() {
     const previous = undoStackRef.current.pop();
+    if (previous?.groupOnly) return restoreGroupSnapshot(previous, redoStackRef);
     if (!previous) {
       setSaveStatus("Nothing to undo");
       return;
@@ -5779,6 +6040,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
   function redoGraphChange() {
     const next = redoStackRef.current.pop();
+    if (next?.groupOnly) return restoreGroupSnapshot(next, undoStackRef);
     if (!next) {
       setSaveStatus("Nothing to redo");
       return;
@@ -5801,6 +6063,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
     const ids = new Set(selectedNodeIds);
     clipboardRef.current = {
+      groups: getSelectedGroupsForNodeIds(selectedNodeIds).map(cloneGroup),
       nodes: nodes.filter((node) => ids.has(node.id)).map((node) => cloneNode(node)),
       edges: edges.filter((edge) => ids.has(edge.from.nodeId) && ids.has(edge.to.nodeId)).map((edge) => cloneEdge(edge))
     };
@@ -5850,6 +6113,11 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
     setNodes((current) => [...current, ...pastedGraph.nodes]);
     setEdges((current) => [...current, ...pastedGraph.edges]);
+    const pastedGroups = (clipboard.groups || []).map(group => ({
+      ...group, id: createNodeId("group"), canvasId: activeCanvasId, x: group.x + 42, y: group.y + 42,
+      nodeIds: group.nodeIds.map(id => idMap.get(id)).filter(Boolean), ...remapGroupPorts(group, idMap)
+    })).filter(group => group.nodeIds.length);
+    if (pastedGroups.length) setGroups(current => [...current, ...pastedGroups]);
     setSelectedNodeIds(pastedNodes.map((node) => node.id));
     setSelectedEdgeId(null);
     setSaveStatus(`${pastedNodes.length} node${pastedNodes.length === 1 ? "" : "s"} pasted`);
@@ -5930,9 +6198,14 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     setNodes(nodesRef.current);
   }
 
-  async function runAssistantNode(node, action) {
+  async function runAssistantNode(node, action, voiceDraft) {
     let current = nodesRef.current.find(item => item.id === node.id);
     if (current?.type !== "text" || current.data.status === "running" || assistantRunsRef.current.has(node.id)) return { status: "skipped" };
+    // A voice send finishes asynchronously, before a textarea change could commit.
+    if (action === "assistant-chat" && voiceDraft?.trim()) {
+      updateAssistantNode(current.id, { assistantMessage: voiceDraft });
+      current = nodesRef.current.find(item => item.id === node.id);
+    }
     if (!isAssistantQuickAction(action)) {
       const linked = assistantLinkedImagePatch(current, assistantImageTargets(current.id, nodesRef.current, edgesRef.current));
       if (Object.keys(linked).length) { updateAssistantNode(current.id, linked); current = nodesRef.current.find(item => item.id === current.id); }
@@ -5970,6 +6243,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           imageInputs: connectedAssetItems(requestIncoming.imageIn).filter(item => item.type === "image"),
           videoInputs: connectedAssetItems(requestIncoming.videoIn).filter(item => item.type === "video"),
           modelImageInputs: connectedImagePromptItems(modelImageConnections, byNode),
+          workspace: quickAction ? undefined : assistantWorkspace(current, nodesRef.current, edgesRef.current, byNode, submittedTarget, revisionSource, enabledImageModels),
           generationContext: { ...smartTextGenerationContext(current.id, nodesRef.current, edgesRef.current),
             ...submittedModelContext }, workflowContext: context,
           canRevise: !quickAction && Boolean(submittedTarget && revisionSource?.url),
@@ -6093,7 +6367,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           },
           progress: progress => updateAssistantNode(current.id, { assistantSetProgress: progress }),
           generate: (job, index) => runImageModelGeneration({ node: target, prompt: setPrompts[index],
-            aspectRatio, imagePromptItems, workflowContext: context, index }),
+            aspectRatio, imagePromptItems, workflowContext: context, index, recipeContext: { incoming: targetIncoming, provider: generationProvider } }),
           save: (images, job, index) => {
             if (!isCurrent(current.id) || !isCurrent(target.id)) throw new Error("The project changed. The completed image remains in History.");
             const prompt = setPrompts[index];
@@ -6141,7 +6415,8 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
             throw new Error("The prompt, model or connected inputs changed. No further images were submitted.");
           }
         }
-        return runImageModelGeneration({ node: target, prompt: finalPrompt, aspectRatio, imagePromptItems, workflowContext: context, index });
+        return runImageModelGeneration({ node: target, prompt: finalPrompt, aspectRatio, imagePromptItems, workflowContext: context, index,
+          recipeContext: { incoming: targetIncoming, provider: generationProvider } });
       }, imageRunStaggerMs);
       const successes = fulfilledRunValues(settled, { flatten: true }), failures = rejectedRunResults(settled);
       ensureRunSuccesses(successes, failures, "Image generation failed.");
@@ -6175,14 +6450,17 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     }
   }
 
-  async function runNode(node, action) {
-    if (["assistant-chat", "assistant-generate-image", "assistant-generate-prompt"].includes(action) || isAssistantQuickAction(action)) return runAssistantNode(node, action);
+  async function runNode(node, action, voiceDraft) {
+    const runDirectorSteps = action === "director-plan";
+    if (["assistant-chat", "assistant-generate-image", "assistant-generate-prompt"].includes(action) || isAssistantQuickAction(action)) return runAssistantNode(node, action, voiceDraft);
     if (action === "finish-seedance-draft") {
       const current = nodesRef.current.find(item => item.id === node.id);
       if (current?.type !== "videoModel" || draftFinishesRef.current.has(node.id)) return { status: "skipped" };
       draftFinishesRef.current.add(node.id);
       try {
+        const byNode = buildIncomingByNode(nodesRef.current, edgesRef.current);
         const result = await finishSeedanceDraft({ node: current, workflowContext: workflowRequestContext(),
+          blockedReason: videoDirectorRunIssue(current, byNode[current.id], byNode),
           getCurrent: () => nodesRef.current.find(item => item.id === node.id), update: patch => updateNode(node.id, patch) });
         loadOutputHistory();
         return result;
@@ -6201,6 +6479,10 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         : storedNode || node;
     if (!isRunnableNode(currentNode)) return { status: "skipped" };
     if (currentNode.data.status === "running" || currentNode.data.outpaintBusy) return { status: "skipped" };
+    if (currentNode.type === "skillDirector" && currentNode.data.skillDirectorAction === "revise") {
+      const message = directorRevisionConfirmation(currentNode.data.skillDirectorLocks);
+      if (message && !window.confirm(message)) return { status: "skipped" };
+    }
     if (currentNode.type === "explore") {
       if (exploreRunsRef.current.has(currentNode.id)) return { status: "skipped" };
       exploreRunsRef.current.add(currentNode.id);
@@ -6208,6 +6490,10 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
     const currentIncomingByNode = buildIncomingByNode(nodesRef.current, edgesRef.current);
     const incoming = currentIncomingByNode[currentNode.id] || {};
+    if (currentNode.type === "videoModel") {
+      const issue = videoDirectorRunIssue(currentNode, incoming, currentIncomingByNode);
+      if (issue) return { status: "error", error: new Error(issue) };
+    }
     const connectedPrompt = connectedText(incoming.promptIn);
     const directorPackagePrompt =
       currentNode.type === "videoModel" && videoModelSupportsFilmDirector(currentNode.data.model)
@@ -6216,7 +6502,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     const basePrompt =
       currentNode.type === "videoModel"
         ? [directorPackagePrompt, connectedPrompt || currentNode.data.prompt].filter(Boolean).join("\n\n")
-        : connectedPrompt || currentNode.data.prompt;
+        : currentNode.type === "explore" && incoming.promptIn?.length ? connectedPrompt : connectedPrompt || currentNode.data.prompt;
     const isSingleRunSegmentation =
       (currentNode.type === "imageModel" && isSam3ImageModel(currentNode.data.model)) ||
       (currentNode.type === "videoModel" && isSam3VideoModel(currentNode.data.model)) ||
@@ -6250,15 +6536,18 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         ...(currentNode.type === "explore" ? { exploreStopRequested: false } : {}),
         ...(currentNode.type === "skillDirector" ? {
           skillDirectorAction: currentNode.data.skillDirectorAction || "build",
+          skillDirectorActiveStep: "",
           skillDirectorQueuedAction: ""
         } : {})
       });
 
       if (currentNode.type === "explore") {
-        const resuming = currentNode.data.exploreAction === "retry";
-        const settingsToValidate = resuming
-          ? (currentNode.data.exploreQueue || []).filter(item => ["pending", "failed"].includes(item.status)).map(item => item.settings || {})
-          : [currentNode.data];
+        const { exploreAction, exploreQueue = [] } = currentNode.data;
+        const resuming = exploreAction === "retry" || exploreAction === "unsent";
+        const rendering = exploreAction === "render";
+        const settingsToValidate = resuming || rendering
+          ? (rendering ? exploreQueue.filter(item => item.status === "draft" && !item.excluded) : exploreResumeItems(exploreQueue, exploreAction)).map(item => item.settings || {})
+          : [currentNode.data.model, ...(currentNode.data.exploreExtraModels || [])].map(model => ({ ...currentNode.data, model }));
         for (const settings of settingsToValidate) {
           const issue = imageModelRunIssue(settings.model, incoming, generationProvider, settings);
           if (issue) throw new Error(issue);
@@ -6266,13 +6555,14 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           if (!imageModelResolutionOptions(settings.model, generationProvider).includes(settings.resolution)
             || !imageModelAspectRatioOptions(settings.model, generationProvider).includes(settings.aspectRatio)) throw new Error("The Explore model and format are unsupported by the current provider. Restore the original provider to resume, or choose a supported format for a new run.");
         }
-        const references = (resuming ? [] : ["imageIn", "characterIn", "transferIn"]).flatMap(port => {
+        const references = (resuming || rendering ? [] : ["imageIn", "characterIn", "transferIn"]).flatMap(port => {
           const connections = incoming[port] || [];
           const assets = connectedAssetItems(connections);
           if (assets.length !== connections.length || assets.some(item => item.type !== "image")) throw new Error(`An Explore ${port === "transferIn" ? "Mood Board" : port === "characterIn" ? "Character" : "Image"} reference is not ready. Complete it before running.`);
           return assets.map(item => ({ ...item, role: { imageIn: "product", characterIn: "character", transferIn: "mood" }[port] }));
         });
         const outcome = await runExploreGeneration({ node: currentNode, prompt: basePrompt, references,
+          confirmNewBatch: action === "explore-new-batch",
           camera: (incoming.cameraIn || []).flatMap(({ source }) => promptPiecesForSource(source)).join("\n"),
           workflowContext: requestContext, update: patch => updateNode(currentNode.id, patch),
           shouldStop: () => { const live = nodesRef.current.find(item => item.id === currentNode.id); return !live || Boolean(live.data.exploreStopRequested); } });
@@ -6298,12 +6588,19 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       }
 
       if (currentNode.type === "skillDirector") {
-        const processed = await runSkillDirectorNode({
-          node: currentNode,
-          incoming,
-          workflowContext: requestContext,
-          sourceLabel
-        });
+        const options = { node: currentNode, incoming: directorInputs(incoming), workflowContext: requestContext, sourceLabel };
+        const processed = runDirectorSteps ? await runDirectorPlan({
+          ...options,
+          progress: patch => updateNode(currentNode.id, patch),
+          checkCurrent: patch => {
+            const live = nodesRef.current.find(item => item.id === currentNode.id);
+            const connections = buildIncomingByNode(nodesRef.current, edgesRef.current)[currentNode.id] || {};
+            if (!live || live.data.skillDirectorActiveSceneId !== currentNode.data.skillDirectorActiveSceneId ||
+                filmDirectorPlan({ ...currentNode.data, ...patch }, directorInputs(connections), sourceLabel).inputsChanged) {
+              throw new Error("Director scene inputs changed during planning. Check the scene and build again.");
+            }
+          }
+        }) : await runSkillDirectorNode(options);
         const action = processed.action || currentNode.data.skillDirectorAction || "build";
         const nextSkillPatch = {
           status: "complete",
@@ -6326,13 +6623,20 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
             skillShotCount: String(processed.resolvedShotCount || processed.shotCount || currentNode.data.skillShotCount || "3")
           } : {}),
           ...(Array.isArray(processed.referenceTags) ? { lastRunReferenceTags: processed.referenceTags } : {}),
+          ...processed.planPatch,
+          skillDirectorActiveStep: "",
           skillDirectorAction: "",
           skillDirectorQueuedAction: ""
         };
+        if (processed.planPatch && action !== "build") {
+          updateNode(currentNode.id, { ...nextSkillPatch, skillDirectorBuilt: false, skillDirectorOutputStale: true });
+          return { status: "complete" };
+        }
         if (action === "style") {
           updateNode(currentNode.id, {
             ...nextSkillPatch,
             skillDirectorStaleStages: clearFilmDirectorStageStale(currentNode.data.skillDirectorStaleStages, "style"),
+            skillDirectorDirectionSources: { ...currentNode.data.skillDirectorDirectionSources, style: incoming.styleIn?.length ? "board" : "generated" },
             skillDirectorLocks: {
               ...(currentNode.data.skillDirectorLocks && typeof currentNode.data.skillDirectorLocks === "object" ? currentNode.data.skillDirectorLocks : {}),
               setup: true,
@@ -6349,6 +6653,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           updateNode(currentNode.id, {
             ...nextSkillPatch,
             skillDirectorStaleStages: clearFilmDirectorStageStale(currentNode.data.skillDirectorStaleStages, "motion"),
+            skillDirectorDirectionSources: { ...currentNode.data.skillDirectorDirectionSources, motion: "generated" },
             skillDirectorLocks: {
               ...(currentNode.data.skillDirectorLocks && typeof currentNode.data.skillDirectorLocks === "object" ? currentNode.data.skillDirectorLocks : {}),
               setup: true,
@@ -6421,7 +6726,6 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           updateNode(currentNode.id, {
             ...nextSkillPatch,
             ...revisionState,
-            skillDirectorStaleStages: {},
             skillDirectorOutputStale: false,
             skillDirectorRebuildAfterShotList: false,
             skillDirectorRebuildAfterStyle: false,
@@ -6436,13 +6740,16 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           });
           return { status: "complete" };
         }
+        const locks = currentNode.data.skillDirectorLocks || {};
         updateNode(currentNode.id, {
           ...nextSkillPatch,
           resultText: action === "build" ? formatSkillDirectorFinalPromptForClient(processed.text, processed.audioMode, processed.approach) : processed.text,
-          styleDirection: processed.styleDirection || currentNode.data.styleDirection || "",
-          motionDirection: processed.motionDirection || currentNode.data.motionDirection || "",
-          shotList: formatSkillDirectorShotListForClient(processed.shotList || currentNode.data.shotList || ""),
-          shotListNotes: processed.shotListNotes || currentNode.data.shotListNotes || "",
+          ...(!locks.style && { styleDirection: processed.styleDirection || currentNode.data.styleDirection || "" }),
+          ...(!locks.motion && { motionDirection: processed.motionDirection || currentNode.data.motionDirection || "" }),
+          ...(!locks.shotList && {
+            shotList: formatSkillDirectorShotListForClient(processed.shotList || currentNode.data.shotList || ""),
+            shotListNotes: processed.shotListNotes ?? currentNode.data.shotListNotes ?? ""
+          }),
           skillDirectorBuilt: Boolean(processed.text),
           skillDirectorOutputStale: false,
           skillDirectorRebuildAfterShotList: false,
@@ -6720,6 +7027,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
             prompt,
             aspectRatio,
             imagePromptItems,
+            recipeContext: { incoming, provider: generationProvider, originalPrompt: basePrompt },
             workflowContext: requestContext,
             index
           }),
@@ -6728,7 +7036,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         const successes = fulfilledRunValues(settled, { flatten: true });
         const failures = rejectedRunResults(settled);
         ensureRunSuccesses(successes, failures, "Image generation failed.");
-        const { resultItems, firstNewIndex } = appendedNodeResultState([], successes, "image");
+        const { resultItems, firstNewIndex } = appendedNodeResultState(existingResultItemsForNode(currentNode, "image"), successes, "image");
 
         updateNode(currentNode.id, {
           status: "complete",
@@ -6766,9 +7074,11 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       }
 
       const supportsVideoCharacters = videoModelSupportsCharacterInput(currentNode.data.model);
-      const compatibleVideoIncoming = supportsVideoCharacters
-        ? incoming
-        : { ...incoming, characterIn: [] };
+      const compatibleVideoIncoming = {
+        ...incoming,
+        ...(!supportsVideoCharacters ? { characterIn: [] } : {}),
+        ...(!videoModelSupportsFilmDirector(currentNode.data.model) ? { directorIn: [] } : {})
+      };
       const videoIncoming = expandVideoDirectorPackageIncoming(compatibleVideoIncoming, currentIncomingByNode, {
         includeCharacters: supportsVideoCharacters
       });
@@ -6866,8 +7176,18 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   }
 
   async function runNodesByDependencyOrder(runnableNodes) {
+    const selectedVideos = new Set(runnableNodes.filter(node => node.type === "videoModel" && videoModelSupportsFilmDirector(node.data.model)).map(node => node.id));
+    const selectedDirectors = new Set(edgesRef.current.filter(edge => edge.to.port === "directorIn" && selectedVideos.has(edge.to.nodeId)).map(edge => edge.from.nodeId));
     return runRunnableNodesByDependencyOrder(runnableNodes, edgesRef.current, {
-      runNode,
+      runNode: node => {
+        // Run All must not locally assemble an outdated shot list and mark it current.
+        if (node.type === "skillDirector" && selectedDirectors.has(node.id)) {
+          const current = nodesRef.current.find(item => item.id === node.id);
+          const issue = directorPromptIssue(current, buildIncomingByNode(nodesRef.current, edgesRef.current));
+          if (issue) return { status: "error", error: new Error(issue) };
+        }
+        return runNode(node);
+      },
       onStatus: setSaveStatus,
       onNodeSkipped: (nodeId, message) => updateNode(nodeId, { status: "error", error: message })
     });
@@ -6882,18 +7202,15 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     utility: { utilityMode: ["image"], utilityImageModel: [utilityImageModelNames.coverage], model: enabledCoverageModels, coverageMethod: coverageMethods },
     storyboard: { model: storyboardImageModelOptions },
     character: { characterSheetModel: characterSheetModelOptions },
-    preview: { previewTab: ["preview", "layout"] },
+    preview: { previewTab: ["preview", "layout", "compare"] },
     skillDirector: { skillVideoModel: enabledVideoModels.filter(videoModelSupportsFilmDirector), skillApproach: filmDirectorApproachOptions.map((option) => option.value) }
   }), [enabledImageModels, enabledVideoModels, enabledCoverageModels]);
   const myNewtModelControls = (type, model) => {
     if (type === "storyboard") return { resolution: imageModelResolutionOptions(model, generationProvider), aspectRatio: storyboardModelAspectRatios(model, generationProvider) };
     if (["imageModel", "coverage", "utility"].includes(type)) return { resolution: imageModelResolutionOptions(model, generationProvider), aspectRatio: imageModelAspectRatioOptions(model, generationProvider), quality: isSeedream55Model(model) ? ["high"] : isOpenAiImage26Model(model) ? openAiImage26Qualities(generationProvider) : openAiImage2QualityOptions };
     if (type !== "videoModel") return {};
-    if (isKling4Model(model)) return { duration: kling4DurationOptions, resolution: kling4ResolutionOptions, aspectRatio: kling4AspectRatioOptions };
     if (isHappyWanModel(model)) return { duration: happyWanDurationOptions, resolution: happyWanResolutionOptions, aspectRatio: happyWanAspectRatioOptions };
-    if (isMiniMaxH3Model(model)) return { duration: minimaxH3DurationOptions, resolution: minimaxH3ResolutionOptions, aspectRatio: minimaxH3AspectRatioOptions };
     if (isSeedance25Model(model)) return { duration: seedance25DurationOptions.filter((value) => value !== "Auto"), resolution: seedance25ResolutionOptions, aspectRatio: seedance25AspectRatioOptions };
-    if (isKlingO3Model(model)) return { duration: klingO3ProDurationOptions, resolution: isKlingO34kModel(model) ? klingO34kResolutionOptions : klingO3ProResolutionOptions, aspectRatio: klingO3ProAspectRatioOptions };
     return { duration: seedanceVideoDurationOptions, resolution: seedanceVideoResolutionOptions, aspectRatio: seedanceVideoAspectRatioOptions };
   };
   const validateMyNewtOptions = (type, patch, currentData = {}) => {
@@ -7009,7 +7326,17 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       const graph = buildMyNewtLocalWorkflow(id, {
         bindings: payload.bindings, copies: payload.copies, sourceNodes: newtCanvasGraph().nodes,
         catalog: myNewtCatalog,
-        createData: (type, label) => newtCreationData(type, createNodeData(type, label, nodesRef.current.filter((node) => node.type === type).length + 1), {}, { musicRequired: id === "music-video" }),
+        createData: (type, label) => {
+          const data = createNodeData(type, label, nodesRef.current.filter(node => node.type === type).length + 1);
+          const needsDirector = id === "director" || id === "music-video";
+          if (needsDirector && ["skillDirector", "videoModel"].includes(type)) {
+            const model = enabledVideoModels.find(videoModelSupportsFilmDirector);
+            if (!model) throw new Error("Enable a Seedance or HappyWan model for Director.");
+            if (type === "videoModel") Object.assign(data, videoModelSelectionPatch(data, model));
+            else data.skillVideoModel = model;
+          }
+          return newtCreationData(type, data, {}, { directorRequired: needsDirector });
+        },
         nodeWidth: (node) => { const rect = placementRect(node); return rect.right - rect.left; }
       });
       for (const edge of graph.edges) {
@@ -7035,7 +7362,11 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       return { arrangedIds: nodeIds, changed: next.changed };
     },
     cleanup: nodeIds => {
-      const next = removeMyNewtCanvasNodes(newtCanvasGraph(), nodeIds);
+      const graph = newtCanvasGraph();
+      if (graph.groups.some(group => group.locked && group.nodeIds.some(id => nodeIds.includes(id)))) {
+        throw new Error("Unlock the group before deleting its nodes.");
+      }
+      const next = removeMyNewtCanvasNodes(graph, nodeIds);
       pushUndoSnapshot(newtCanvasId()); applyNewtCanvasGraph(next);
       setSelectedNodeIds(current => current.filter(id => !nodeIds.includes(id))); setSelectedEdgeId(null);
       schedulePortPositionRefresh();
@@ -7066,20 +7397,22 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         return { ...base, ...settings, count: settings.batchCount, references, prompt: isCoverageNode(node) ? `Nine ${data.coverageMethod || "Standard"} camera-angle generations` : buildEffectiveImagePrompt(prompt, imageInstructionSourcesForModel(data.model, incoming), data.aspectRatio, byNode), estimatedCost: estimateImageRunCost(settings) };
       }
       if (node.type === "videoModel") {
-        const director = connectedDirectorPackageSource(incoming.directorIn);
+        const issue = videoDirectorRunIssue(node, incoming, byNode);
+        if (issue) throw new Error(issue);
+        const director = videoModelSupportsFilmDirector(data.model) && connectedDirectorPackageSource(incoming.directorIn);
         const pack = director ? directorPackageForVideo(director, byNode) : null;
         const model = pack ? normalizeFilmDirectorVideoModel(pack.videoModel, data.model) : data.model;
-        const display = expandVideoDirectorPackageIncoming(incoming, byNode, { includeCharacters: videoModelSupportsCharacterInput(model) });
-        const references = uniqueAssetItems([...connectedAssetItems(display.referenceImageIn), ...connectedCharacterReferences(display.characterIn).map((item) => ({ ...item, type: "image" })), ...connectedAssetItems(display.referenceVideoIn), ...connectedAssetItems(display.referenceAudioIn), ...connectedAssetItems(display.startFrameIn), ...connectedAssetItems(display.endFrameIn)]);
+        const display = pack ? expandVideoDirectorPackageIncoming(incoming, byNode, { includeCharacters: videoModelSupportsCharacterInput(model) }) : { ...incoming, directorIn: [] };
+        const references = uniqueAssetItems([...(pack?.styleReferences || []), ...connectedAssetItems(display.referenceImageIn), ...connectedCharacterReferences(display.characterIn).map((item) => ({ ...item, type: "image" })), ...connectedAssetItems(display.referenceVideoIn), ...connectedAssetItems(display.referenceAudioIn), ...connectedAssetItems(display.startFrameIn), ...connectedAssetItems(display.endFrameIn)]);
         const settings = { model, duration: pack ? filmDirectorVideoDuration(model, pack.durationSeconds, data.duration) : data.duration, resolution: pack ? filmDirectorVideoResolution(model, pack.resolution, data.resolution) : data.resolution, aspectRatio: pack ? filmDirectorVideoAspectRatio(model, pack.aspectRatio, data.aspectRatio) : data.aspectRatio, generateAudio: pack ? filmDirectorVideoGenerateAudio(pack.audioMode, normalizeVideoGenerateAudio(data.generateAudio)) : normalizeVideoGenerateAudio(data.generateAudio), batchCount: count, hasVideoReference: connectedAssetItems(display.referenceVideoIn).length > 0,
-          referenceImageCount: uniqueAssetItems([...connectedAssetItems(display.referenceImageIn), ...connectedCharacterReferences(display.characterIn).map(item => ({ url: item.url, label: item.label, type: "image" }))]).length,
+          referenceImageCount: uniqueAssetItems([...(pack?.styleReferences || []), ...connectedAssetItems(display.referenceImageIn), ...connectedCharacterReferences(display.characterIn).map(item => ({ url: item.url, label: item.label, type: "image" }))]).length,
           startFrameCount: connectedAssetItems(display.startFrameIn).length, endFrameCount: connectedAssetItems(display.endFrameIn).length,
           audioReferenceCount: connectedAssetItems(display.referenceAudioIn).length, provider: generationProvider };
         if (isSeedance25Model(model) && data.seedanceTask === "edit") Object.assign(settings, { seedanceTask: "edit", duration: "Auto", aspectRatio: "Auto" });
         if (isSeedance25Model(model) && (pack ? pack.seedanceDraft : data.seedanceDraft) === true) Object.assign(settings, { seedanceDraft: true, resolution: "480p" });
         if (settings.seedanceTask !== "edit" && /auto/i.test(String(settings.duration))) throw new Error("Choose an explicit video duration before running Newt.");
-        const prompt = [connectedDirectorPackageText(incoming.directorIn, byNode), connectedText(incoming.promptIn) || data.prompt].filter(Boolean).join("\n\n");
-        return { ...base, ...settings, references, prompt: buildEffectiveVideoPrompt(prompt, display, byNode, model), audio: isKling4Model(model) ? "Audio controls unavailable" : settings.generateAudio ? "Audio on" : "Audio off", estimatedCost: estimateVideoRunCost(settings) };
+        const prompt = [connectedDirectorPackageText(display.directorIn, byNode), connectedText(incoming.promptIn) || data.prompt].filter(Boolean).join("\n\n");
+        return { ...base, ...settings, references, prompt: buildEffectiveVideoPrompt(prompt, display, byNode, model, pack), audio: settings.generateAudio ? "Audio on" : "Audio off", estimatedCost: estimateVideoRunCost(settings) };
       }
       if (node.type === "storyboard") {
         const references = storyboardImagePromptItems(node, incoming, byNode);
@@ -7273,7 +7606,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         onPointerDown={startCanvasPointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishConnection}
-        onPointerCancel={stopNodeDrag}
+        onPointerCancel={() => { setDraftEdge(null); stopNodeDrag(); }}
         onContextMenu={openCanvasContextMenu}
         onDragOver={handleCanvasDragOver}
         onDrop={handleCanvasDrop}
@@ -7281,14 +7614,17 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         <div
           ref={sceneRef}
           className="node-scene"
+          onContextMenu={event => openNodeActions(event)}
           style={{
             transform: `translate3d(${viewportRef.current.x}px, ${viewportRef.current.y}px, 0) scale(${viewportRef.current.scale})`
           }}
         >
-          {visibleGraph.groups.map((group) => (
+          {visibleGraph.groups.filter(group => !groupView.cards.has(group.id) && !groupView.hiddenGroups.has(group.id)).map((group) => (
             <GroupBackdrop
               key={group.id}
               group={group}
+              colors={namedColorPalette}
+              toggle={toggleGroup}
               onDragStart={startGroupDrag}
               onResizeStart={startGroupResize}
               onUpdate={updateGroup}
@@ -7297,9 +7633,9 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           ))}
 
           <svg className="edge-layer">
-            {visibleGraph.edges.map((edge) => {
-              const from = getPortPoint(edge.from.nodeId, edge.from.port);
-              const to = getPortPoint(edge.to.nodeId, edge.to.port);
+            {groupView.edges.map((edge) => {
+              const from = visiblePortPoint(edge.from.nodeId, edge.from.port);
+              const to = visiblePortPoint(edge.to.nodeId, edge.to.port);
               return (
                 <EdgePath
                   key={edge.id}
@@ -7311,6 +7647,8 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
                   active={activeEdgeIds.has(edge.id)}
                   inactive={inactiveEdgeIds.has(edge.id)}
                   onSelect={selectEdge}
+                  onHover={setHoveredEdge}
+                  trace={tracedEdges?.size ? tracedEdges.has(edge.id) ? "traced" : "untraced" : ""}
                 />
               );
             })}
@@ -7318,10 +7656,18 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           {dragState?.type === "marquee" && <SelectionMarquee start={dragState.start} current={dragState.current} />}
           </svg>
 
+          <PortMatches.Provider value={matchingPorts}>
+          {[...groupView.cards.values()].map(card => (
+            <CompactGroup key={card.group.id} card={card} selected={card.members.every(node => selectedNodeSet.has(node.id))}
+              toggle={toggleGroup} onDragStart={startGroupDrag} onConnectStart={startConnection}
+              onDisconnectInput={disconnectInputPort} onPreview={openMediaPreview} />
+          ))}
+          <GroupPorts.Provider value={groupPorts}>
           {nodes.map((node) => (
             <NodeCard
               key={node.id}
-              hidden={node.canvasId !== activeCanvasId}
+              hidden={node.canvasId !== activeCanvasId || groupView.owner.has(node.id)}
+              groupLocked={groupView.lockedIds.has(node.id)}
               myNewtController={myNewtController}
               assistantTargets={node.type === "text" ? assistantImageTargets(node.id, nodes, edges) : []}
               node={node}
@@ -7382,8 +7728,10 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
               showApiCosts={nodePreferences?.showApiCosts === true}
             />
           ))}
+          </GroupPorts.Provider>
+          </PortMatches.Provider>
         </div>
-        {selectionBounds && (
+        {showSelectionActions && selectionBounds && (
           <SelectionActionBar
             bounds={selectionBounds}
             viewport={viewport}
@@ -7411,9 +7759,14 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         )}
       </div>
       </div>
+      {actionMenu && <ActionMenu menu={actionMenu} close={() => setActionMenu(null)} act={handleNodeAction} />}
+      {nodeDialog?.action === "ask" && <AskNodeDialog subject={nodeDialog} workflowContext={workflowRequestContext()} close={() => setNodeDialog(null)} />}
+      {nodeDialog?.action === "recipe" && <RecipeDialog item={nodeDialog.item} close={() => setNodeDialog(null)} recreate={recreateSetup}
+        history={outputHistory.find(entry => historyProjectMatches(entry, projectId, projectName) && historyOutputUrls(entry).includes(nodeDialog.item.url))} />}
       {!outputsCollapsed && (
         <ProjectOutputDrawer
           items={projectOutputs}
+          onItemMenu={openNodeActions}
           scope={outputScope}
           onScopeChange={setOutputScope}
           width={outputDrawerWidth}
@@ -7423,50 +7776,6 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           outputDragMime={outputDragMime}
         />
       )}
-    </section>
-  );
-}
-
-function GroupBackdrop({ group, onDragStart, onResizeStart, onUpdate, onRemove }) {
-  const color = group.color || groupPalette[0];
-
-  return (
-    <section
-      className="node-group-backdrop"
-      style={{
-        transform: `translate(${group.x}px, ${group.y}px)`,
-        width: group.width,
-        height: group.height,
-        "--group-color": color
-      }}
-      onPointerDown={(event) => onDragStart(event, group)}
-    >
-      <div className="group-header">
-        <input
-          value={group.name || ""}
-          onChange={(event) => onUpdate(group.id, { name: event.target.value })}
-          onBlur={(event) => {
-            if (!event.target.value.trim()) onUpdate(group.id, { name: "Group" });
-          }}
-          onPointerDown={(event) => event.stopPropagation()}
-          aria-label="Group name"
-        />
-        <div className="group-color-row" onPointerDown={(event) => event.stopPropagation()}>
-          {groupPalette.map((swatch) => (
-            <button
-              key={swatch}
-              className={`group-color-swatch ${swatch === color ? "active" : ""}`}
-              style={{ "--swatch-color": swatch }}
-              onClick={() => onUpdate(group.id, { color: swatch })}
-              title="Set group color"
-            />
-          ))}
-        </div>
-        <button className="group-remove" onClick={() => onRemove(group.id)} onPointerDown={(event) => event.stopPropagation()} title="Remove group">
-          <X size={13} />
-        </button>
-      </div>
-      <span className="group-resize-handle" onPointerDown={(event) => onResizeStart(event, group)} />
     </section>
   );
 }
@@ -7616,6 +7925,7 @@ function NodeCard({
   node,
   assistantTargets = [],
   hidden = false,
+  groupLocked = false,
   workflowContext,
   myNewtController,
   onDragStart,
@@ -7743,7 +8053,7 @@ function NodeCard({
     <article
       ref={cardRef}
       hidden={hidden}
-      inert={hidden ? true : undefined}
+      inert={hidden || groupLocked ? true : undefined}
       className={`node-card ${node.type === "composer" ? "node-type-composer" : `${node.type} node-type-${node.type}`} ${utilityFrameItClass} ${utilityModel3DClass} ${utilityReframeClass} ${utilityLayersClass} ${nodeColor ? "has-node-color" : ""} ${selected ? "selected" : ""} ${tagHighlight ? "reference-tag-highlighted" : ""} ${moodBoardScalable ? "mood-board-scalable" : ""} ${storyboardScalable ? "storyboard-scalable" : ""} ${frameItScalable ? "frame-it-scalable" : ""}`}
       style={{
         transform: `translate(${node.x}px, ${node.y}px)`,
@@ -7806,6 +8116,7 @@ function NodeCard({
           {node.type !== "myNewt" && <NodeColorPicker color={nodeColor} onChange={(color) => onUpdate(node.id, { nodeColor: color })} />}
         </span>
         <span className="node-title-actions" onPointerDown={(event) => event.stopPropagation()}>
+          {node.data.pinnedOutput?.url && <span className="node-output-pin" title={"Pinned output: " + (node.data.pinnedOutput.label || node.data.pinnedOutput.url)}><Pin size={14} /></span>}
           <span className="node-info-wrap">
             <button
               type="button"
@@ -8121,16 +8432,19 @@ function NodeBody({
   }, [incoming.sourceIn, node, onUpdate]);
 
   if (node.type === "myNewt") {
-    return <MyNewtNodeBody node={node} config={config} incoming={incoming} onUpdate={onUpdate} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys} controller={myNewtController} />;
+    return <MyNewtNodeBody node={node} config={config} incoming={incoming} onUpdate={onUpdate} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys} controller={myNewtController} hidden={hidden} />;
   }
   if (node.type === "explore") {
     return <React.Suspense fallback={<div className="node-body">Loading Explore...</div>}><ExploreNodeBody node={node} config={config} incoming={incoming}
-      prompt={connectedText(incoming.promptIn) || node.data.prompt} onUpdate={onUpdate} onRun={onRun} onPreviewOpen={onPreviewOpen}
+      prompt={incoming.promptIn?.length ? connectedText(incoming.promptIn) : node.data.prompt} onUpdate={onUpdate} onRun={onRun} onPreviewOpen={onPreviewOpen}
       onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}
       imageModels={imageModelOptions} provider={generationProvider} showApiCosts={showApiCosts}
-      ratios={imageModelAspectRatioOptions(node.data.model, generationProvider).filter(ratio => ratio !== "Auto")}
-      resolutions={imageModelResolutionOptions(node.data.model, generationProvider)}
-      qualities={isOpenAiImage26Model(node.data.model) ? openAiImage26Qualities(generationProvider) : node.data.model === imageModelNames.openAiImage2 ? openAiImage2QualityOptions : []}
+      modelOptions={model => ({
+        ratios: imageModelAspectRatioOptions(model, generationProvider).filter(ratio => ratio !== "Auto"),
+        resolutions: imageModelResolutionOptions(model, generationProvider),
+        qualities: isOpenAiImage26Model(model) ? openAiImage26Qualities(generationProvider) : model === imageModelNames.openAiImage2 ? openAiImage2QualityOptions : [],
+        issue: imageModelRunIssue(model, {}, generationProvider)
+      })}
       modelPatch={model => imageModelSelectionPatch(node.data, model, generationProvider)} /></React.Suspense>;
   }
   if (node.type === "vector") {
@@ -8239,7 +8553,7 @@ function NodeBody({
         node={node}
         config={config}
         outputPort={outputPort}
-        incoming={incoming}
+        incoming={directorInputs(incoming)}
         onUpdate={onUpdate}
         onRun={onRun}
         running={running}
@@ -9762,7 +10076,7 @@ function NodeBody({
     const previewSources = connectedPreviewSources(incoming.sourceIn);
     const { source: previewSource, item: previewItem, itemIndex: previewIndex } = previewSelectionForNode(node, previewSources);
     const previewItems = previewSource?.items || [];
-    const activePreviewTab = node.data.previewTab === "layout" ? "layout" : "preview";
+    const activePreviewTab = ["layout", "compare"].includes(node.data.previewTab) ? node.data.previewTab : "preview";
     const layoutItems = normalizedPreviewLayoutItems(node.data.previewLayoutItems);
     const layoutColumnCount = previewLayoutColumnCount(layoutItems);
     const layoutExporting = node.data.previewLayoutExportStatus === "exporting";
@@ -9776,8 +10090,9 @@ function NodeBody({
       const nextIndex = ((index % previewItems.length) + previewItems.length) % previewItems.length;
       const item = previewItems[nextIndex];
       if (!item?.url) return;
-      const coverageSource = incoming.sourceIn?.find(({ source }) => source.id === previewSource.sourceNodeId && isReframeNode(source))?.source;
-      onUpdate(previewSource.sourceNodeId, {
+      const sourceNode = incoming.sourceIn?.find(({ source }) => source.id === previewSource.sourceNodeId)?.source;
+      const coverageSource = sourceNode && isReframeNode(sourceNode) ? sourceNode : null;
+      if (!sourceNode?.data.pinnedOutput) onUpdate(previewSource.sourceNodeId, {
         selectedResultIndex: item.sourceResultIndex ?? nextIndex,
         resultUrl: item.url,
         ...(coverageSource ? selectCoverageVersion(normalizeCameraCoverageData(coverageSource.data), item.shotId, item.versionId) : {})
@@ -9928,9 +10243,15 @@ function NodeBody({
           }}>
             Layout
           </button>
+          <button type="button" role="tab" aria-selected={activePreviewTab === "compare"} className={activePreviewTab === "compare" ? "active" : ""} onClick={() => onUpdate(node.id, { previewTab: "compare" })}>
+            Compare
+          </button>
         </div>
 
-        <NodeRow label="Source" inputPort={sourcePort} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
+        <PreviewCompare active={activePreviewTab === "compare"} sources={previewSources} layoutItems={layoutItems} currentItem={previewItem}>
+          <PortHandle node={node} port={sourcePort} side="input" onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys} />
+        </PreviewCompare>
+        {activePreviewTab !== "compare" && <NodeRow label="Source" inputPort={sourcePort} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
           {previewSources.length > 1 ? (
             <select
               className="connected-field"
@@ -9947,11 +10268,11 @@ function NodeBody({
           ) : (
             <button className={previewSource ? "connected-field" : ""}>{previewSource ? previewSource.label : "Connect media"}</button>
           )}
-        </NodeRow>
+        </NodeRow>}
 
-        {activePreviewTab === "preview" ? (
+        {activePreviewTab === "preview" && (
           <>
-            <div className={`preview-stage ${previewItem || previewSource?.editorTimeline ? "has-preview" : ""}`} onDragStart={(event) => event.preventDefault()}>
+            <div data-result-source={previewSource?.sourceNodeId} data-result-url={previewItem?.url} className={`preview-stage ${previewItem || previewSource?.editorTimeline ? "has-preview" : ""}`} onDragStart={(event) => event.preventDefault()}>
               {previewSource?.editorTimeline && <React.Suspense fallback={<span>Loading timeline...</span>}><EditorMonitor nodeId={previewSource.sourceNodeId} timeline={previewSource.editorTimeline} /></React.Suspense>}
               {previewItem?.type === "image" && fullResolutionImageUrl(previewItem) && <img {...fullResolutionImageProps(previewItem)} key={previewItem.url} src={fullResolutionImageUrl(previewItem)} alt={previewItem.label || previewSource.label} draggable={false} loading="lazy" decoding="async" onError={useNewtNodeImageFallback} />}
               {previewItem?.type === "video" && <video key={previewItem.url} src={displayMediaUrl(previewItem.url)} controls loop draggable={false} data-preview-video-node-id={node.id} onError={useNewtNodeVideoFallback} />}
@@ -9977,6 +10298,7 @@ function NodeBody({
                     <button
                       key={`${previewSource.id}-${item.url}-${index}`}
                       type="button"
+                      data-result-source={previewSource.sourceNodeId} data-result-url={item.url}
                       className={index === previewIndex ? "active" : ""}
                       draggable
                       onClick={(event) => selectPreviewItem(index, event)}
@@ -9999,7 +10321,8 @@ function NodeBody({
               </div>
             )}
           </>
-        ) : (
+        )}
+        {activePreviewTab === "layout" && (
           <section className="preview-layout-panel" onPointerDown={(event) => event.stopPropagation()}>
             <div className="preview-layout-toolbar">
               <span>{layoutItems.length ? `${layoutItems.length} frame${layoutItems.length === 1 ? "" : "s"}` : "Layout board"}</span>
@@ -10544,7 +10867,7 @@ function NodeBody({
                 <select value={utilityVideoModel} disabled={running || node.data.outpaintBusy} onChange={(event) => onUpdate(node.id, utilityVideoModelSelectionPatch(node.data, event.target.value))}>
                   <option>{utilityVideoModelNames.wanFunControl}</option>
                   <option>{utilityVideoModelNames.videoOutpaint}</option>
-                  <option>{utilityVideoModelNames.reframe}</option>
+                  {Boolean(node.data.coveragePasses?.length || node.data.coverageShots?.length || node.data.coverageJob || node.data.masterImage) && <option>{utilityVideoModelNames.reframe}</option>}
                   <option>{utilityVideoModelNames.extractFrame}</option>
                   <option>{utilityVideoModelNames.colorIdMatte}</option>
                   <option>{utilityVideoModelNames.compositeVideo}</option>
@@ -11467,10 +11790,11 @@ function NodeBody({
   const characterPort = config.input.find((port) => port.id === "characterIn");
   const supportsDirectorInput = videoModelSupportsFilmDirector(node.data.model);
   const directorConnected = supportsDirectorInput && Boolean(incoming.directorIn?.length);
+  const directorIssue = videoDirectorRunIssue(node, incoming, incomingByNode);
   const attachedDirectorSource = directorConnected
     ? incoming.directorIn.find(({ source }) => source?.type === "skillDirector")?.source || null
     : null;
-  const directorSource = directorConnected ? connectedDirectorPackageSource(incoming.directorIn) : null;
+  const directorSource = directorConnected && !directorIssue ? connectedDirectorPackageSource(incoming.directorIn) : null;
   const activeDirectorPackage = directorSource ? directorPackageForVideo(directorSource, incomingByNode) : null;
   const directorSettings = activeDirectorPackage || (attachedDirectorSource?.data ? {
     videoModel: attachedDirectorSource.data.skillVideoModel,
@@ -11485,11 +11809,6 @@ function NodeBody({
     ? normalizeFilmDirectorVideoModel(directorSettings?.videoModel, node.data.model)
     : node.data.model;
   const isWanFunControl = isWanFunControlModel(effectiveVideoModel);
-  const isMiniMaxH3 = isMiniMaxH3Model(effectiveVideoModel);
-  const isKlingO34k = isKlingO34kModel(effectiveVideoModel);
-  const isKlingO3Pro = isKlingO3ProModel(effectiveVideoModel);
-  const isKlingO3 = isKlingO34k || isKlingO3Pro;
-  const isKling4 = isKling4Model(effectiveVideoModel);
   const isHappyWan = isHappyWanModel(effectiveVideoModel);
   const isSeedance25 = isSeedance25Model(effectiveVideoModel);
   const seedanceDraft = isSeedance25 && (directorConnected ? directorSettings?.seedanceDraft : node.data.seedanceDraft) === true;
@@ -11509,10 +11828,10 @@ function NodeBody({
   const isSam3Video = isSam3VideoModel(effectiveVideoModel);
   const supportsCharacterInput = videoModelSupportsCharacterInput(effectiveVideoModel);
   const activeDirectorPort = supportsDirectorInput ? directorPort : null;
-  const displayIncoming = supportsDirectorInput
+  const displayIncoming = supportsDirectorInput && !directorIssue
     ? expandVideoDirectorPackageIncoming(incoming, incomingByNode, { includeCharacters: supportsCharacterInput })
     : incoming;
-  const directorPromptValue = supportsDirectorInput ? connectedDirectorPackageText(incoming.directorIn, incomingByNode) : "";
+  const directorPromptValue = supportsDirectorInput && !directorIssue ? connectedDirectorPackageText(incoming.directorIn, incomingByNode) : "";
   const promptValue = [directorPromptValue, resolvedPromptText(incoming.promptIn) || node.data.prompt].filter(Boolean).join("\n\n");
   const promptConnected = Boolean(resolvedPromptText(incoming.promptIn) || directorPromptValue);
   const effectiveVideoDuration = directorConnected && directorSettings
@@ -11524,7 +11843,7 @@ function NodeBody({
   const effectiveVideoAspectRatio = directorConnected && directorSettings
     ? filmDirectorVideoAspectRatio(effectiveVideoModel, directorSettings.aspectRatio, node.data.aspectRatio)
     : node.data.aspectRatio;
-  const atlasSourceFrameAspect = isAtlasVideo && (isSeedance25 || isMiniMaxH3) && Boolean(displayIncoming.startFrameIn?.length);
+  const atlasSourceFrameAspect = isAtlasVideo && isSeedance25 && Boolean(displayIncoming.startFrameIn?.length);
   const videoResolutionOptions = isHappyWan ? happyWanResolutionOptions : isSeedance25 ? seedance25ResolutionOptions : seedanceVideoResolutionOptions;
   const displayedVideoResolutionOptions = isAtlasVideo && isSeedance25 && effectiveVideoResolution && !videoResolutionOptions.includes(effectiveVideoResolution)
     ? [...videoResolutionOptions, effectiveVideoResolution]
@@ -11546,8 +11865,6 @@ function NodeBody({
     ...pricedCharacterReferences.map((item) => ({ url: item.url, label: item.label, type: "image" }))
   ]);
   const pricedReferenceVideos = uniqueAssetItems(connectedAssetItems(displayIncoming.referenceVideoIn));
-  const kling4SourceFrameAspect = isKling4 && Boolean(displayIncoming.startFrameIn?.length)
-    && !pricedReferenceImages.length && !pricedReferenceVideos.length;
   const atlasSeedance25ReferenceCounts = isAtlasVideo && isSeedance25 ? {
     images: pricedReferenceImages.length,
     videos: pricedReferenceVideos.length,
@@ -11570,13 +11887,9 @@ function NodeBody({
     batchCount: isSam3Video ? 1 : node.data.batchCount,
     provider: generationProvider
   };
-  const settingsOpen = node.data.settingsOpen !== false;
+  const settingsOpen = !effectiveVideoModel || node.data.settingsOpen !== false;
   const collapsedPorts = isWanFunControl
     ? [promptPort, activeDirectorPort, referenceVideoPort, referenceImagePort, characterPort]
-    : isMiniMaxH3
-      ? [promptPort, activeDirectorPort, startFramePort, endFramePort, referenceImagePort, referenceVideoPort, referenceAudioPort, characterPort]
-    : isKlingO3 || isKling4
-      ? [promptPort, activeDirectorPort, startFramePort, endFramePort, referenceImagePort, referenceVideoPort, characterPort]
     : isSam3Video
       ? [promptPort, activeDirectorPort, referenceVideoPort]
       : [promptPort, activeDirectorPort, startFramePort, endFramePort, referenceImagePort, referenceVideoPort, referenceAudioPort, characterPort];
@@ -11599,15 +11912,16 @@ function NodeBody({
           onChange={event => onUpdate(node.id, { seedanceFinishResolution: event.target.value })}>
           {finishResolutions.map(value => <option key={value} value={value}>{seedanceDraftResolutionLabel(value)}</option>)}
         </select>}
-        <button type="button" disabled={running}
-          title={completedDraft ? `Select the saved ${finishLabel} render. No new generation.` : `Separately billed render using this draft's original prompt, references and settings. Requires the original ${draftProviderName} key within ${seedanceDraftLifetimeDays(selectedDraft.seedanceDraft.provider)} days.${selectedDraft.seedanceDraft.provider === "krea" && finishResolution === "4k" ? ` ${seedance25Krea4kHint}` : ""}`}
+        <button type="button" disabled={running || Boolean(directorIssue && !completedDraft)}
+          title={completedDraft ? `Select the saved ${finishLabel} render. No new generation.` : directorIssue || `Separately billed render using this draft's original prompt, references and settings. Requires the original ${draftProviderName} key within ${seedanceDraftLifetimeDays(selectedDraft.seedanceDraft.provider)} days.${selectedDraft.seedanceDraft.provider === "krea" && finishResolution === "4k" ? ` ${seedance25Krea4kHint}` : ""}`}
           onClick={() => onRun(node, "finish-seedance-draft")}>
           <Film size={14} aria-hidden="true" />
           {node.data.seedanceFinishing && running ? "Finishing..." : completedDraft ? `View ${finishLabel}` : `Finish at ${finishLabel}${showApiCosts ? " (Variable cost)" : ""}`}
         </button>
       </div>}
       {previewOnlyDraft && <div className="seedance-draft-actions"><small title={seedanceDraftHint("krea")}>Krea draft / Preview only</small></div>}
-      <button className="run-node-button" onClick={() => onRun(node)} disabled={running || !hasVideoPrompt || atlasVideoUnsupported || seedanceEditingUnavailable || draftUnavailable} title={draftUnavailable ? "Draft mode requires Fal, Atlas Cloud, or Krea. Enable a provider or turn Draft off." : seedanceEditingUnavailable ? "Video editing requires Fal or Atlas Cloud" : atlasVideoUnsupported ? "This video model is unavailable through Atlas Cloud" : undefined}>
+      {directorIssue && <small role="status" className="model-status-note director-video-notice">{directorIssue}</small>}
+      <button className="run-node-button" onClick={() => onRun(node)} disabled={!effectiveVideoModel || running || Boolean(directorIssue) || !hasVideoPrompt || atlasVideoUnsupported || seedanceEditingUnavailable || draftUnavailable} title={directorIssue || (draftUnavailable ? "Draft mode requires Fal, Atlas Cloud, or Krea. Enable a provider or turn Draft off." : seedanceEditingUnavailable ? "Video editing requires Fal or Atlas Cloud" : atlasVideoUnsupported ? "This video model is unavailable through Atlas Cloud" : undefined)}>
         {running
           ? node.data.seedanceFinishing ? `Finishing at ${seedanceDraftResolutionLabel(node.data.seedanceFinishingResolution)}...` : `Running ${formatNodeBatchCount(isSam3Video ? 1 : node.data.batchCount)}...`
           : <RunPriceLabel label={seedanceDraft ? "Run Draft (480p)" : seedanceEditing ? "Edit Video" : "Run Video"} options={videoPriceSettings} visible={showApiCosts} />}
@@ -11644,6 +11958,7 @@ function NodeBody({
             title={directorConnected ? "Controlled by Director" : "Video model"}
             onChange={(event) => onUpdate(node.id, videoModelSelectionPatch(node.data, event.target.value))}
           >
+            {!effectiveVideoModel && <option value="" disabled>Select a video model</option>}
             {videoModelOptions.map((model) => (
               <option key={model} disabled={isAtlasVideo && !supportsAtlasVideoModel(model)}>{model}</option>
             ))}
@@ -11680,8 +11995,9 @@ function NodeBody({
             <span>
               {directorAssetTags.length
                 ? `Director assets applied (${directorAssetTags.length}): ${directorAssetTags.join(", ")}`
-                : "Director connected. This scene does not reference any visual assets."}
+                : "Director connected."}
             </span>
+            {activeDirectorPackage?.styleReferences?.length > 0 && <span>Visual style: Mood Board</span>}
             <span>{`Director model: ${effectiveVideoModel}`}</span>
             <span>{`Director audio: ${filmDirectorUsesMusic(directorSettings?.approach, [activeDirectorPackage?.musicReference]) ? "Connected Music" : filmDirectorAudioModeLabel(directorSettings?.audioMode)}`}</span>
             {filmDirectorUsesMusic(activeDirectorPackage?.approach, [activeDirectorPackage?.musicReference]) && (
@@ -11702,7 +12018,7 @@ function NodeBody({
             ))}
           </div>
         )}
-        {characterConnected && !isSam3Video && <div className="effective-prompt-preview"><span>{isKling4 ? "Character identity instructions applied" : "Character identity and selected voice instructions applied"}</span></div>}
+        {characterConnected && !isSam3Video && <div className="effective-prompt-preview"><span>Character identity and selected voice instructions applied</span></div>}
         {!isSam3Video && (
           <NodeRow label="Generations">
             <select
@@ -11774,106 +12090,6 @@ function NodeBody({
               <input value={node.data.seed || ""} onChange={(event) => onUpdate(node.id, { seed: event.target.value })} placeholder="Random" />
             </NodeRow>
           </>
-        ) : isMiniMaxH3 ? (
-          <>
-            <NodeRow label="Start Frame" inputPort={settingsOpen ? startFramePort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={incoming.startFrameIn?.length ? "connected-field" : ""}>{connectedSummary(incoming.startFrameIn, "Optional image")}</button>
-            </NodeRow>
-            <NodeRow label="End Frame" inputPort={settingsOpen ? endFramePort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={incoming.endFrameIn?.length ? "connected-field" : ""}>{connectedSummary(incoming.endFrameIn, "Optional image")}</button>
-            </NodeRow>
-            <NodeRow label="Reference Images" inputPort={settingsOpen ? referenceImagePort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={displayIncoming.referenceImageIn?.length ? "connected-field" : ""}>{`Add Images ( ${Math.min(displayIncoming.referenceImageIn?.length || 0, 9)}/9 )`}</button>
-            </NodeRow>
-            <NodeRow label="Reference Videos" inputPort={settingsOpen ? referenceVideoPort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={incoming.referenceVideoIn?.length ? "connected-field" : ""}>{`Add Videos ( ${Math.min(incoming.referenceVideoIn?.length || 0, 3)}/3 )`}</button>
-            </NodeRow>
-            <NodeRow label="Reference Audio" inputPort={settingsOpen ? referenceAudioPort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={displayIncoming.referenceAudioIn?.length ? "connected-field" : ""}>{`Add Audio ( ${Math.min(displayIncoming.referenceAudioIn?.length || 0, 3)}/3 )`}</button>
-            </NodeRow>
-            <NodeRow label="Character" inputPort={settingsOpen ? characterPort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={displayIncoming.characterIn?.length ? "connected-field" : ""}>{connectedSummary(displayIncoming.characterIn, "Optional character")}</button>
-            </NodeRow>
-            <NodeRow label="Duration">
-              <select value={effectiveVideoDuration} disabled={directorConnected} onChange={(event) => onUpdate(node.id, { duration: event.target.value })}>
-                {minimaxH3DurationOptions.map((option) => (
-                  <option key={option}>{option}</option>
-                ))}
-              </select>
-            </NodeRow>
-            <NodeRow label="Resolution">
-              <select value={effectiveVideoResolution} disabled={directorConnected} onChange={(event) => onUpdate(node.id, { resolution: event.target.value })}>
-                {minimaxH3ResolutionOptions.map((option) => <option key={option} disabled={isAtlasVideo && ["480P", "4K"].includes(option)}>{option}</option>)}
-              </select>
-            </NodeRow>
-            <NodeRow label="Aspect Ratio">
-              <select value={atlasSourceFrameAspect ? "source-frame" : effectiveVideoAspectRatio} disabled={directorConnected || atlasSourceFrameAspect} onChange={(event) => onUpdate(node.id, { aspectRatio: event.target.value })}>
-                {atlasSourceFrameAspect ? <option value="source-frame">Source frame</option> : minimaxH3AspectRatioOptions.map((option) => <option key={option}>{option}</option>)}
-              </select>
-            </NodeRow>
-            <NodeRow label="Seed">
-              <input value={node.data.seed || ""} disabled={isAtlasVideo} title={isAtlasVideo ? "Seed is unavailable through Atlas Cloud" : undefined} onChange={(event) => onUpdate(node.id, { seed: event.target.value })} placeholder="Random" />
-            </NodeRow>
-            <NodeRow label="Safety Check">
-              <button className={`node-toggle ${node.data.enableSafetyChecker !== false ? "enabled" : ""}`} disabled={isAtlasVideo} title={isAtlasVideo ? "Safety control is unavailable through Atlas Cloud" : undefined} onClick={() => onUpdate(node.id, { enableSafetyChecker: node.data.enableSafetyChecker === false })}>
-                <span />
-              </button>
-            </NodeRow>
-          </>
-        ) : isKlingO3 || isKling4 ? (
-          <>
-            <NodeRow label="Start Frame" inputPort={settingsOpen ? startFramePort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={incoming.startFrameIn?.length ? "connected-field" : ""}>{connectedSummary(incoming.startFrameIn, "Optional image")}</button>
-            </NodeRow>
-            <NodeRow label="End Frame" inputPort={settingsOpen ? endFramePort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={incoming.endFrameIn?.length ? "connected-field" : ""}>{connectedSummary(incoming.endFrameIn, "Optional image")}</button>
-            </NodeRow>
-            <NodeRow label="Reference Image" inputPort={settingsOpen ? referenceImagePort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={displayIncoming.referenceImageIn?.length ? "connected-field" : ""}>{connectedSummary(displayIncoming.referenceImageIn, "Optional image")}</button>
-            </NodeRow>
-            <NodeRow label="Reference Video" inputPort={settingsOpen ? referenceVideoPort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={incoming.referenceVideoIn?.length ? "connected-field" : ""}>{connectedSummary(incoming.referenceVideoIn, "Optional video")}</button>
-            </NodeRow>
-            <NodeRow label="Character" inputPort={settingsOpen ? characterPort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
-              <button className={displayIncoming.characterIn?.length ? "connected-field" : ""}>{connectedSummary(displayIncoming.characterIn, "Optional character")}</button>
-            </NodeRow>
-            <NodeRow label="Duration">
-              <select value={effectiveVideoDuration} disabled={directorConnected} onChange={(event) => onUpdate(node.id, { duration: event.target.value })}>
-                {(isKling4 ? kling4DurationOptions : isKlingO34k ? klingO34kDurationOptions : klingO3ProDurationOptions).map((option) => <option key={option}>{option}</option>)}
-              </select>
-            </NodeRow>
-            <NodeRow label="Resolution">
-              <select value={effectiveVideoResolution} disabled={!isKling4 || directorConnected} onChange={(event) => onUpdate(node.id, { resolution: event.target.value })}>
-                {(isKling4 ? kling4ResolutionOptions : isKlingO34k ? klingO34kResolutionOptions : klingO3ProResolutionOptions).map((option) => <option key={option}>{option}</option>)}
-              </select>
-            </NodeRow>
-            <NodeRow label="Aspect Ratio">
-              <select value={kling4SourceFrameAspect ? "source-frame" : effectiveVideoAspectRatio} disabled={directorConnected || kling4SourceFrameAspect} onChange={(event) => onUpdate(node.id, { aspectRatio: event.target.value })}>
-                {kling4SourceFrameAspect ? <option value="source-frame">Source frame</option> : (isKling4 ? kling4AspectRatioOptions : isKlingO34k ? klingO34kAspectRatioOptions : klingO3ProAspectRatioOptions).map((option) => <option key={option}>{option}</option>)}
-              </select>
-            </NodeRow>
-            {!isKlingO34k && !isKling4 && (
-              <>
-                <NodeRow label="Prompt Strength">
-                  <input type="range" min="0" max="1" step="0.05" value={node.data.klingCfgScale ?? 0.5} onChange={(event) => onUpdate(node.id, { klingCfgScale: Number(event.target.value) })} />
-                  <span>{Number(node.data.klingCfgScale ?? 0.5).toFixed(2)}</span>
-                </NodeRow>
-                <NodeRow label="Negative">
-                  <textarea value={node.data.negativePrompt || ""} onChange={(event) => onUpdate(node.id, { negativePrompt: event.target.value })} placeholder="Optional negative prompt" />
-                </NodeRow>
-              </>
-            )}
-            {!isKling4 && <NodeRow label="Generate Audio">
-              <button
-                className={`node-toggle ${effectiveVideoGenerateAudio ? "enabled" : ""}`}
-                disabled={directorConnected}
-                title={directorConnected ? "Controlled by Director" : "Generate audio"}
-                onClick={() => onUpdate(node.id, { generateAudio: !storedVideoGenerateAudio })}
-              >
-                <span />
-              </button>
-            </NodeRow>}
-          </>
         ) : isSam3Video ? (
           <>
             <NodeRow label="Video" inputPort={settingsOpen ? referenceVideoPort : null} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
@@ -11935,9 +12151,6 @@ function NodeBody({
         )}
         </fieldset>
       </details>
-      {isMiniMaxH3 && <small className="upload-status model-status-note">native stereo audio on Fal · 5-15 seconds · 480P-4K on Fal</small>}
-      {isKlingO3 && <small className="upload-status model-status-note">Director shots compile to {isKlingO34k ? "native 4K " : ""}Kling multi-shot</small>}
-      {isKling4 && <small className="upload-status model-status-note">Audio controls unavailable · 3–30 seconds · Director uses the complete scene prompt</small>}
       {isSam3Video && <small className="upload-status model-status-note">segmentation mask model</small>}
     </div>
   );
@@ -12562,6 +12775,10 @@ function createDefaultNodeData(type, label) {
       sceneOverview: "",
       text: "",
       ...filmDirectorNewSceneSetup,
+      skillDirectorVisualStyle: false,
+      skillDirectorFreedom: "balanced",
+      skillDirectorContinue: false,
+      skillDirectorLockedEnding: "",
       skillDirectorLockedApproach: "cinematic",
       skillDirectorReferenceVideoOptions: normalizeFilmDirectorReferenceVideoOptions(),
       skillDirectorReferenceVideoAnalysis: "",
@@ -12925,10 +13142,6 @@ function createDefaultNodeData(type, label) {
     resolution: "720p",
     aspectRatio: "16:9 (Landscape)",
     generateAudio: true,
-    klingCfgScale: 0.5,
-    negativePrompt: "",
-    multiShots: false,
-    enableSafetyChecker: true,
     seed: "",
     batchCount: "1",
     settingsOpen: true
@@ -13040,19 +13253,6 @@ function isWanFunControlModel(model) {
   return normalized.includes("wan fun") || normalized.includes("wan-fun") || normalized === "wan";
 }
 
-function isKlingO3Model(model) {
-  const normalized = String(model || "").toLowerCase();
-  return normalized.includes("kling") && (normalized.includes("o3") || normalized.includes("03"));
-}
-
-function isKlingO34kModel(model) {
-  return isKlingO3Model(model) && String(model || "").toLowerCase().includes("4k");
-}
-
-function isKlingO3ProModel(model) {
-  return isKlingO3Model(model) && !isKlingO34kModel(model);
-}
-
 function videoModelSupportsCharacterInput(model) {
   return !isSam3VideoModel(model);
 }
@@ -13063,16 +13263,13 @@ function isVideoModelUnsupportedCharacterInput(node, portId) {
 
 function isVideoModelUnsupportedInput(node, portId) {
   if (isVideoModelUnsupportedCharacterInput(node, portId)) return true;
-  if (node?.type === "videoModel" && portId === "directorIn" && !videoModelSupportsFilmDirector(node.data?.model)) return true;
-  return node?.type === "videoModel" && (isKlingO3Model(node.data?.model) || isKling4Model(node.data?.model)) && portId === "referenceAudioIn";
+  return node?.type === "videoModel" && portId === "directorIn" && !videoModelSupportsFilmDirector(node.data?.model);
 }
 
 function videoModelUnsupportedInputMessage(model, portId) {
   if (portId === "directorIn" && !videoModelSupportsFilmDirector(model)) {
-    return "Director is available only for Seedance 2.0, Seedance 2.5, Kling 4, Kling O3 Pro, Kling O3 4K, MiniMax H3, and HappyWan.";
+    return "Director is available only for Seedance 2.0, Seedance 2.5, HappyWan and HappyWan Prime.";
   }
-  if (isKlingO3Model(model) && portId === "referenceAudioIn") return `${isKlingO34kModel(model) ? "Kling O3 4K" : "Kling O3 Pro"} generates native audio but does not accept reference audio files.`;
-  if (isKling4Model(model) && portId === "referenceAudioIn") return "Kling 4 does not accept reference audio files.";
   return videoModelUnsupportedCharacterMessage(model);
 }
 
@@ -13088,14 +13285,6 @@ function videoModelSelectionPatch(data = {}, model) {
       aspectRatio: isHappyWanModel(data.model) && happyWanAspectRatioOptions.includes(data.aspectRatio) ? data.aspectRatio : "16:9",
       generateAudio: data.generateAudio !== false };
   }
-  if (isKling4Model(model)) {
-    return {
-      model,
-      duration: isKling4Model(data.model) && kling4DurationOptions.includes(data.duration) ? data.duration : "5 seconds",
-      resolution: isKling4Model(data.model) && kling4ResolutionOptions.includes(data.resolution) ? data.resolution : "1080p",
-      aspectRatio: isKling4Model(data.model) && kling4AspectRatioOptions.includes(data.aspectRatio) ? data.aspectRatio : "16:9"
-    };
-  }
   if (isSeedance25Model(model)) {
     return {
       model,
@@ -13105,30 +13294,6 @@ function videoModelSelectionPatch(data = {}, model) {
       resolution: isSeedance25Model(data.model) && seedance25ResolutionOptions.includes(data.resolution) ? data.resolution : "720p",
       aspectRatio: isSeedance25Model(data.model) && seedance25AspectRatioOptions.includes(data.aspectRatio) ? data.aspectRatio : "16:9 (Landscape)",
       generateAudio: data.generateAudio !== false
-    };
-  }
-
-  if (isMiniMaxH3Model(model)) {
-    return {
-      model,
-      duration: isMiniMaxH3Model(data.model) && minimaxH3DurationOptions.includes(data.duration) ? data.duration : "10 seconds",
-      resolution: isMiniMaxH3Model(data.model) && minimaxH3ResolutionOptions.includes(data.resolution) ? data.resolution : "2K",
-      aspectRatio: isMiniMaxH3Model(data.model) && minimaxH3AspectRatioOptions.includes(data.aspectRatio) ? data.aspectRatio : "16:9",
-      enableSafetyChecker: data.enableSafetyChecker !== false,
-      seed: data.seed || ""
-    };
-  }
-
-  if (isKlingO3Model(model)) {
-    const is4k = isKlingO34kModel(model);
-    return {
-      model,
-      duration: isKlingO3Model(data.model) && klingO3ProDurationOptions.includes(data.duration) ? data.duration : "15 seconds",
-      resolution: is4k ? "4K" : "1080p",
-      aspectRatio: isKlingO3Model(data.model) && klingO3ProAspectRatioOptions.includes(data.aspectRatio) ? data.aspectRatio : "16:9",
-      generateAudio: data.generateAudio !== false,
-      klingCfgScale: Math.min(1, Math.max(0, Number(data.klingCfgScale ?? 0.5))),
-      negativePrompt: data.negativePrompt || ""
     };
   }
 
@@ -13762,7 +13927,7 @@ function nodeResultMediaType(node) {
 }
 
 function buildIncomingByNode(nodes, edges) {
-  const nodeMap = new Map(nodes.map((node) => [node.id, node]));
+  const nodeMap = new Map(nodes.map((node) => [node.id, publishedSource(node)]));
   return edges.reduce((incoming, edge) => {
     const source = nodeMap.get(edge.from.nodeId);
     if (!source) return incoming;
@@ -13880,7 +14045,7 @@ function connectedText(items = []) {
     .map(({ source }) => {
       if (source.type === "explore") return "";
       if (source.type === "text") return source.data.resultText || "";
-      if (source.type === "skillDirector") return source.data.resultText || source.data.text;
+      if (source.type === "skillDirector") return source.data.skillDirectorOutputStale ? "" : source.data.resultText || source.data.text;
       if (source.type === "plainText") return source.data.text;
       if (source.type === "imageModel" || source.type === "videoModel" || source.type === "utility") return source.data.resultText;
       return source.data.title;
@@ -13889,12 +14054,34 @@ function connectedText(items = []) {
     .join("\n");
 }
 
+function directorPromptIssue(source, incomingByNode = {}) {
+  const data = source?.data;
+  if (data?.status === "running") return "Waiting for Director to finish.";
+  if (!data?.resultText?.trim()) return "Director: Build Final Prompt before generating video.";
+  if (!data.skillDirectorBuilt || data.skillDirectorOutputStale ||
+      filmDirectorPlan(data, directorInputs(incomingByNode[source.id] || {}), sourceLabel).inputsChanged) {
+    return "Director changed. Select Update Final Prompt before generating video.";
+  }
+  return "";
+}
+
+function videoDirectorRunIssue(node, incoming = {}, incomingByNode = {}) {
+  if (!videoModelSupportsFilmDirector(node.data.model)) return "";
+  // Check the wire, not just the published package: stale Directors have no package.
+  for (const { source } of incoming.directorIn || []) {
+    const issue = directorPromptIssue(source, incomingByNode);
+    if (issue) return issue;
+  }
+  return "";
+}
+
 function directorPackageConnections(items = []) {
   return items.filter(({ source, edge }) => {
     return (
       source?.type === "skillDirector" &&
       edge?.from?.port === "directorOut" &&
       source.data?.skillDirectorBuilt &&
+      !source.data.skillDirectorOutputStale &&
       source.data?.resultText
     );
   });
@@ -13910,6 +14097,12 @@ function connectedDirectorPackageText(items = [], incomingByNode = {}) {
 
 function connectedDirectorPackageSource(items = []) {
   return directorPackageConnections(items)[0]?.source || null;
+}
+
+function directorInputs(incoming) {
+  return Object.fromEntries(Object.entries(incoming).map(([port, entries]) => [
+    port, entries.map(entry => ({ ...entry, url: connectedOutputUrl(entry.source, entry.edge) }))
+  ]));
 }
 
 function directorSceneUsesConnection(directorSource, itemSource, type = "image", categoryCount = 0) {
@@ -13965,6 +14158,9 @@ function directorPackageForVideo(source = null, incomingByNode = {}) {
     shotListNotes: source.data.shotListNotes || "",
     finalPrompt: applyFilmDirectorAudioPolicyToPrompt(source.data.resultText, source.data.skillDirectorAudioMode, source.data.skillApproach, usesMusic),
     references,
+    styleReferences: source.data.skillDirectorVisualStyle === true
+      ? connectedAssetItems(directorIncoming.styleIn).map(({ url }) => ({ url, type: "image", label: "Visual style" }))
+      : [],
     referenceVideoMode,
     referenceVideo,
     musicReference
@@ -14559,20 +14755,22 @@ function connected3DViewUrls(incoming = {}) {
 }
 
 async function runVideoModelGeneration({ node, prompt, incoming, incomingByNode, projectId, projectName, workflowContext, index }) {
+  const issue = videoDirectorRunIssue(node, incoming, incomingByNode);
+  if (issue) throw new Error(issue);
   const directorSource = videoModelSupportsFilmDirector(node.data.model) ? connectedDirectorPackageSource(incoming.directorIn) : null;
   const filmDirector = directorPackageForVideo(directorSource, incomingByNode);
   const effectiveModel = normalizeFilmDirectorVideoModel(filmDirector?.videoModel, node.data.model) || node.data.model;
   const characterConnections = videoModelSupportsCharacterInput(node.data.model) ? incoming.characterIn : [];
   const characterReferences = connectedCharacterReferences(characterConnections, { prompt });
-  const characterVoices = isKling4Model(effectiveModel) ? [] : connectedCharacterVoiceUrls(characterConnections);
+  const characterVoices = connectedCharacterVoiceUrls(characterConnections);
   const collectedImageItems = [
     ...connectedAssetItems(incoming.referenceImageIn, { prompt }),
     ...characterReferences.map((item) => ({ url: item.url, label: item.label, type: "image" }))
   ];
   const collectedVideoItems = connectedAssetItems(incoming.referenceVideoIn, { prompt });
-  // These providers bind authored aliases before the server deduplicates media.
-  const referenceImageItems = isKling4Model(effectiveModel) || isHappyWanModel(effectiveModel) ? collectedImageItems : uniqueAssetItems(collectedImageItems);
-  const referenceVideoItems = isKling4Model(effectiveModel) || isHappyWanModel(effectiveModel) ? collectedVideoItems : uniqueAssetItems(collectedVideoItems);
+  // HappyWan binds authored aliases before the server deduplicates media.
+  const referenceImageItems = isHappyWanModel(effectiveModel) ? collectedImageItems : uniqueAssetItems(collectedImageItems);
+  const referenceVideoItems = isHappyWanModel(effectiveModel) ? collectedVideoItems : uniqueAssetItems(collectedVideoItems);
   const characterVoiceReferences = characterVoiceReferenceInputs(incoming);
   const collectedAudioItems = connectedAssetItems(incoming.referenceAudioIn, { prompt });
   const referenceAudioItems = (isHappyWanModel(effectiveModel) ? collectedAudioItems : uniqueAssetItems(collectedAudioItems)).map(item => {
@@ -14583,7 +14781,7 @@ async function runVideoModelGeneration({ node, prompt, incoming, incomingByNode,
   const characterVoiceItems = characterVoices.map((url, index) => ({ url, label: `Character voice ${index + 1}`, type: "audio" }));
   const combinedAudioItems = [...referenceAudioItems, ...characterVoiceItems];
   const audioItems = isHappyWanModel(effectiveModel) ? combinedAudioItems : uniqueAssetItems(combinedAudioItems);
-  const { response, data } = await nodeApi.generateVideo(buildVideoGenerationRequest({
+  const request = buildVideoGenerationRequest({
     node,
     prompt,
     workflowContext,
@@ -14601,10 +14799,11 @@ async function runVideoModelGeneration({ node, prompt, incoming, incomingByNode,
     referenceAudioLabels: audioItems.map((item) => item.label),
     characterVoiceReferences,
     filmDirector
-  }));
+  });
+  const { response, data } = await nodeApi.generateVideo(request);
   if (!response.ok) throw new Error(`Run ${index + 1}: ${data.error || "Video generation failed."}`);
 
-  return normalizeVideoGenerationResult(data, index);
+  return normalizeVideoGenerationResult(data, index, request);
 }
 
 async function runUtilityVideoGeneration({ node, prompt, incoming, projectId, projectName, workflowContext, index }) {
@@ -14677,6 +14876,7 @@ function connectedPreviewSources(items = []) {
           ...item,
           sourceNodeId: source.id,
           sourceResultIndex: index,
+          comparisonLabel: allItems.length > 1 ? item.label : outputSpecificLabel || source.data.title,
           sourceSelectedResult: index === selectedResultIndex || (!isReframeNode(source) && item.url === source.data.resultUrl),
           type: item.type || sourceType,
           label: (["explore", "vector"].includes(source.type) || isReframeNode(source) || isLayersNode(source)) && item.label ? item.label : allItems.length > 1 ? `${sourceName} ${index + 1}` : sourceName
@@ -14969,7 +15169,7 @@ function previewCropRectToPixels(rect, imageWidth, imageHeight) {
 }
 
 function previewVideoSourceForNode(node, incomingByNode) {
-  if (node?.type !== "preview") return null;
+  if (node?.type !== "preview" || node.data.previewTab === "compare") return null;
   const previewSources = connectedPreviewSources(incomingByNode?.[node.id]?.sourceIn || []);
   const { item } = previewSelectionForNode(node, previewSources);
   return item?.type === "video" ? item : null;
@@ -15530,29 +15730,30 @@ function buildVideoModelPrompt(node, prompt, incoming = {}, incomingByNode = {})
   const directorSource = videoModelSupportsFilmDirector(node.data.model) ? connectedDirectorPackageSource(incoming.directorIn) : null;
   const filmDirector = directorPackageForVideo(directorSource, incomingByNode);
   const model = normalizeFilmDirectorVideoModel(filmDirector?.videoModel, node.data.model) || node.data.model;
-  return buildEffectiveVideoPrompt(prompt, incoming, incomingByNode, model);
+  return buildEffectiveVideoPrompt(prompt, incoming, incomingByNode, model, filmDirector);
 }
 
-function buildEffectiveVideoPrompt(prompt, incoming = {}, incomingByNode = {}, model = "") {
+function buildEffectiveVideoPrompt(prompt, incoming = {}, incomingByNode = {}, model = "", director = null) {
+  const visualStyle = Boolean(director?.styleReferences?.length);
   const musicVideo = directorPackageConnections(incoming.directorIn || []).some(({ source }) => filmDirectorUsesMusic(source.data.skillApproach,
     (incomingByNode[source.id]?.musicIn || []).slice(-1).map(({ source }) => ({ url: source?.data?.resultUrl }))));
-  const characterVoicesSupported = !isKling4Model(model);
-  const audioUrls = [...new Set([...connectedAssetItems(incoming.referenceAudioIn, { prompt }).map(item => item.url), ...(characterVoicesSupported ? connectedCharacterVoiceUrls(incoming.characterIn) : [])])];
+  const audioUrls = [...new Set([...connectedAssetItems(incoming.referenceAudioIn, { prompt }).map(item => item.url), ...connectedCharacterVoiceUrls(incoming.characterIn)])];
   const characterInstructions = (incoming.characterIn || [])
     .flatMap(({ source }) => {
       const voiceUrl = activeCharacterVoice(source)?.localUrl;
-      const audioIndex = characterVoicesSupported && voiceUrl && !musicVideo ? audioUrls.indexOf(voiceUrl) + 1 : null;
-      return characterVideoPromptPieces(source, audioIndex);
+      const audioIndex = voiceUrl && !musicVideo ? audioUrls.indexOf(voiceUrl) + 1 : null;
+      return characterVideoPromptPieces(source, audioIndex, visualStyle);
     })
     .filter(Boolean);
-  const directVoiceInstructions = characterVoicesSupported && !musicVideo ? directCharacterVoiceReferencePrompts(incoming, audioUrls) : [];
-  return [prompt, ...characterInstructions, ...directVoiceInstructions, storyboardVideoReferencePromptPiece(incoming.referenceImageIn)].filter(Boolean).join("\n\n");
+  const directVoiceInstructions = !musicVideo ? directCharacterVoiceReferencePrompts(incoming, audioUrls) : [];
+  return [prompt, ...characterInstructions, ...directVoiceInstructions, storyboardVideoReferencePromptPiece(incoming.referenceImageIn, visualStyle)].filter(Boolean).join("\n\n");
 }
 
-function storyboardVideoReferencePromptPiece(items = []) {
+function storyboardVideoReferencePromptPiece(items = [], visualStyle = false) {
   const hasStoryboardReference = items.some(({ source, edge }) => (
     source?.type === "storyboard" && Boolean(storyboardOutputItem(source, edge)?.url)
   ));
+  if (hasStoryboardReference && visualStyle) return "Use the storyboard for shot progression, framing, blocking and continuity only. Render every shot in the visual guide's medium.";
   return hasStoryboardReference
     ? "Use the provided storyboard reference as a loose visual guide for shot progression, framing, blocking, and continuity. Do not copy it literally; prioritize the Director prompt and preserve natural live-action motion."
     : "";
@@ -15569,10 +15770,10 @@ function characterImagePromptPieces(source, namedCharacterReferences = false) {
   ].filter(Boolean);
 }
 
-function characterVideoPromptPieces(source, audioIndex) {
+function characterVideoPromptPieces(source, audioIndex, visualStyle = false) {
   if (!source.data.locked || !source.data.activated || !characterOutputReference(source.data)) return [];
   return [
-    "The connected character sheet defines the character's visual identity and selected wardrobe. Keep the character consistent throughout the shot.",
+    visualStyle ? "" : "The connected character sheet defines the character's visual identity and selected wardrobe. Keep the character consistent throughout the shot.",
     source.data.nonHumanCharacter === true ? `For @${characterTag(source)} only: ${nonHumanCharacterIdentityPrompt}` : "",
     characterGenerationPhysicalDetailsPrompt(source.data),
     characterTraitPrompt(source.data),
@@ -15868,6 +16069,7 @@ function normalizeGroups(groups = [], nodeMap = new Map()) {
         y: finiteNumber(group?.y, 120 + index * 30),
         width: Math.max(groupSizeFloor, finiteNumber(group?.width, groupSizeFloor)),
         height: Math.max(groupSizeFloor, finiteNumber(group?.height, groupSizeFloor)),
+        ...groupOptions(group, nodeIds),
         nodeIds
       };
     })
@@ -15928,7 +16130,7 @@ function normalizeCurrentNode(node) {
     editorTimeline: normalizeEditorTimeline(data.editorTimeline), editorNodeWidth: normalizeEditorNodeWidth(data.editorNodeWidth), resultType: "video" } };
   if (nextNode.type === "myNewt") {
     const title = data.title === "My Newt" || !data.title ? nodeTypeLabel(nextNode.type) : data.title;
-    return { ...nextNode, data: { ...myNewtDefaults, ...data, title } };
+    return { ...nextNode, data: { ...myNewtSavedDefaults, ...data, title } };
   }
 
   if (nextNode.type === "videoModel" && isWanFunControlModel(data.model)) {
@@ -16002,6 +16204,10 @@ function normalizeCurrentNode(node) {
         skillVideoModel: normalizeFilmDirectorVideoModel(data.skillVideoModel),
         skillResolution: normalizeFilmDirectorResolution(data.skillResolution),
         skillSeedanceDraft: data.skillSeedanceDraft === true,
+        skillDirectorVisualStyle: data.skillDirectorVisualStyle === true,
+        skillDirectorFreedom: ["literal", "expressive"].includes(data.skillDirectorFreedom) ? data.skillDirectorFreedom : "balanced",
+        skillDirectorContinue: data.skillDirectorContinue === true,
+        skillDirectorLockedEnding: data.skillDirectorLockedEnding || "",
         skillAspectRatio: normalizeFilmDirectorAspectRatio(data.skillAspectRatio),
         skillDirectorAudioMode: normalizeFilmDirectorAudioMode(data.skillDirectorAudioMode),
         skillApproach: normalizeFilmDirectorApproach(data.skillApproach),
@@ -17011,8 +17217,9 @@ function normalizeFrameItData(data = {}) {
     : frameItScene.figures[0]?.id || "";
   return {
     ...createDefaultNodeData("frameIt", data.title || "Frame It", 1),
-    frameItVideoModel: videoModelNames.seedance,
     ...data,
+    frameItVideoModel: data.frameItVideoModel == null ? videoModelNames.seedance
+      : videoModelOptions.includes(data.frameItVideoModel) ? data.frameItVideoModel : "",
     frameItScene,
     frameItSelectedFigureId: selectedFigureId,
     frameItSelectedJoint: data.frameItSelectedJoint || "upperBodyRot",
@@ -17130,7 +17337,8 @@ function normalizeStyleData(data = {}) {
 }
 
 function normalizeVideoModelData(data = {}) {
-  const model = videoModelOptions.includes(data.model) ? data.model : videoModelNames.seedance;
+  // Keep saved results, but require an explicit replacement before another paid run.
+  const model = data.model == null ? videoModelNames.seedance : videoModelOptions.includes(data.model) ? data.model : "";
   return {
     ...createDefaultNodeData("videoModel", data.title || "Video Model", 1),
     ...data,

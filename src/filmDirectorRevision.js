@@ -30,6 +30,10 @@ const filmDirectorRevisionSnapshotKeys = [
   "skillResolution",
   "skillSeedanceDraft",
   "skillAspectRatio",
+  "skillDirectorVisualStyle",
+  "skillDirectorFreedom",
+  "skillDirectorContinue",
+  "skillDirectorLockedEnding",
   "skillDirectorAudioMode",
   "skillApproach",
   "skillDirectorLockedApproach",
@@ -43,6 +47,7 @@ const filmDirectorRevisionSnapshotKeys = [
   "shotCount",
   "skillReferenceNotes",
   "styleDirection",
+  "skillDirectorDirectionSources",
   "motionDirection",
   "motionBrief",
   "sceneOverview",
@@ -56,6 +61,7 @@ const filmDirectorRevisionSnapshotKeys = [
   "skillDirectorLockedInputManifestInitialized",
   "resultText",
   "skillDirectorLocks",
+  "skillDirectorStaleStages",
   "skillDirectorCollapsed",
   "skillDirectorBuilt",
   "skillDirectorRebuildAfterStyle",
@@ -103,9 +109,9 @@ export function buildFilmDirectorRevisionPrompt({
     filmDirectorStyleDirectionDirective(approach),
     `The approach is ${normalizeFilmDirectorApproach(approach)}. Preserve it unless the user explicitly requests a different approach. approach must be one of ${filmDirectorApproachOptions.map((option) => option.value).join(", ")}. If explicitly changed, update dependent style, camera and CUT language to match the new approach, replacing the previous approach's conflicting guidance while preserving story and assets.`,
     `Alternative approach guidance, only when explicitly requested:\n${filmDirectorApproachOptions.filter((option) => option.value !== normalizeFilmDirectorApproach(approach)).map((option) => option.value === "cinematic" ? filmDirectorStyleDirectionDirective() : filmDirectorApproachDirective(option.value)).join("\n")}`,
-    "Music Video requires an available connected music file and an audio-reference-capable video model (Seedance 2.0, Seedance 2.5, MiniMax H3, HappyWan or HappyWan Prime). Montage may optionally use a connected music file with the same supported models. Never claim to hear a track from its name or invent lyrics. When Music Video is explicitly requested or Montage has an active connected track, set audioMode to full; the connected soundtrack supersedes Production Sound and Silent. For other approaches ignore connected music. Otherwise preserve the selected audio policy.",
+    "Music Video requires an available connected music file and an audio-reference-capable video model (Seedance 2.0, Seedance 2.5, HappyWan or HappyWan Prime). Montage may optionally use a connected music file with the same supported models. Never claim to hear a track from its name or invent lyrics. When Music Video is explicitly requested or Montage has an active connected track, set audioMode to full; the connected soundtrack supersedes Production Sound and Silent. For other approaches ignore connected music. Otherwise preserve the selected audio policy.",
     "Scene name, video model, duration, resolution, aspect ratio, and audio mode may change only when the user explicitly requests them. If duration changes, rebalance pacing and CUT count for the new duration.",
-    `videoModel must be one of ${filmDirectorVideoModelOptions.join(", ")}. Otherwise preserve the current video model.`,
+    `videoModel must be one of ${filmDirectorVideoModelOptions.join(", ")} or an empty string for Connected Model. Preserve the current setting unless explicitly changed. Seedance 2.0 supports 4-15 seconds, Seedance 2.5 supports 4-30, and HappyWan or HappyWan Prime support 2-45.`,
     `durationSeconds must be one of ${filmDirectorDurationPromptList()}. Otherwise preserve the current duration.`,
     "Only HappyWan and HappyWan Prime support the extended 2-45 second duration range. Other models retain the 4-30 second planning range. HappyWan resolutions are 480p, 720p and 1080p only; never request 4K for these models.",
     `resolution must be one of ${filmDirectorResolutionOptions.join(", ")}. Otherwise preserve the current resolution.`,
@@ -195,7 +201,11 @@ export function filmDirectorRevisionStatePatch(current = {}, result = {}) {
   const nextApproach = normalizeFilmDirectorApproach(result.approach, normalizeFilmDirectorApproach(current.skillApproach));
   const finalPrompt = revisionString(result, "text", current.resultText);
   const sceneOverview = revisionString(result, "sceneOverview", current.sceneOverview ?? current.text);
+  const styleDirection = revisionString(result, "styleDirection", current.styleDirection);
   const cameraDirection = revisionString(result, "motionDirection", current.motionDirection ?? current.motionBrief);
+  const sources = { ...current.skillDirectorDirectionSources };
+  if (styleDirection !== current.styleDirection) sources.style = "manual";
+  if (cameraDirection !== (current.motionDirection ?? current.motionBrief)) sources.motion = "manual";
 
   return {
     sceneName: revisionString(result, "sceneName", current.sceneName),
@@ -209,7 +219,8 @@ export function filmDirectorRevisionStatePatch(current = {}, result = {}) {
     skillDirectorLockedApproach: nextApproach,
     skillShotCount: nextShotCount,
     shotCount: nextShotCount,
-    styleDirection: revisionString(result, "styleDirection", current.styleDirection),
+    styleDirection,
+    skillDirectorDirectionSources: sources,
     motionDirection: cameraDirection,
     motionBrief: cameraDirection,
     sceneOverview,
@@ -217,7 +228,8 @@ export function filmDirectorRevisionStatePatch(current = {}, result = {}) {
     shotList: revisionString(result, "shotList", current.shotList),
     shotListNotes: revisionString(result, "shotListNotes", current.shotListNotes),
     resultText: finalPrompt,
-    skillDirectorLocks: { setup: true, style: true, motion: true, scene: true, shotList: true },
+    skillDirectorLocks: { ...current.skillDirectorLocks },
+    skillDirectorStaleStages: {},
     skillDirectorBuilt: Boolean(finalPrompt),
     skillPreviewOpen: Boolean(finalPrompt)
   };

@@ -38,32 +38,12 @@ test("image run estimates include quality, edit route, provider, and batch count
   }), null);
 });
 
-test("video run estimates include duration, audio, references, provider, and batch count", () => {
-  assert.equal(estimateVideoRunCost({
-    model: "Kling O3 Pro",
-    duration: "8 seconds",
-    generateAudio: true,
-    provider: "fal"
-  }), 1.12);
-  assert.equal(estimateVideoRunCost({
-    model: "Kling O3 Pro",
-    duration: "8 seconds",
-    generateAudio: false,
-    provider: "krea"
-  }), 1.8816);
-  assert.equal(estimateVideoRunCost({
-    model: "MiniMax H3",
-    duration: "10 seconds",
-    resolution: "768P",
-    provider: "fal",
-    batchCount: 2
-  }), 1.6);
-  assert.equal(estimateVideoRunCost({
-    model: "MiniMax H3",
-    duration: "10 seconds",
-    referenceImageCount: 7,
-    provider: "krea"
-  }), 1.449);
+test("video run estimates include duration and batch count and ignore unavailable models", () => {
+  const options = { model: "Seedance 2.5", duration: "5 seconds", resolution: "720p", provider: "fal" };
+  const single = estimateVideoRunCost(options);
+  assert.ok(single > 0);
+  assert.equal(estimateVideoRunCost({ ...options, batchCount: 2 }), single * 2);
+  assert.equal(estimateVideoRunCost({ ...options, model: "Unavailable model" }), null);
 });
 
 test("provider selection follows the enabled configured key priority", () => {

@@ -138,7 +138,7 @@ test("Explore canonicalizes harmless metadata and string palettes without changi
 
 function runnerFixture(patch = {}, options = {}) {
   let data = { ...exploreDefaults(), directionCount: 2, prompt: "Bottle", ...patch }, plans = 0, generations = [], planningRequests = [];
-  const run = () => runExploreGeneration({ node: { id: "explore-test", data, type: "explore" }, prompt: data.prompt, references: options.references || [], workflowContext: { projectId: "test" },
+  const run = (confirmNewBatch = false) => runExploreGeneration({ node: { id: "explore-test", data, type: "explore" }, prompt: data.prompt, references: options.references || [], workflowContext: { projectId: "test" }, confirmNewBatch,
     update: update => { data = { ...data, ...structuredClone(update) }; options.onUpdate?.(data); }, shouldStop: options.shouldStop,
     plan: async request => { plans++; planningRequests.push(request); return options.plan ? options.plan(request) : { directions: Array.from({ length: request.count }, (_, index) => direction(`Direction ${index + 1}`)) }; },
     generate: async args => { generations.push(args); if (options.generate) return options.generate(args, generations.length); return [item(`Image ${generations.length}`)]; }
@@ -262,9 +262,9 @@ test("random batches save actual looks per result, resume the same choices and r
 });
 
 test("new look requests require updated backend support before paid planning", async t => {
-  let supported = false, artDirection = false, posts = 0;
+  let supported = false, artDirection = false, characterDesign = false, posts = 0;
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    if (String(url).endsWith("/api/health")) return Response.json({ routes: { exploreLookVariation: supported, exploreArtDirection: artDirection } });
+    if (String(url).endsWith("/api/health")) return Response.json({ routes: { exploreLookVariation: supported, exploreArtDirection: artDirection, exploreCharacterDesign: characterDesign } });
     assert.equal(options.method, "POST"); posts++;
     return Response.json({ directions: [direction()] });
   });
@@ -276,6 +276,12 @@ test("new look requests require updated backend support before paid planning", a
   assert.equal(posts, 0, "a version 2 backend cannot silently drop the new contrast assignments");
   artDirection = true;
   await nodeApi.planExplore(request); assert.equal(posts, 1);
+  const casting = exploreRequest(input({ data: { creativeTask: "Character Design" } }));
+  await assert.rejects(nodeApi.planExplore(casting), /Character Design/);
+  assert.equal(posts, 1);
+  characterDesign = true;
+  await nodeApi.planExplore(casting);
+  assert.equal(posts, 2);
 });
 
 test("full exploration preserves old outputs and appends each image with its reusable direction", async () => {
@@ -290,6 +296,157 @@ test("full exploration preserves old outputs and appends each image with its reu
   assert.equal(fixture.generations[0].workflowContext.projectId, "test");
 });
 
+test("review holds a saved mixed plan, drops skipped images and renders approved prompts without replanning", async () => {
+  const fixture = runnerFixture({ reviewPrompts: true, directionCount: 4, exploreExtraModels: ["Nano Banana 3", "Seedream 5.5"],
+    resultItems: [item("Earlier")], styleFamily: "Random", gradePreset: "Random" },
+    { references: [{ role: "product", label: "Base", url: "/outputs/base.png" }] });
+  const result = await fixture.run();
+  assert.equal(result.status, "error", "downstream jobs wait for image approval");
+  assert.equal(fixture.data().status, "paused");
+  assert.equal(fixture.generations.length, 0);
+  assert.equal(fixture.data().exploreDirections.length, 0);
+  const saved = JSON.parse(JSON.stringify(fixture.data()));
+  assert.ok(saved.exploreQueue.every(entry => entry.status === "draft"));
+  saved.exploreQueue[0].editedPrompt = "Pearl finish on a pale linen surface.";
+  saved.exploreQueue[1].excluded = true;
+  saved.exploreQueue[1].editedPrompt = "";
+  const restored = clearStaleRunningState({ type: "explore", data: saved }).data;
+  fixture.patch(normalizeExploreData(restored));
+  await assert.rejects(fixture.run(), /Review or discard/);
+  fixture.patch({ exploreAction: "retry" });
+  await assert.rejects(fixture.run(), /Review or discard/);
+  fixture.patch({ exploreAction: "render", prompt: "Different subject", model: "OpenAI Image 2", resolution: "1K" });
+  assert.equal((await fixture.run()).status, "complete");
+  assert.equal(fixture.plans(), 1);
+  assert.deepEqual(fixture.generations.map(entry => entry.node.data.model), [saved.model, "Seedream 5.5", saved.model]);
+  assert.equal(fixture.data().exploreDirections.length, 3);
+  assert.equal(fixture.data().selectedResultIndex, 1);
+  assert.equal(fixture.data().resultItems[0].label, "Earlier");
+  const first = fixture.generations[0];
+  assert.equal(first.node.data.resolution, "2K");
+  assert.equal(first.imagePromptItems[0].url, "/outputs/base.png");
+  assert.match(first.prompt, /Pearl finish/);
+  assert.match(first.prompt, /CONTENT LOCK/);
+  assert.doesNotMatch(first.prompt, /Different subject|Asymmetric framing|Hard directional key|Exploration strategy|undefined/);
+  assert.match(fixture.generations[1].prompt, /Hard directional key/);
+  assert.equal(fixture.data().resultItems[1].prompt, first.prompt);
+  assert.equal(fixture.data().resultItems[1].exploreSettings.gradePreset, saved.exploreQueue[0].settings.gradePreset);
+  fixture.patch({ exploreAction: "render" });
+  await assert.rejects(fixture.run(), /waiting for review/);
+});
+
+test("invalid draft prompts stop the entire review, and failed approved images resume exactly once", async () => {
+  const fixture = runnerFixture({ reviewPrompts: true }, { generate: async (_, index) => {
+    if (index === 2) throw new Error("Rejected");
+    return [item("Result " + index)];
+  } });
+  await fixture.run();
+  const queue = fixture.data().exploreQueue;
+  const render = exploreQueue => { fixture.patch({ exploreAction: "render", exploreQueue }); return fixture.run(); };
+  await assert.rejects(render(queue.map(entry => ({ ...entry, excluded: true }))), /Include at least one/);
+  for (const editedPrompt of [" ", "x".repeat(5001)]) {
+    await assert.rejects(render([queue[0], { ...queue[1], editedPrompt }]), /5,000/);
+  }
+  assert.equal(fixture.generations.length, 0);
+  await render([queue[0], { ...queue[1], editedPrompt: "Final approved changes" }]);
+  assert.equal(fixture.data().status, "error");
+  fixture.patch({ exploreAction: "retry" });
+  await fixture.run();
+  assert.equal(fixture.generations.length, 3);
+  assert.equal(fixture.plans(), 1);
+  assert.equal(fixture.generations[2].prompt, fixture.generations[1].prompt);
+  assert.match(fixture.generations[2].prompt, /Final approved changes/);
+});
+
+test("revisions default to the selected prompt, preserve lineage and allow an explicit current brief", async () => {
+  for (const useCurrent of [false, true]) {
+    const fixture = runnerFixture({ prompt: "New brief", exploreDirections: [direction("Unrelated")], resultItems: [item("Original")],
+      exploreAction: "refine", exploreNote: "Keep everything but change the lettering", exploreParentIndexes: [0], exploreUseCurrentBrief: useCurrent });
+    await fixture.run();
+    assert.equal(fixture.planningRequests[0].prompt, useCurrent ? "New brief" : direction("Original").prompt);
+    assert.deepEqual(fixture.planningRequests[0].previousDirections, []);
+    assert.match(fixture.generations[0].prompt, /change the lettering/);
+    assert.match(fixture.generations[0].prompt, /Edit the selected direction image in place/);
+    const revised = fixture.data().resultItems[1];
+    assert.deepEqual(revised.direction.parentUrls, [item("Original").url]);
+    assert.equal(revised.exploreRevision.note, "Keep everything but change the lettering");
+    fixture.patch({ exploreAction: "combine", exploreParentIndexes: [1, 0], exploreNote: "Light from B" });
+    await fixture.run();
+    assert.deepEqual(fixture.planningRequests[1].parents.map(p => p.label), ["Direction A: Direction 1", "Direction B: Original"]);
+    assert.match(fixture.generations[1].prompt, /direction A as the base image/);
+  }
+});
+
+test("Edit Prompt makes one direct image request with no extra plan, even with review enabled", async () => {
+  const parent = { ...item(), exploreSettings: { model: "Nano Banana 3" } };
+  const fixture = runnerFixture({ prompt: "New subject", exploreExtraModels: ["Nano Banana 3"], exploreAction: "edit",
+    exploreParentIndexes: [0], exploreEditedPrompt: "Change the lighting to diffuse skylight.", resultItems: [parent], reviewPrompts: true });
+  await fixture.run();
+  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.generations.length, 1);
+  const output = fixture.generations[0];
+  assert.equal(output.imagePromptItems[0].url, parent.url);
+  assert.equal(output.node.data.model, "Nano Banana 3");
+  assert.match(output.prompt, /diffuse skylight/);
+  assert.doesNotMatch(output.prompt, /New subject|Hard directional key|undefined/);
+  assert.equal(fixture.data().resultItems[0].direction.prompt, parent.direction.prompt);
+  fixture.patch({ exploreAction: "refine", exploreParentIndexes: [1], exploreNote: "Soften the contrast" });
+  await fixture.run();
+  assert.equal(fixture.planningRequests[0].prompt, "Change the lighting to diffuse skylight.");
+  assert.equal(fixture.generations.length, 1);
+});
+
+test("mixed Explore splits one plan across models without multiplying the requested total", async () => {
+  const models = [exploreDefaults().model, "Nano Banana 3", "Seedream 5.5"];
+  for (const count of [9, 10, 25]) {
+    const fixture = runnerFixture({ directionCount: count, exploreExtraModels: models.slice(1) });
+    assert.equal((await fixture.run()).status, "complete");
+    assert.equal(fixture.plans(), 1);
+    assert.equal(fixture.planningRequests[0].count, count);
+    const expected = Array.from({ length: count }, (_, i) => models[i % models.length]);
+    assert.deepEqual(fixture.generations.map(args => args.node.data.model), expected);
+    const saved = normalizeExploreData(JSON.parse(JSON.stringify(fixture.data())));
+    assert.deepEqual(saved.exploreExtraModels, models.slice(1));
+    assert.deepEqual(saved.resultItems.map(item => item.exploreSettings.model), expected);
+    assert.deepEqual(saved.exploreQueue.map(item => item.settings.model), expected);
+  }
+  const short = runnerFixture({ directionCount: 2, exploreExtraModels: models.slice(1) });
+  await assert.rejects(short.run(), /at least 3 directions/);
+  assert.equal(short.plans(), 0);
+  assert.equal(short.generations.length, 0);
+});
+
+test("mixed Explore resumes only missing images with their original model and format", async () => {
+  const fixture = runnerFixture({ directionCount: 5, exploreExtraModels: ["Nano Banana 3", "Seedream 5.5"] }, {
+    generate: async (_, i) => {
+      if (i === 2 || i === 3) throw new Error("Rejected");
+      return [item(`Image ${i}`)];
+    }
+  });
+  assert.equal((await fixture.run()).status, "error");
+  fixture.patch({ exploreAction: "retry", model: "OpenAI Image 2", exploreExtraModels: [], resolution: "1K" });
+  assert.equal((await fixture.run()).status, "complete");
+  assert.equal(fixture.plans(), 1);
+  assert.deepEqual(fixture.generations.slice(5).map(({ node }) => [node.data.model, node.data.resolution]),
+    [["Nano Banana 3", "2K"], ["Seedream 5.5", "2K"]]);
+});
+
+test("mixed model choices migrate once, deduplicate and keep branches to one image", async () => {
+  const saved = normalizeExploreData({ exploreExtraModels: ["OpenAI Image 2.5 Flare", "Nano Banana 2.1", "Nano Banana 3", "Seedream 5.0", "unknown"] });
+  assert.deepEqual(saved.exploreExtraModels, ["Nano Banana 3", "Seedream 5.5"]);
+  const parent = { ...item(), exploreSettings: { model: "Nano Banana 3" } };
+  for (const action of ["more", "refine", "push", "combine"]) {
+    const fixture = runnerFixture({ ...saved, prompt: "Bottle", exploreAction: action, resultItems: [parent, item("Second")],
+      exploreNote: "Focus on texture", exploreParentIndexes: action === "combine" ? [0, 1] : [0] });
+    await fixture.run();
+    assert.equal(fixture.plans(), action === "more" ? 0 : 1);
+    assert.deepEqual(fixture.generations.map(args => args.node.data.model), ["Nano Banana 3"]);
+  }
+  const changed = runnerFixture({ exploreAction: "more", resultItems: [parent], exploreParentIndexes: [0], exploreExtraModels: ["Seedream 5.5"] });
+  await changed.run();
+  assert.equal(changed.generations[0].node.data.model, saved.model);
+});
+
 test("the default run plans and generates all nine images with Flare medium quality", async () => {
   const fixture = runnerFixture({ ...exploreDefaults(), prompt: "A perfume bottle" });
   assert.equal((await fixture.run()).status, "complete");
@@ -302,13 +459,225 @@ test("the default run plans and generates all nine images with Flare medium qual
   }
 });
 
-test("More Like This reuses direction planning and references the exact selected image", async () => {
+test("More Like This defaults to Moderate 50 with the selected image and no new plan", async () => {
   const fixture = runnerFixture({ resultItems: [item()], exploreAction: "more", exploreParentIndexes: [0], variations: 2 });
   await fixture.run();
   assert.equal(fixture.plans(), 0);
   assert.equal(fixture.generations.length, 1);
   assert.equal(fixture.generations[0].imagePromptItems[0].url, item().url);
   assert.match(fixture.generations[0].imagePromptItems[0].label, /direction/);
+  assert.match(fixture.generations[0].prompt, /Moderate variation:/);
+  assert.match(fixture.generations[0].prompt, /Variation strength: 50\/100/);
+});
+
+test("More Like This respects an explicit Off instead of applying Moderate", async () => {
+  const fixture = runnerFixture({ resultItems: [item()], exploreAction: "more", exploreParentIndexes: [0], exploreVariationStrength: 0 });
+  await fixture.run();
+  assert.match(fixture.generations[0].prompt, /Create a close variation/);
+  assert.doesNotMatch(fixture.generations[0].prompt, /Variation strength:/);
+});
+
+test("legacy Variation Strength queues retain their original cues and zero stays standard", async () => {
+  const fixture = runnerFixture({ resultItems: [item()], exploreAction: "more", exploreParentIndexes: [0], exploreVariationStrength: 25 });
+  await fixture.run();
+  const { request, direction } = fixture.data().exploreQueue[0];
+  const { variationBrief, ...legacy } = request;
+  const promptAt = variationStrength => exploreImagePrompt({ ...legacy, variationStrength }, direction);
+  assert.match(promptAt(0), /Create a close variation/);
+  assert.doesNotMatch(promptAt(0), /Variation strength:/);
+  assert.equal(promptAt(undefined), promptAt(25));
+  assert.equal(promptAt(125), promptAt(100));
+  for (const [strength, instruction] of [[5, /barely noticeable/], [25, /one small but perceptible change/],
+    [50, /clearly visible change/], [75, /one closely related detail/], [100, /up to two closely related details/]]) {
+    const prompt = promptAt(strength);
+    assert.ok(prompt.includes(`Variation strength: ${strength}/100`));
+    assert.ok(prompt.includes(request.slightVariation));
+    assert.match(prompt, instruction);
+  }
+});
+
+test("More Like This moves from detail to design edits without telling the model to recreate the source", async () => {
+  const parent = { ...item("The Attendant"), exploreBrief: "A full-body low-poly 3D character on gray." };
+  parent.direction.prompt = "A tall column with a curious forward lean and a straight fitted coat.";
+  const fixture = runnerFixture({ prompt: "Unrelated new brief", model: "Seedream 5.5", creativeTask: "Character Design",
+    resultItems: [parent], exploreParentIndexes: [0], exploreAction: "more" });
+  for (const [strength, scope] of [[10, /barely noticeable/], [50, /one prominent feature/], [75, /both changes pronounced/], [100, /thumbnail/]]) {
+    fixture.patch({ exploreAction: "more", exploreVariationStrength: strength });
+    await fixture.run();
+    const { prompt, imagePromptItems } = fixture.generations.at(-1);
+    const result = fixture.data().resultItems.at(-1);
+    assert.deepEqual(imagePromptItems.map(ref => ref.url), [parent.url]);
+    assert.equal(result.direction.prompt, parent.direction.prompt);
+    assert.ok(prompt.includes(parent.exploreBrief));
+    assert.ok(prompt.includes(result.exploreRevision.note));
+    assert.ok(prompt.indexOf(result.exploreRevision.note) < prompt.indexOf(parent.exploreBrief));
+    assert.match(prompt, scope);
+    assert.doesNotMatch(prompt, /Unrelated new brief|curious forward lean|Hard directional key|Execute this complete art direction|leave everything else unchanged/);
+    if (strength >= 40) {
+      assert.match(prompt, /alternate design of the same character/);
+      assert.match(result.exploreRevision.note, /outer|silhouette|costume/);
+      assert.equal(result.exploreRevision.note.split(". ").length, strength >= 65 ? 2 : 1);
+    }
+  }
+  const selected = fixture.data().resultItems.at(-1);
+  fixture.patch({ exploreAction: "more", exploreParentIndexes: [4] });
+  await fixture.run();
+  assert.ok(fixture.generations.at(-1).prompt.includes(parent.exploreBrief));
+  assert.equal(fixture.generations.at(-1).imagePromptItems[0].url, selected.url);
+  assert.equal(fixture.plans(), 0);
+});
+
+test("Bold rotates designs across single runs, queues distinct siblings and resumes the saved changes", async () => {
+  const parent = item();
+  let stop = false;
+  const fixture = runnerFixture({ resultItems: [parent], exploreParentIndexes: [0], creativeTask: "Character Design",
+    exploreVariationStrength: 100 }, { shouldStop: () => stop });
+  for (let i = 0; i < 5; i++) {
+    fixture.patch({ exploreAction: "more" });
+    await fixture.run();
+  }
+  assert.equal(new Set(fixture.data().resultItems.slice(1).map(result => result.exploreRevision.note.split(". ")[0])).size, 5);
+  stop = true;
+  fixture.patch({ exploreAction: "more", exploreMoreCount: 25 });
+  await fixture.run();
+  const saved = JSON.parse(JSON.stringify(fixture.data()));
+  const changes = saved.exploreQueue.map(entry => entry.request.slightVariation);
+  assert.equal(new Set(changes).size, 25);
+  stop = false;
+  fixture.patch({ ...saved, exploreAction: "retry", exploreVariationStrength: 5, creativeTask: "Product" });
+  await fixture.run();
+  assert.equal(fixture.generations.length, 30);
+  fixture.generations.slice(5).forEach(({ prompt }, index) => {
+    assert.match(prompt, /Variation strength: 100\/100/);
+    assert.ok(prompt.includes(changes[index]));
+  });
+  assert.equal(fixture.plans(), 0);
+});
+
+test("Bold with a Character reference changes pose and expression, never the character design", async () => {
+  const fixture = runnerFixture({ resultItems: [item()], exploreParentIndexes: [0], creativeTask: "Character Design",
+    exploreAction: "more", exploreVariationStrength: 100, exploreMoreCount: 5 },
+  { references: [{ role: "character", url: "/outputs/lead.png" }] });
+  await fixture.run();
+  for (const { prompt } of fixture.generations) {
+    assert.match(prompt, /reference 2/);
+    assert.match(prompt, /Keep the same subject, identity and wardrobe/);
+    assert.doesNotMatch(prompt, /alternate design|costume construction/);
+  }
+});
+
+test("Variation Strength preserves the chosen character and the same per-image changes across Resume", async () => {
+  let stop = false;
+  const parent = item();
+  const fixture = runnerFixture({ creativeTask: "Character Design", resultItems: [parent], exploreParentIndexes: [0],
+    exploreAction: "more", exploreMoreCount: 5, exploreVariationStrength: 25, reviewPrompts: true, styleFamily: "Claymation", gradePreset: "Warm" }, {
+    references: [{ role: "character", url: "/outputs/lead.png" }], shouldStop: () => stop,
+    generate: async (_, n) => { if (n === 1) stop = true; return [item(`Variation ${n}`)]; }
+  });
+  await fixture.run();
+  const saved = JSON.parse(JSON.stringify(fixture.data()));
+  const tweaks = saved.exploreQueue.map(entry => entry.request.slightVariation);
+  assert.equal(new Set(tweaks).size, 5);
+  assert.ok(tweaks.some(tweak => tweak.includes("expression")));
+  assert.ok(tweaks.some(tweak => tweak.includes("posture")));
+  stop = false;
+  fixture.patch({ ...saved, exploreAction: "retry", exploreVariationStrength: 90, creativeTask: "Product" });
+  assert.equal((await fixture.run()).status, "complete");
+  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.generations.length, 5);
+  fixture.data().resultItems.slice(1).forEach((result, index) => {
+    assert.equal(result.direction.prompt, parent.direction.prompt);
+    assert.deepEqual(result.direction.parentUrls, [parent.url]);
+    assert.equal(result.exploreRevision.note, tweaks[index]);
+    assert.ok(result.prompt.includes(tweaks[index]));
+    assert.match(result.prompt, /Slight variation: edit the selected image in place \(reference 2\)/);
+    assert.match(result.prompt, /Variation strength: 25\/100/);
+    assert.match(result.prompt, /Selected style family \(Claymation\)/);
+    assert.match(result.prompt, /Selected grade \(Warm\)/);
+    assert.doesNotMatch(result.prompt, /exploring bold camera perspectives|fresh execution|Create a close variation|Exploration strategy/);
+  });
+});
+
+test("maximum Variation Strength respects image locks, user-edited prompts and the full 25-image limit", async () => {
+  const parent = { ...item(), direction: { name: "Original", prompt: "Keep the logo intact.", userEdited: true } };
+  const fixture = runnerFixture({ creativeTask: "Character Design", resultItems: [parent], exploreParentIndexes: [0],
+    exploreAction: "more", exploreMoreCount: 25, exploreVariationStrength: 100 }, {
+    references: [{ role: "product", url: "/outputs/locked.png" }]
+  });
+  await fixture.run();
+  assert.equal(fixture.plans(), 0);
+  const tweaks = fixture.data().exploreQueue.map(entry => entry.request.slightVariation);
+  assert.equal(new Set(tweaks).size, 25);
+  for (const { prompt } of fixture.generations) {
+    assert.match(prompt, /Keep the logo intact/);
+    assert.match(prompt, /CONTENT LOCK/);
+    assert.match(prompt, /Variation strength: 100\/100/);
+    assert.match(prompt, /Required change from the image: (Relight|Use a luminous|Backlight|Concentrate the light|Reverse the dominant)/);
+    assert.doesNotMatch(prompt, /alternate design|head tilt|Shift the weight|Relax the posture|Adjust one fold|more curiosity/);
+  }
+});
+
+test("Variation Strength works on one image and does not carry into a different action", async () => {
+  const fixture = runnerFixture({ resultItems: [item()], exploreParentIndexes: [0], exploreAction: "more",
+    creativeTask: "Brand / Logo", exploreVariationStrength: 75 });
+  await fixture.run();
+  assert.equal(fixture.generations.length, 1);
+  assert.match(fixture.generations[0].prompt, /Strong variation:/);
+  fixture.patch({ exploreAction: "refine", exploreNote: "Increase contrast" });
+  await fixture.run();
+  assert.equal(fixture.plans(), 1);
+  assert.doesNotMatch(fixture.generations[1].prompt, /Variation strength:/);
+  assert.equal(fixture.data().resultItems.at(-1).exploreRevision.note, "Increase contrast");
+});
+
+test("More Like This renders siblings of one source and resumes only the remaining variations", async () => {
+  const parent = { ...item(), exploreSettings: { model: "Nano Banana 3", styleFamily: "Claymation", gradePreset: "Warm" } };
+  let stop = false;
+  const fixture = runnerFixture({ resultItems: [parent], exploreAction: "more", exploreParentIndexes: [0], exploreMoreCount: 4,
+    reviewPrompts: true, exploreExtraModels: ["Nano Banana 3"], styleFamily: "Random", gradePreset: "Random" }, {
+    shouldStop: () => stop,
+    generate: async (_, index) => { if (index === 2) stop = true; return [item(`Image ${index}`)]; }
+  });
+  await fixture.run();
+  assert.equal(fixture.data().status, "paused");
+  assert.deepEqual(fixture.data().exploreQueue.map(entry => entry.status), ["complete", "complete", "pending", "pending"]);
+  stop = false;
+  fixture.patch({ ...JSON.parse(JSON.stringify(fixture.data())), exploreAction: "retry", exploreMoreCount: 1, exploreExtraModels: [] });
+  assert.equal((await fixture.run()).status, "complete");
+  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.generations.length, 4);
+  assert.equal(new Set(fixture.generations.map(entry => entry.prompt)).size, 4);
+  assert.equal(fixture.data().exploreDirections.length, 1);
+  const [source, ...results] = fixture.data().resultItems;
+  assert.equal(source.url, parent.url);
+  assert.equal(new Set(results.map(result => result.exploreQueueId)).size, 4);
+  assert.deepEqual(results.map(result => result.label), [1, 2, 3, 4].map(n => `${parent.label} ${n}`));
+  for (const result of results) {
+    assert.deepEqual(result.direction.parentUrls, [parent.url]);
+    assert.equal(result.exploreSettings.model, parent.exploreSettings.model);
+    assert.equal(result.exploreSettings.styleFamily, parent.exploreSettings.styleFamily);
+    assert.equal(result.exploreSettings.gradePreset, parent.exploreSettings.gradePreset);
+  }
+  for (const generation of fixture.generations) assert.deepEqual(generation.imagePromptItems.map(ref => ref.url), [parent.url]);
+});
+
+test("More Like This validates the generation count before submitting and never multiplies other actions", async () => {
+  const settings = { resultItems: [item()], exploreParentIndexes: [0], exploreAction: "more" };
+  for (const exploreMoreCount of [0, 26, 2.5, "5"]) {
+    const invalid = runnerFixture({ ...settings, exploreMoreCount });
+    await assert.rejects(invalid.run, /between 1 and 25/);
+    assert.equal(invalid.generations.length, 0);
+    assert.equal(invalid.plans(), 0);
+  }
+  const max = runnerFixture({ ...settings, exploreMoreCount: 25 });
+  await max.run();
+  assert.equal(max.generations.length, 25);
+  const edit = runnerFixture({ ...settings, exploreAction: "edit", exploreEditedPrompt: "Keep the lighting", exploreMoreCount: 4 });
+  await edit.run();
+  assert.equal(edit.generations.length, 1);
+  const fresh = runnerFixture({ directionCount: 2, exploreMoreCount: 4 });
+  await fresh.run();
+  assert.equal(fresh.generations.length, 2);
 });
 
 test("Grade survives persistence and reaches planning and image prompts without replacing reference guidance", async () => {
@@ -409,6 +778,55 @@ test("uncertain and recovered requests cannot be resumed automatically", async (
   const restored = clearStaleRunningState({ type: "explore", data: { status: "running", exploreQueue: [{ status: "running" }, { status: "pending" }] } });
   assert.equal(restored.data.exploreQueue[0].status, "uncertain");
   assert.equal(restored.data.exploreQueue[1].status, "pending");
+});
+
+test("an interrupted More Like This batch can explicitly generate only unsent images, never the uncertain one", async () => {
+  const fixture = runnerFixture({ model: "Nano Banana 3", resultItems: [item()], exploreAction: "more", exploreParentIndexes: [0], exploreMoreCount: 2 }, {
+    generate: async (_, attempt) => {
+      if (attempt === 1) throw new Error("Run 1: Nano Banana 3 submission could not be confirmed. Check Fal history before rerunning. fetch failed");
+      return [item("Saved second")];
+    }
+  });
+  await fixture.run();
+  const saved = JSON.parse(JSON.stringify(fixture.data()));
+  assert.deepEqual(saved.exploreQueue.map(entry => entry.status), ["uncertain", "pending"]);
+  assert.match(saved.error, /1 image remains unsubmitted/);
+  fixture.patch({ ...saved, exploreAction: "retry" });
+  await assert.rejects(fixture.run(), /interrupted/);
+  fixture.patch({ exploreAction: "explore" });
+  await assert.rejects(fixture.run(), /interrupted/);
+  fixture.patch({ exploreAction: "unsent", model: "Seedream 5.5", exploreMoreCount: 20 });
+  assert.equal((await fixture.run()).status, "error", "the original request is still unresolved");
+  assert.deepEqual(fixture.data().exploreQueue.map(entry => entry.status), ["uncertain", "complete"]);
+  assert.deepEqual(fixture.data().exploreQueue[0], saved.exploreQueue[0]);
+  assert.deepEqual(fixture.generations.map(entry => entry.index), [0, 1]);
+  assert.equal(fixture.generations[1].node.data.model, "Nano Banana 3");
+  assert.equal(fixture.generations[1].imagePromptItems[0].url, item().url);
+  assert.equal(fixture.data().resultItems.at(-1).exploreQueueId, saved.exploreQueue[1].id);
+  fixture.patch({ exploreAction: "unsent" });
+  await assert.rejects(fixture.run(), /No unfinished/);
+  assert.equal(fixture.generations.length, 2);
+  assert.equal(fixture.plans(), 0);
+  fixture.patch({ exploreAction: "explore", directionCount: 1 });
+  assert.equal((await fixture.run(true)).status, "complete");
+  assert.equal(fixture.plans(), 1);
+});
+
+test("unsent-only skips failed and completed entries and never runs an active request", async () => {
+  const fixture = runnerFixture({ directionCount: 4 }, { generate: async (_, index) => {
+    if (index === 2) throw new Error("Provider rejected image");
+    if (index === 3) throw new Error("fetch failed");
+    return [item(`Image ${index}`)];
+  } });
+  await fixture.run();
+  const queue = fixture.data().exploreQueue;
+  assert.deepEqual(queue.map(entry => entry.status), ["complete", "failed", "uncertain", "pending"]);
+  fixture.patch({ exploreAction: "unsent", exploreQueue: [...queue, { status: "running" }] });
+  await assert.rejects(fixture.run(), /interrupted/);
+  fixture.patch({ exploreQueue: queue });
+  await fixture.run();
+  assert.deepEqual(fixture.data().exploreQueue.map(entry => entry.status), ["complete", "failed", "uncertain", "complete"]);
+  assert.deepEqual(fixture.generations.map(entry => entry.index), [0, 1, 2, 3]);
 });
 
 test("Explore chimes once after the full batch, not incremental results or a paused run", () => {

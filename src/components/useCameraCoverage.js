@@ -1,7 +1,7 @@
 import React from "react";
-import { cameraCoverageApi, nodeApi } from "../api/newtApi.js";
+import { cameraCoverageApi } from "../api/newtApi.js";
 import { runImageModelGeneration } from "../nodeRunners/mediaModels.js";
-import { appendWorkflowContextFormFields, workflowContextPayload } from "../workflowContext.js";
+import { workflowContextPayload } from "../workflowContext.js";
 import { normalizeCameraCoverageData, coverageOutputPatch, coverageRequestedCamera, applyCoverageVersion, coverageShotItem, cameraCoverageRefinePrompt, coverageRefineRatio, coverageJobState,
   coverageLensSettings, coverageLensSource, coverageLensPrompt, coverageLensFramings, coverageLensLabel, isCoverageImageJob } from "../cameraCoverage.js";
 
@@ -74,19 +74,16 @@ export function useCameraCoverage({ node, onUpdate, workflowContext, refineOptio
     try { return await action(); } catch (e) { update({ error: e.message }); }
     finally { operations.current.delete(name); if (mounted.current) setWorking(w => ({ ...w, [name]: false })); }
   };
-  const start = async (kind, sourceUrl, shotId) => {
+  const upscale = async (sourceUrl, shotId) => {
     const state = latest.current, current = state.data;
-    if (!mounted.current || (kind === "pass" ? current.coverageJob : current.coverageShotJobs.some(j => j.shotId === shotId))) return;
+    if (!mounted.current || current.coverageShotJobs.some(j => j.shotId === shotId)) return;
     const shot = current.coverageShots.find(s => s.id === shotId);
-    if (kind === "upscale" && !shot) return;
-    const link = { id: crypto.randomUUID(), kind, shotId, sourceVersionId: shot?.versionId, factor: current.upscaleFactor, status: "submitting" };
+    if (!shot) return;
+    const link = { id: crypto.randomUUID(), kind: "upscale", shotId, sourceVersionId: shot.versionId, factor: current.upscaleFactor, status: "submitting" };
     // Persist an independent intent before the paid POST. Edits now apply only to the next request.
     update(jobPatch(link, link));
     try {
-      const reply = await api.start({ requestId: link.id, kind, sourceUrl, upscaleFactor: current.upscaleFactor,
-        poses: current.coveragePoses, pathMode: current.coveragePathMode, duration: current.coverageDuration, resolution: current.coverageResolution,
-        protectFraming: current.coverageProtectFraming, framingRoom: current.coverageFramingRoom,
-        label: `${current.coveragePreset} ${current.coveragePasses.length + 1}`, ...context(state) });
+      const reply = await api.start({ requestId: link.id, kind: link.kind, sourceUrl, upscaleFactor: link.factor, ...context(state) });
       accept(reply, link);
     } catch (e) {
       if (findJob(link.id)) update(jobPatch(link, { ...link, status: e.status && e.status < 500 ? "failed" : "uncertain", error: e.message }));
@@ -114,15 +111,6 @@ export function useCameraCoverage({ node, onUpdate, workflowContext, refineOptio
       await runRefinement(saved.shot, coverageRefineRatio(saved.shot, saved.settings.refineOptions.ratios), saved.settings);
     }
   };
-  const upload = file => perform("upload", async () => {
-    const settings = latest.current, initialSelection = selection(settings.data);
-    if (!file?.type?.startsWith("image/") || file.size > 32 * 1024 * 1024) throw new Error("Choose a still image no larger than 32 MB.");
-    const form = new FormData(); form.append("asset", file); appendWorkflowContextFormFields(form, settings.workflowContext);
-    const result = await nodeApi.uploadAsset(form);
-    if (!result.response.ok || !result.data.asset?.localUrl) throw new Error(result.data.error || "Upload failed.");
-    update({ masterImage: { url: result.data.asset.localUrl, label: file.name },
-      ...(selection(latest.current.data) === initialSelection ? { coverageView: "master" } : {}) });
-  });
   const runImageEdit = async (shot, aspectRatio, kind, state = latest.current) => {
     const current = latest.current.data;
     const currentShot = current.coverageShots.find(s => s.id === shot.id);
@@ -161,5 +149,5 @@ export function useCameraCoverage({ node, onUpdate, workflowContext, refineOptio
     const link = findJob(id);
     if (link && (!isCoverageImageJob(link) || ["failed", "interrupted"].includes(link.status))) update(jobPatch(link, null));
   };
-  return { data, update, working, start, check, capture, upload, refineShot: runRefinement, changeLens, release };
+  return { data, update, working, upscale, check, capture, refineShot: runRefinement, changeLens, release };
 }

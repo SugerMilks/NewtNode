@@ -1,0 +1,5 @@
+.comparison-divider { position: absolute; top: 0; bottom: 0; width: calc(32px * var(--comparison-scale, 1)); transform: translateX(-50%); cursor: ew-resize; touch-action: none; user-select: none; }
+.comparison-divider::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; transform: translateX(-50%); width: calc(2px * var(--comparison-scale, 1)); background: #fff; box-shadow: 0 0 3px #000; pointer-events: none; }
+.comparison-handle { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(var(--comparison-scale, 1)); display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid #eee; border-radius: 50%; background: #202020; color: #fff; pointer-events: none; }
+.comparison-divider:focus-visible { outline: none; }
+.comparison-divider:focus-visible .comparison-handle { outline: 2px solid #e6cf35; outline-offset: 2px; }

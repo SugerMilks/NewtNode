@@ -86,9 +86,14 @@ test("multipart voice route respects enabled keys, validates uploads and records
   form.append("projectId", "project-test"); form.append("nodeId", "newt-test");
   assert.deepEqual(await (await fetch(url, { method: "POST", body: form })).json(), { text: "A camera move." });
   assert.equal(usage[0].projectId, "project-test"); assert.equal(usage[0].nodeId, "newt-test");
+  assert.equal(usage[0].nodeTitle, "Newt");
+  form.append("source", "chat"); form.append("projectName", "Voice QA"); form.set("nodeId", "chat-test");
+  assert.equal((await fetch(url, { method: "POST", body: form })).status, 200);
+  assert.deepEqual(usage[1], { durationSeconds: 10, amountUsd: 0.001, nodeTitle: "Chat Model",
+    projectId: "project-test", projectName: "Voice QA", nodeId: "chat-test" });
   const invalid = new FormData(); invalid.append("audio", new Blob(["not audio"], { type: "text/plain" }), "bad.txt");
   assert.equal((await fetch(url, { method: "POST", body: invalid })).status, 400);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });
 
 test("voice API sends one request only and propagates cancellation without paid fallback", async (t) => {

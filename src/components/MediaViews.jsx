@@ -1,9 +1,11 @@
 import React from "react";
-import { applyCurveToImageData, applyImageAdjustmentsToCanvas, clampCurveNumber, curveLookup, defaultCurvePoints, defaultToneAdjustments, maxCurvePoints, normalizedToneAdjustments, sortedCurvePoints } from "../imageAdjustments.js";
-import { Box, Check, ChevronLeft, ChevronRight, Crop, Download, FileAudio, FileImage, Film, FlipHorizontal, FlipVertical, ImagePlus, PanelRightClose, Pencil, Plus, RotateCw, Sun, Type, Video, X } from "lucide-react";
+import { applyCurveToImageData, applyImageAdjustmentsToCanvas, clampCurveNumber, defaultCurvePoints, defaultToneAdjustments, normalizedToneAdjustments, sortedCurvePoints } from "../imageAdjustments.js";
+import { ToneCurveGraph } from "./ToneCurveGraph.jsx";
+import { ArrowLeftRight, Box, Check, ChevronLeft, ChevronRight, Crop, Download, FileAudio, FileImage, Film, FlipHorizontal, FlipVertical, ImagePlus, PanelRightClose, Pencil, Plus, RotateCw, Sun, Type, Video, X } from "lucide-react";
 import { capitalizeMediaType, displayMediaUrl, finishOutputItemDragData, fullResolutionImageProps, outputDragMime as defaultOutputDragMime, previewImageUrl, setOutputItemDragData } from "../mediaAssets.js";
-import { clampCropRect, containedMediaSize, moveCropRect, resizeCropRect } from "../mediaPreviewLayout.js";
+import { clampCropRect, containedMediaSize, moveCropRect, previewComparison, resizeCropRect } from "../mediaPreviewLayout.js";
 import { normalizedResultItems, resultDownloadFileName } from "../mediaResults.js";
+import { ComparisonDivider, useComparisonWipe } from "./ComparisonDivider.jsx";
 import { OutputDrawerResizeHandle } from "./OutputDrawerResizeHandle.jsx";
 import { useImagePreviewViewport } from "./useImagePreviewViewport.js";
 
@@ -82,6 +84,57 @@ export function MediaPreview({ node, onPreviewOpen }) {
   );
 }
 
+export function PreviewCompare({ active, sources, layoutItems, currentItem, children }) {
+  const [pair, setPair] = React.useState([]);
+  const wipe = useComparisonWipe();
+  const comparison = React.useMemo(() => active ? previewComparison(sources, layoutItems, currentItem, pair) : null,
+    [active, sources, layoutItems, currentItem, pair]);
+  if (!comparison) return null;
+
+  const { choices, left, right } = comparison;
+  const swap = () => setPair([right.url, left.url]);
+  function picker(side, image, other) {
+    return (
+      <select className="connected-field" aria-label={`${side} image`} value={image.url} title={image.fileName || image.label}
+        onChange={event => {
+          const url = event.target.value;
+          if (url === other.url) swap();
+          else setPair(side === "Left" ? [url, other.url] : [other.url, url]);
+        }}>
+        {choices.map(item => <option key={item.url} value={item.url}>{item.label}</option>)}
+      </select>
+    );
+  }
+
+  if (!left || !right) return (
+    <>
+      <div className="node-row"><span className="node-row-label">{children}Source</span>
+        <span>{choices.length === 1 ? "1 image" : "No images"}</span>
+      </div>
+      <div className="preview-stage"><span>Two images needed to compare</span></div>
+    </>
+  );
+
+  return (
+    <>
+      <div className="preview-compare-controls" onPointerDown={event => event.stopPropagation()}>
+        {children}
+        {picker("Left", left, right)}
+        <button type="button" aria-label="Swap images" title="Swap images" onClick={swap}><ArrowLeftRight size={15} /></button>
+        {picker("Right", right, left)}
+      </div>
+      <div className="preview-compare-stage">
+        {[left, right].map((item, index) => (
+          <img key={item.url} {...fullResolutionImageProps(item)} src={item.url} alt={item.label} draggable={false}
+            onError={useNewtNodeImageFallback}
+            style={{ clipPath: index === 0 ? `inset(0 ${100 - wipe.split}% 0 0)` : `inset(0 0 0 ${wipe.split}%)` }} />
+        ))}
+        <ComparisonDivider wipe={wipe} label="Preview comparison divider" leftLabel="left image" rightLabel="right image" />
+      </div>
+    </>
+  );
+}
+
 export function UploadIcon({ type }) {
   if (type === "image") return <FileImage size={22} />;
   if (type === "video") return <Video size={22} />;
@@ -89,7 +142,7 @@ export function UploadIcon({ type }) {
   return <Plus size={22} />;
 }
 
-export const ProjectOutputDrawer = React.memo(function ProjectOutputDrawer({ items, width, onResize, onClose, onPreviewOpen, scope, onScopeChange, outputDragMime = defaultOutputDragMime }) {
+export const ProjectOutputDrawer = React.memo(function ProjectOutputDrawer({ items, width, onResize, onClose, onPreviewOpen, onItemMenu, scope, onScopeChange, outputDragMime = defaultOutputDragMime }) {
   const listId = React.useId();
   const startDrag = React.useCallback((event, item) => {
     setOutputItemDragData(event.dataTransfer, item, outputDragMime);
@@ -115,6 +168,7 @@ export const ProjectOutputDrawer = React.memo(function ProjectOutputDrawer({ ite
             <ProjectOutputThumb
               key={item.id}
               item={item}
+              onItemMenu={onItemMenu}
               onDragStart={startDrag}
               onDragEnd={(item, event) => finishOutputItemDragData(item, event)}
               onPreviewOpen={onPreviewOpen}
@@ -130,7 +184,7 @@ export const ProjectOutputDrawer = React.memo(function ProjectOutputDrawer({ ite
   );
 });
 
-const ProjectOutputThumb = React.memo(function ProjectOutputThumb({ item, onDragStart, onDragEnd, onPreviewOpen }) {
+const ProjectOutputThumb = React.memo(function ProjectOutputThumb({ item, onDragStart, onDragEnd, onPreviewOpen, onItemMenu }) {
   const thumbRef = React.useRef(null);
   const mediaSrc = useLazyRailMediaSrc(thumbRef, item.type === "image" ? previewImageUrl(item) : item.thumbnailUrl || item.url);
   const KindIcon = item.type === "video" ? Film : item.type === "audio" ? FileAudio : item.type === "model3d" ? Box : FileImage;
@@ -138,6 +192,7 @@ const ProjectOutputThumb = React.memo(function ProjectOutputThumb({ item, onDrag
   return (
     <div
       ref={thumbRef}
+      onContextMenu={event => onItemMenu?.(event, item)}
       className={`project-output-thumb ${item.type}`}
       draggable
       onDragStart={(event) => onDragStart(event, item)}
@@ -274,7 +329,6 @@ export function OutputPreviewLightbox({ item, onClose, onApplyImageEdit, onResto
   const lightboxStageRef = React.useRef(null);
   const cropDragRef = React.useRef(null);
   const textDragRef = React.useRef(null);
-  const curveGraphRef = React.useRef(null);
   const curveDragRef = React.useRef(null);
   const curvePreviewUrlRef = React.useRef("");
   const tonePreviewUrlRef = React.useRef("");
@@ -433,14 +487,6 @@ export function OutputPreviewLightbox({ item, onClose, onApplyImageEdit, onResto
     return restored;
   }
 
-  function sameCurvePoints(a, b) {
-    const left = normalizedCurvePoints(a);
-    const right = normalizedCurvePoints(b);
-    return left.length === right.length && left.every((point, index) => (
-      Math.abs(point.x - right[index].x) < 0.01 && Math.abs(point.y - right[index].y) < 0.01
-    ));
-  }
-
   function previewEditorKeyTargetIsTyping(target) {
     return Boolean(target?.closest?.("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='slider']"));
   }
@@ -473,6 +519,12 @@ export function OutputPreviewLightbox({ item, onClose, onApplyImageEdit, onResto
     function handleKeyDown(event) {
       const commandKey = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
+      if (curveDragRef.current && (key === "escape" || key === "enter" || (commandKey && (key === "z" || key === "y")))) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (key !== "enter") curveDragRef.current.cancel();
+        return;
+      }
       if (event.key === "Escape") {
         if (imageViewport.cancelPan()) { event.preventDefault(); event.stopImmediatePropagation(); return; }
         // Do not let this Escape cancel the native conversation restored by onClose.
@@ -671,116 +723,12 @@ export function OutputPreviewLightbox({ item, onClose, onApplyImageEdit, onResto
     }
   }
 
-  function curvePointFromEvent(event) {
-    const bounds = curveGraphRef.current?.getBoundingClientRect();
-    if (!bounds?.width || !bounds?.height) return null;
-    return {
-      x: Math.min(100, Math.max(0, ((event.clientX - bounds.left) / bounds.width) * 100)),
-      y: Math.min(100, Math.max(0, ((event.clientY - bounds.top) / bounds.height) * 100))
-    };
-  }
-
   function normalizedCurvePoints(points = curvePoints) {
     return sortedCurvePoints(points);
   }
 
-  function curvePathForPoints(points = curvePoints) {
-    const lookup = curveLookup(points);
-    const samples = 64;
-    return Array.from({ length: samples + 1 }, (_, index) => {
-      const input = Math.round((index / samples) * 255);
-      const x = (input / 255) * 100;
-      const y = 100 - (lookup[input] / 255) * 100;
-      return `${index === 0 ? "M" : "L"} ${x.toFixed(2)} ${y.toFixed(2)}`;
-    }).join(" ");
-  }
-
-  function visibleCurveControlPoints(points = curvePoints) {
-    const normalized = normalizedCurvePoints(points);
-    return normalized
-      .map((point, index) => ({ point, index }))
-      .filter(({ index }) => index > 0 && index < normalized.length - 1);
-  }
-
-  function startCurvePointDrag(event, index) {
-    event.preventDefault();
-    event.stopPropagation();
-    curveDragRef.current = { index, pointerId: event.pointerId };
-    pushEditUndoSnapshot();
-    curveGraphRef.current?.setPointerCapture?.(event.pointerId);
-  }
-
-  function handleCurvePointMove(event) {
-    const drag = curveDragRef.current;
-    if (!drag) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const point = curvePointFromEvent(event);
-    if (!point) return;
-    setCurvePoints((current) => {
-      const next = normalizedCurvePoints(current);
-      const previous = next[drag.index - 1];
-      const following = next[drag.index + 1];
-      const isFirst = drag.index === 0;
-      const isLast = drag.index === next.length - 1;
-      next[drag.index] = {
-        x: isFirst ? 0 : isLast ? 100 : Math.min((following?.x || 100) - 1, Math.max((previous?.x || 0) + 1, point.x)),
-        y: point.y
-      };
-      return normalizedCurvePoints(next);
-    });
-  }
-
-  function stopCurvePointDrag(event) {
-    const drag = curveDragRef.current;
-    if (!drag) return;
-    event.preventDefault();
-    event.stopPropagation();
-    curveDragRef.current = null;
-    if (curveGraphRef.current?.hasPointerCapture?.(drag.pointerId)) {
-      curveGraphRef.current.releasePointerCapture(drag.pointerId);
-    }
-  }
-
-  function addCurvePoint(event) {
-    if (curveDragRef.current) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const point = curvePointFromEvent(event);
-    if (!point) return;
-    const before = currentEditSnapshot();
-    setCurvePoints((current) => {
-      const next = normalizedCurvePoints(current);
-      const nearExisting = next.some((existing) => Math.abs(existing.x - point.x) < 4 && Math.abs(existing.y - point.y) < 4);
-      if (nearExisting || next.length >= maxCurvePoints) return next;
-      const nextPoints = normalizedCurvePoints([...next, point]);
-      if (!sameCurvePoints(next, nextPoints)) {
-        const dragIndex = nextPoints.findIndex((nextPoint) => Math.abs(nextPoint.x - point.x) < 0.01 && Math.abs(nextPoint.y - point.y) < 0.01);
-        pushEditUndoSnapshot(before);
-        if (dragIndex > 0 && dragIndex < nextPoints.length - 1) {
-          curveDragRef.current = { index: dragIndex, pointerId: event.pointerId };
-          curveGraphRef.current?.setPointerCapture?.(event.pointerId);
-        }
-      }
-      return nextPoints;
-    });
-  }
-
-  function removeCurvePoint(event, index) {
-    event.preventDefault();
-    event.stopPropagation();
-    const before = currentEditSnapshot();
-    setCurvePoints((current) => {
-      const next = normalizedCurvePoints(current);
-      if (index <= 0 || index >= next.length - 1) return next;
-      const nextPoints = normalizedCurvePoints(next.filter((_, pointIndex) => pointIndex !== index));
-      if (!sameCurvePoints(next, nextPoints)) pushEditUndoSnapshot(before);
-      return nextPoints;
-    });
-  }
-
   function resetCurves() {
-    if (!sameCurvePoints(curvePoints, defaultCurvePoints)) pushEditUndoSnapshot();
+    if (JSON.stringify(curvePoints) !== JSON.stringify(defaultCurvePoints)) pushEditUndoSnapshot();
     setCurvePoints(defaultCurvePoints);
   }
 
@@ -1042,44 +990,13 @@ export function OutputPreviewLightbox({ item, onClose, onApplyImageEdit, onResto
                 <span>Channel: RGB</span>
                 <button type="button" onClick={resetCurves} disabled={editBusy}>Reset</button>
               </div>
-              <svg
-                ref={curveGraphRef}
-                className="output-curves-graph"
-                viewBox="-3 -3 106 106"
-                preserveAspectRatio="none"
-                onPointerDown={addCurvePoint}
-                onPointerMove={handleCurvePointMove}
-                onPointerUp={stopCurvePointDrag}
-                onPointerCancel={stopCurvePointDrag}
-                role="img"
-                aria-label="RGB curve editor"
-              >
-                <defs>
-                  <linearGradient id="newtnodeCurvesGradient" x1="0" x2="0" y1="0" y2="1">
-                    <stop offset="0" stopColor="rgba(255,255,255,0.22)" />
-                    <stop offset="1" stopColor="rgba(255,255,255,0.02)" />
-                  </linearGradient>
-                </defs>
-                <rect x="0" y="0" width="100" height="100" />
-                {[25, 50, 75].map((position) => (
-                  <React.Fragment key={position}>
-                    <line x1={position} y1="0" x2={position} y2="100" />
-                    <line x1="0" y1={position} x2="100" y2={position} />
-                  </React.Fragment>
-                ))}
-                <path className="curves-reference-line" d="M 0 100 L 100 0" />
-                <path className="curves-active-line" d={curvePathForPoints(curvePoints)} />
-                {visibleCurveControlPoints(curvePoints).map(({ point, index }) => (
-                  <circle
-                    key={`curve-point-${index}`}
-                    cx={point.x}
-                    cy={point.y}
-                    r="2.3"
-                    onPointerDown={(event) => startCurvePointDrag(event, index)}
-                    onDoubleClick={(event) => removeCurvePoint(event, index)}
-                  />
-                ))}
-              </svg>
+              <ToneCurveGraph
+                points={curvePoints}
+                disabled={editBusy}
+                dragRef={curveDragRef}
+                onChange={setCurvePoints}
+                onCommit={previous => pushEditUndoSnapshot({ ...currentEditSnapshot(), curvePoints: previous })}
+              />
             </div>
             <div className="output-tone-panel">
               {["brightness", "contrast", "saturation"].map((key) => {
@@ -1296,6 +1213,7 @@ export function ResultPane({ label, resultUrl, resultItems = [], selectedIndex =
         <div className="result-carousel" onPointerDown={(event) => event.stopPropagation()}>
           <div
             className="result-item"
+            data-result-url={activeItem.url}
             draggable
             onDragStart={startResultDrag}
             onDragEnd={(event) => finishOutputItemDragData(activeItem, event)}

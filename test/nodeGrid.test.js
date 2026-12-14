@@ -132,7 +132,9 @@ test("canvas grid UI has pressed state, a multi-selection command, one undo snap
   const editor = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
   const arrange = editor.slice(editor.indexOf("function arrangeSelectedNodes()"), editor.indexOf("function updateGroup("));
   assert.equal((arrange.match(/pushUndoSnapshot\(\)/g) || []).length, 1);
-  assert.equal((editor.match(/snapToGrid && !event.altKey/g) || []).length, 2);
+  // Group and node moves now use the same delta calculation and Alt bypass.
+  assert.match(editor, /function startGroupDrag[\s\S]*?type: "nodes",\s+groupMove: true/);
+  assert.match(editor, /if \(dragState\?\.type === "nodes"\)[\s\S]*?canvasDragDelta\([\s\S]*?snapToGrid && !event.altKey/);
   assert.match(editor, /onArrange=\{arrangeSelectedNodes\}/);
   assert.match(editor, /function handleCanvasWheel\(event\) \{\s+if \(event.target.closest\("\.selection-action-bar"\)\)/);
 });

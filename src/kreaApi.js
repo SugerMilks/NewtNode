@@ -1,5 +1,4 @@
 import { applyPricingQuote } from "./pricingCatalog.js";
-import { kling4ModelName, kling4KreaEndpoint } from "./kling4.js";
 import { happyWanEndpoint, happyWanModels } from "./happyWan.js";
 import { isNanoBanana3Model, nanoBanana3ModelName, nanoBanana3KreaEndpoint, buildNanoBanana3Input, nanoBanana3Cost, nanoBanana3ResolutionOptions, nanoBanana3Ratios } from "./nanoBanana3.js";
 import { isOpenAiImage26Model, normalizeOpenAiImage26Quality, normalizeOpenAiImage26Background, openAiImage26Variant, validateOpenAiImage26KreaRequest } from "./openAiImage26.js";
@@ -16,12 +15,8 @@ export const kreaEndpoints = Object.freeze({
   }),
   video: Object.freeze({
     ...Object.fromEntries(happyWanModels.map(model => [model, happyWanEndpoint(model, "krea")])),
-    [kling4ModelName]: kling4KreaEndpoint,
     "Seedance 2.0": "/generate/video/bytedance/seedance-2",
     "Seedance 2.5": "/generate/video/bytedance/seedance-2-5",
-    "MiniMax H3": "/generate/video/minimax/hailuo-3",
-    "Kling O3 Pro": "/generate/video/kling/kling-3.0",
-    "Kling O3 4K": "/generate/video/kling/kling-3.0"
   }),
   model3d: Object.freeze({
     "Hunyuan 3D 3.1 Pro": "/generate/3d/tencent/hunyuan3d-3.1-pro"
@@ -192,81 +187,6 @@ export function estimateKreaImageCost({ modelName, resolution, aspectRatio, refe
     pricingSource: "krea-api-docs-2026-07-30"
   };
   return applyPricingQuote(cost, "krea", kreaEndpointForModel("image", modelName), { resolution: normalizedResolution });
-}
-
-export function estimateKreaKlingCost({ durationSeconds, generateAudio, mode }) {
-  const normalizedMode = mode === "4k" ? "4k" : mode === "pro" ? "pro" : "std";
-  const rate =
-    normalizedMode === "4k"
-      ? 0.441
-      : normalizedMode === "pro"
-        ? generateAudio ? 0.3528 : 0.2352
-        : generateAudio ? 0.2646 : 0.1764;
-  const seconds = Math.max(3, Math.min(15, Number(durationSeconds) || 5));
-  const cost = {
-    amountUsd: roundCurrency(rate * seconds),
-    currency: "USD",
-    unitRateUsd: rate,
-    units: seconds,
-    unit: "second",
-    mediaType: "video",
-    durationSeconds: seconds,
-    pricingBasis: `Krea Kling 3.0 ${normalizedMode} per-second estimate${generateAudio ? " with audio" : ""}`,
-    pricingSource: "krea-api-docs-2026-07-30"
-  };
-  return applyPricingQuote(cost, "krea", "/generate/video/kling/kling-3.0", { mode: normalizedMode, generateAudio: Boolean(generateAudio), duration: seconds });
-}
-
-export function buildKreaMiniMaxH3Input({
-  prompt,
-  startImage,
-  endImage,
-  referenceImages = [],
-  referenceVideos = [],
-  referenceAudios = [],
-  aspectRatio = "16:9",
-  duration = 5
-} = {}) {
-  const durationSeconds = Number(String(duration || "").match(/\d+/)?.[0]) || 5;
-  return compact({
-    prompt: String(prompt || "").trim(),
-    start_image: startImage || undefined,
-    end_image: endImage || undefined,
-    aspect_ratio: normalizeKreaMiniMaxH3AspectRatio(aspectRatio),
-    reference_images: referenceImages.filter(Boolean).slice(0, 9),
-    reference_videos: referenceVideos.filter(Boolean).slice(0, 3),
-    reference_audios: referenceAudios.filter(Boolean).slice(0, 3),
-    duration: Math.min(15, Math.max(5, Math.round(durationSeconds)))
-  });
-}
-
-export function normalizeKreaMiniMaxH3AspectRatio(value) {
-  const normalized = String(value || "16:9").trim().toLowerCase();
-  return ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"].includes(normalized)
-    ? normalized
-    : "16:9";
-}
-
-export function estimateKreaMiniMaxH3Cost({ durationSeconds, referenceImageCount = 0 } = {}) {
-  const requestedSeconds = Number(String(durationSeconds || "").match(/\d+/)?.[0]) || 5;
-  const seconds = Math.min(15, Math.max(5, Math.round(requestedSeconds)));
-  const additionalReferenceImages = Math.max(0, Math.min(9, Number(referenceImageCount) || 0) - 5);
-  const unitRateUsd = 0.1365;
-  const referenceImageCostUsd = additionalReferenceImages * 0.042;
-  const cost = {
-    amountUsd: roundCurrency(seconds * unitRateUsd + referenceImageCostUsd),
-    currency: "USD",
-    unitRateUsd,
-    units: seconds,
-    unit: "second",
-    mediaType: "video",
-    durationSeconds: seconds,
-    additionalReferenceImages,
-    referenceImageCostUsd: roundCurrency(referenceImageCostUsd),
-    pricingBasis: "Krea MiniMax H3 output seconds plus reference images beyond the first five",
-    pricingSource: "krea-openapi-2026-08-30"
-  };
-  return applyPricingQuote(cost, "krea", "/generate/video/minimax/hailuo-3", { billableSeconds: seconds, referenceImageCount: Math.max(0, Math.min(9, Number(referenceImageCount) || 0)) });
 }
 
 export function extractKreaJobResultUrls(job) {

@@ -125,6 +125,73 @@ try {
   await fit();
   await page.getByLabel("Adjust brightness, contrast, saturation, and curves", { exact: true }).click();
   const panel = page.locator(".output-adjust-panel");
+  const plot = panel.locator(".curves-plot");
+  const pathData = () => plot.locator(".curves-active-line").getAttribute("d");
+  const middle = plot.locator(".curve-anchor").nth(1);
+  const leftHandle = plot.getByLabel("left curve handle");
+  const rightHandle = plot.getByLabel("right curve handle");
+  const center = async control => {
+    const { x, y, width, height } = await control.boundingBox();
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  const dragControl = async (control, dx, dy, cancel = false) => {
+    const { x, y } = await center(control);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 6 });
+    if (cancel) await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await settle();
+  };
+  const rendered = async previous => {
+    await page.waitForFunction(last => {
+      const img = document.querySelector(".output-lightbox-image-editor img");
+      return img?.complete && img.naturalWidth && img.src.startsWith("blob:") && img.src !== last;
+    }, previous, { timeout: 5000 });
+    return image.locator("img").evaluate(async img => {
+      await img.decode();
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.drawImage(img, 0, 0, 24, 16);
+      return { src: img.src, pixels: [...ctx.getImageData(0, 0, 24, 16).data] };
+    });
+  };
+  const neutral = await rendered("");
+  const initialPath = await pathData();
+  const mid = await center(plot);
+  await page.mouse.click(mid.x, mid.y - 18);
+  const automaticPath = await pathData();
+  assert.equal(automaticPath.match(/C/g).length, 2);
+  assert.equal(await plot.locator(".curve-handle").count(), 2);
+  const automatic = await rendered(neutral.src);
+  await dragControl(rightHandle, 5, 16);
+  const linkedPath = await pathData();
+  assert.notEqual(linkedPath, automaticPath);
+  const linked = await rendered(automatic.src);
+  assert.notDeepEqual(linked.pixels, automatic.pixels, "handle-only edits change preview pixels");
+  const a = await center(leftHandle), b = await center(middle), c = await center(rightHandle);
+  assert.ok(Math.abs((a.y - b.y) / (a.x - b.x) - (c.y - b.y) / (c.x - b.x)) < 0.002, "linked tangents align");
+  await panel.screenshot({ path: path.join(screenshots, "curves.png") });
+  await page.keyboard.down("Alt");
+  await dragControl(leftHandle, -6, 25);
+  await page.keyboard.up("Alt");
+  const splitPath = await pathData();
+  assert.notEqual(splitPath, linkedPath);
+  assert.deepEqual(await center(rightHandle), c, "Option-drag leaves the opposite handle in place");
+  await page.keyboard.press("Control+z");
+  assert.equal(await pathData(), linkedPath, "a complete drag is one undo step");
+  await page.keyboard.press("Control+Shift+z");
+  assert.equal(await pathData(), splitPath);
+  await dragControl(middle, 25, -15, true);
+  assert.equal(await pathData(), splitPath, "Escape cancels without closing the preview");
+  await leftHandle.dblclick();
+  assert.equal(await pathData(), automaticPath, "double-click restores automatic tangents");
+  await middle.dblclick();
+  assert.equal(await pathData(), initialPath);
+  await dragControl(plot.locator(".curve-anchor").first(), 25, -18);
+  assert.match(await pathData(), /^M 0 /, "black point stays on the left edge");
+  await panel.locator(".output-curves-topline button").click();
+  assert.equal(await pathData(), initialPath);
+
   const panelBounds = await panel.boundingBox();
   await wheel(-80);
   assert.deepEqual(await panel.boundingBox(), panelBounds, "adjustment panel stays fixed");
@@ -142,6 +209,12 @@ try {
   const close = await page.getByLabel("Close preview", { exact: true }).boundingBox();
   assert.ok(close.x >= 0 && close.x + close.width <= 390, "mobile close remains accessible");
   await page.screenshot({ path: path.join(screenshots, "mobile-zoom.png") });
+  await page.getByLabel("Adjust brightness, contrast, saturation, and curves", { exact: true }).click();
+  const touchPoint = await center(plot);
+  await page.touchscreen.tap(touchPoint.x, touchPoint.y);
+  assert.equal(await plot.locator(".curve-handle").count(), 2);
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), "mobile adjustments fit");
+  await page.screenshot({ path: path.join(screenshots, "mobile-curves.png") });
   await page.getByLabel("Close preview", { exact: true }).click();
 
   // The rail opens the same viewer via an actual double-click, without edit controls.
@@ -158,5 +231,5 @@ try {
     assert.ok(guard.indexOf('[data-image-viewport]') < guard.indexOf("event.preventDefault()"));
   }
   assert.deepEqual(errors, []); assert.deepEqual(apiCalls, []);
-  console.log(JSON.stringify({ ok: true, screenshots, paidCalls: 0, checks: ["cursor-anchored scroll zoom", "trackpad pinch", "bounded drag pan", "fixed controls", "keyboard and reset", "crop mapping", "desktop and mobile", "double-click rail preview"] }, null, 2));
+  console.log(JSON.stringify({ ok: true, screenshots, paidCalls: 0, checks: ["cursor-anchored scroll zoom", "trackpad pinch", "bounded drag pan", "fixed controls", "keyboard and reset", "crop mapping", "RGB curve handles and preview pixels", "desktop and mobile", "double-click rail preview"] }, null, 2));
 } finally { await browser?.close(); await server.close(); }

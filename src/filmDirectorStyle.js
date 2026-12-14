@@ -2,6 +2,21 @@ import { filmDirectorApproachDirective, normalizeFilmDirectorApproach } from "./
 
 export const filmDirectorStyleDirectionMaxChars = 900;
 
+// Ready-to-use direction for an explicitly locked blank, not instructions to the planner.
+const defaultStyleDirections = {
+  cinematic: "Use a cinematic live-action look with soft prime-lens detail and motivated light. Keep skin tones natural, contrast gentle and colors slightly muted. Add subtle halation, fine 35mm grain and atmospheric depth.",
+  vintage: "Use a soft 8mm film finish with warm, muted color and low contrast. Let highlights bloom into the surrounding tones. Keep visible grain, slight flicker and imperfect focus consistent throughout.",
+  animation: "Use one polished animation medium throughout. Keep silhouettes clear, colors clean and shadow shapes deliberate. Preserve consistent proportions, expressive poses and a unified finish across characters and backgrounds.",
+  "stop-motion": "Use handcrafted miniature sets and tactile figures with visible surface detail. Shape the forms with practical light and soft contact shadows. Preserve the handmade finish and expressive stepped poses.",
+  commercial: "Use polished commercial photography with precise highlights and sculpted shadows. Keep product colors accurate and material detail crisp. Maintain a clean, controlled finish across the scene.",
+  "music-video": "Use a bold performance-driven look with a cohesive palette and sculpted light. Separate performers from their surroundings with controlled contrast. Keep the visual finish consistent between performance and narrative moments.",
+  montage: "Tie the vignettes together with a consistent palette, contrast curve and surface texture. Motivate the lighting in each setting. Preserve a recognizable visual finish across changes of time and place."
+};
+
+export function filmDirectorDefaultStyleDirection(approach) {
+  return defaultStyleDirections[normalizeFilmDirectorApproach(approach)];
+}
+
 export function filmDirectorStyleDirectionDirective(approach = "cinematic") {
   if (normalizeFilmDirectorApproach(approach) !== "cinematic") {
     return [

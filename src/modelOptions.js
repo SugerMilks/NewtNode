@@ -1,31 +1,18 @@
 import { openAiImage26Models, isOpenAiImage26Model, migrateOpenAiImagePreferences } from "./openAiImage26.js";
 import { seedream55ModelName, isSeedream55Model, migrateSeedreamPreferences } from "./seedream55.js";
 import { migrateNanoBananaPreferences, nanoBanana3ModelName, isNanoBanana3Model } from "./nanoBanana3.js";
-import { kling4ModelName } from "./kling4.js";
 import { happyWanModels } from "./happyWan.js";
-export { kling4DurationOptions, kling4ResolutionOptions, kling4AspectRatioOptions } from "./kling4.js";
 import {
   seedance25AspectRatioOptions,
   seedance25DurationOptions,
   seedance25ModelName,
   seedance25ResolutionOptions
 } from "./seedance25.js";
-import {
-  minimaxH3AspectRatioOptions,
-  minimaxH3DurationOptions,
-  minimaxH3ModelName,
-  minimaxH3ResolutionOptions
-} from "./minimaxH3.js";
 export {
   seedance25AspectRatioOptions,
   seedance25DurationOptions,
   seedance25ResolutionOptions
 } from "./seedance25.js";
-export {
-  minimaxH3AspectRatioOptions,
-  minimaxH3DurationOptions,
-  minimaxH3ResolutionOptions
-} from "./minimaxH3.js";
 
 export const characterTraitOptions = ["serious", "pleasant", "happy", "angry", "sad", "silly", "confident", "content", "excited", "passionate", "fanatic", "anxious", "scared", "arrogant", "stubborn", "curious"];
 export const batchOptions = ["1", "2", "3", "4"];
@@ -70,12 +57,6 @@ export const imageResolutionOptions = ["2K", "1K", "4K"];
 export const seedanceVideoDurationOptions = Array.from({ length: 12 }, (_value, index) => `${index + 4} seconds`);
 export const seedanceVideoResolutionOptions = ["720p", "480p", "1080p", "4k"];
 export const seedanceVideoAspectRatioOptions = ["16:9 (Landscape)", "21:9", "9:16 (Portrait)", "1:1"];
-export const klingO3ProDurationOptions = Array.from({ length: 13 }, (_value, index) => `${index + 3} seconds`);
-export const klingO3ProResolutionOptions = ["1080p"];
-export const klingO3ProAspectRatioOptions = ["16:9", "9:16", "1:1"];
-export const klingO34kDurationOptions = klingO3ProDurationOptions;
-export const klingO34kResolutionOptions = ["4K"];
-export const klingO34kAspectRatioOptions = klingO3ProAspectRatioOptions;
 export const voidVideoFrameOptions = [69, 77, 85, 93, 101, 109, 117, 125, 133, 141, 149, 157, 165, 173, 181, 189, 197];
 
 export const stylePresetPrompts = {
@@ -176,10 +157,6 @@ export const qwenCameraDefaults = {
 export const videoModelNames = {
   seedance: "Seedance 2.0",
   seedance25: seedance25ModelName,
-  kling4: kling4ModelName,
-  klingO3Pro: "Kling O3 Pro",
-  klingO34k: "Kling O3 4K",
-  minimaxH3: minimaxH3ModelName,
   wanFunControl: "Wan Fun Control",
   sam3Video: "SAM 3 Video"
 };
@@ -187,11 +164,7 @@ export const videoDefaultModel = videoModelNames.seedance25;
 export const videoModelOptions = [
   videoModelNames.seedance25,
   videoModelNames.seedance,
-  videoModelNames.kling4,
-  ...happyWanModels,
-  videoModelNames.klingO3Pro,
-  videoModelNames.klingO34k,
-  videoModelNames.minimaxH3
+  ...happyWanModels
 ];
 export const defaultModelPreferences = {
   image: Object.fromEntries(imageModelOptions.map((model) => [model, model === imageModelNames.openAiImage2 || isOpenAiImage26Model(model) || isSeedream55Model(model) || isNanoBanana3Model(model)])),
@@ -325,7 +298,7 @@ export const wanVaceAccelerationOptions = ["regular", "low", "none"];
 
 export const utilityModelDescriptions = {
   [utilityImageModelNames.layers]: "Separate a still image into editable transparent layers through Atlas Cloud or Fal.",
-  [utilityVideoModelNames.reframe]: "Generate a camera pass from a master image, capture shots, and refine or upscale them.",
+  [utilityVideoModelNames.reframe]: "Capture, refine or upscale shots from saved camera passes.",
   [utilityImageModelNames.coverage]: "Generate nine camera angles from a connected image.",
   [utilityImageModelNames.autoAspect]: "Reframes one connected image into multiple selected aspect ratios while preserving its visual identity.",
   [utilityImageModelNames.frameIt]: "Builds a poseable multi-figure composition and outputs the framed camera view as an image guide.",

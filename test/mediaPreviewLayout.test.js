@@ -1,7 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { clampCropRect, clampImagePreviewViewport, containedMediaSize, imagePreviewWheelFactor, moveCropRect, resizeCropRect, zoomImagePreviewAt } from "../src/mediaPreviewLayout.js";
+import { clampCropRect, clampImagePreviewViewport, containedMediaSize, imagePreviewWheelFactor, moveCropRect, previewComparison, resizeCropRect, zoomImagePreviewAt } from "../src/mediaPreviewLayout.js";
+
+test("Compare defaults to the current result and a different connected source or adjacent version", () => {
+  const first = { url: "/uploads/first.png", type: "image" };
+  const latest = { url: "/uploads/latest.png", sourceSelectedResult: true, type: "image" };
+  const batch = { items: [first, latest] };
+  const other = { url: "/uploads/other.png", type: "image" };
+  const initial = previewComparison([batch], [], latest);
+  assert.equal(initial.left.url, first.url);
+  assert.equal(initial.right.url, latest.url);
+  const multi = previewComparison([{ items: [other] }, batch], [], latest);
+  assert.equal(multi.left.url, other.url);
+  assert.equal(multi.right.url, latest.url);
+  const picked = previewComparison([batch, { items: [other] }], [], latest, [latest.url, other.url]);
+  assert.equal(picked.left.url, latest.url);
+  assert.equal(picked.right.url, other.url);
+  const removed = previewComparison([batch], [], latest, [latest.url, other.url]);
+  assert.equal(removed.left.url, latest.url);
+  assert.equal(removed.right.url, first.url);
+});
+
+test("Compare uses real image URLs across Layout edits, storyboard frames and editor stills", () => {
+  const original = { url: "/uploads/full.png", type: "image" };
+  const edited = { ...original, sourceUrl: original.url, url: "/uploads/edit.png" };
+  const frame = { ...original, url: "/uploads/frame.png" };
+  const video = { type: "video", url: "/uploads/video.mp4", layoutItems: [frame] };
+  const sources = [{ items: [video, { ...original, url: "/uploads/preview.png", fullResolutionUrl: original.url }] },
+    { items: [], editorStills: [frame, edited] }];
+  const { choices } = previewComparison(sources, [original, edited], video);
+  assert.deepEqual(choices.map(item => item.url), [frame.url, original.url, edited.url]);
+  assert.equal(previewComparison([], [original, edited], null).left.url, original.url);
+  assert.equal(previewComparison([], [original, original], null).right, undefined);
+  assert.equal(previewComparison([], [], null).choices.length, 0);
+});
 
 test("preview zoom keeps the point under the cursor fixed without changing fitted dimensions", () => {
   const image = { width: 800, height: 600 }, stage = { ...image };
