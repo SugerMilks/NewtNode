@@ -25,8 +25,8 @@ async function fixture(t, options) {
   const service = new MyNewtService({ directory, getKey: () => "", ...options });
   await service.ready;
   t.after(async () => { await settle(service); await rm(directory, { recursive: true, force: true }); });
-  return { service, directory, start: async (settings = {}) => {
-    const initial = await service.start({ ...owner, snapshot, brief: "Plan a cinematic scene", settings });
+  return { service, directory, start: async (settings = {}, brief = "Plan a cinematic scene", project = snapshot) => {
+    const initial = await service.start({ ...owner, snapshot: project, brief, settings });
     await settle(service); return service.jobs.get(initial.id);
   } };
 }
@@ -120,21 +120,114 @@ test("Fal and Atlas drop opaque reasoning before context limits and budget reser
   }
 });
 
-test("Auto escalation stays on Sol instead of upgrading to the expensive Best model", async t => {
-  let calls = 0;
+function actionResponse(operation, payload) {
+  const result = response(operation);
+  result.output[0].call_id = operation;
+  result.output[0].arguments = JSON.stringify({ operation, payload: JSON.stringify(payload), reason: "Test" });
+  return result;
+}
+
+test("Auto escalation upgrades just one turn, retaining tool calls but not model-specific reasoning", async t => {
+  const requests = [];
   const { start } = await fixture(t, {
-    getLlmConnection: () => ({ provider: "fal", key: "mock" }),
+    getLlmConnection: () => ({ provider: "openai", key: "mock" }),
     invoke: async body => {
-      calls++;
-      assert.equal(body.model, "gpt-6.2-sol");
-      if (calls === 1) return response("escalate");
-      const result = body.input.find(item => item.type === "function_call_output");
-      assert.equal(JSON.parse(result.output).model, "gpt-6.2-sol");
-      return response();
+      requests.push(body);
+      if (requests.length > 2) return response();
+      const result = requests.length === 1 ? actionResponse("escalate", { message: "Complex constraints" }) : actionResponse("read", {});
+      result.output.unshift({ type: "reasoning", encrypted_content: "private" });
+      return result;
     }
   });
   const job = await start();
-  assert.equal(calls, 2); assert.equal(job.profile.model, "gpt-6.2-sol");
+  assert.equal(job.status, "waiting");
+  assert.deepEqual(requests.map(r => r.model), ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-sol"]);
+  const results = requests[2].input.filter(item => item.type === "function_call_output");
+  assert.deepEqual(results.map(r => r.call_id), ["escalate", "read"]);
+  assert.equal(JSON.parse(results[0].output).model, "gpt-6.3-astra");
+  assert.ok(requests.every(r => r.input.every(item => item.type !== "reasoning")));
+});
+
+for (const provider of ["openai", "fal", "atlas"]) test(`Best sends the compatible Astra model and bills the same profile on ${provider}`, async t => {
+  const model = provider === "atlas" ? "gpt-6-astra" : "gpt-6.3-astra";
+  const receipts = [], requests = [];
+  const { start } = await fixture(t, {
+    getLlmConnection: () => ({ provider, key: "mock", ...(provider === "atlas" ? { rates: atlasLlmRates } : {}) }),
+    invoke: (body, key, connection) => requestLlmResponse(body, connection, { request: async (url, options) => {
+      requests.push(JSON.parse(options.body));
+      return { ok: true, json: async () => response() };
+    } }),
+    recordUsage: async value => receipts.push(value)
+  });
+  const job = await start({ reasoningMode: "best", intelligence: "xhigh" });
+  assert.equal(job.status, "waiting");
+  assert.deepEqual(requests.map(r => r.model), [provider === "openai" ? model : `openai/${model}`]);
+  assert.equal(requests[0].reasoning.effort, "xhigh");
+  assert.equal(requests[0].max_output_tokens, 12000);
+  assert.equal(receipts[0].model, model);
+  assert.deepEqual(receipts[0].profile, job.profile);
+  assert.equal(job.spent, provider === "openai" ? 0.0048 : 0.006);
+  assert.deepEqual(job.reservations, {});
+});
+
+test("Auto uses Sol before submitting when Astra exceeds either budget, but Best pauses", async t => {
+  for (const [limits, mode, expected] of [
+    [{ taskBudgets: { llm: 0.25 } }, "auto", ["gpt-6.2-sol"]],
+    [{ budget: 0.25 }, "auto", ["gpt-6.2-sol"]],
+    [{ budget: 0.25 }, "best", []],
+    [{ taskBudgets: { llm: 0.01 } }, "auto", []]
+  ]) {
+    const models = [];
+    const { start } = await fixture(t, {
+      getLlmConnection: () => ({ provider: "fal", key: "mock" }),
+      invoke: async body => { models.push(body.model); return response(); }
+    });
+    const job = await start({ ...limits, reasoningMode: mode }, "Develop a campaign");
+    assert.deepEqual(models, expected);
+    assert.equal(job.status, expected.length ? "waiting" : "paused");
+    if (expected.length) assert.match(job.profile.reason, /budget/);
+    else assert.match(job.message, /budget/);
+    assert.deepEqual(job.reservations, {});
+  }
+});
+
+test("Auto scopes multi-asset planning to connected sources and steps down after the plan", async t => {
+  const nodes = [...snapshot.nodes, { id: "other", type: "preview", data: {} }, ...["a", "b"].map(id => ({ id, type: "image", data: {} }))];
+  for (const connected of [false, true]) {
+    const edges = ["a", "b"].map(id => ({ from: { nodeId: id, port: "image" }, to: { nodeId: connected ? "newt" : "other", port: "image" } }));
+    const models = [];
+    const { start } = await fixture(t, {
+      getLlmConnection: () => ({ provider: "fal", key: "mock" }),
+      invoke: async body => {
+        models.push(body.model);
+        return models.length === 1 ? actionResponse("plan", { summary: "Compare", steps: [{ title: "Compare" }], deliverables: [{ kind: "answer", label: "Comparison" }] }) : response();
+      }
+    });
+    const job = await start({ approvePlan: false }, "Compare what is attached", { ...snapshot, nodes, edges });
+    assert.equal(job.status, "waiting");
+    assert.deepEqual(models, [connected ? "gpt-6.3-astra" : "gpt-6.2-sol", "gpt-6.2-sol"]);
+  }
+});
+
+test("Auto uses Astra on the actual image inspection turn without repeating the inspection", async t => {
+  const url = "/outputs/example.png", models = [];
+  let inspections = 0;
+  const { start } = await fixture(t, {
+    getLlmConnection: () => ({ provider: "fal", key: "mock" }),
+    inspectAsset: async () => { inspections++; return { version: "1", content: [{ type: "input_image", image_url: "data:image/png;base64,mock" }] }; },
+    invoke: async body => {
+      models.push(body.model);
+      if (models.length === 1) return actionResponse("inspect", { url });
+      if (models.length === 2) return actionResponse("read", {});
+      return response();
+    }
+  });
+  const job = await start({ allowMediaInspection: true }, "Make an image", {
+    ...snapshot, nodes: [...snapshot.nodes, { id: "img", type: "image", data: { sourceUrl: url } }]
+  });
+  assert.equal(job.status, "waiting");
+  assert.equal(inspections, 1);
+  assert.deepEqual(models, ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-sol"]);
 });
 
 test("Atlas-only audio inspection never sends an Atlas key to OpenAI transcription", async (t) => {

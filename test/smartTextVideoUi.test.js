@@ -712,6 +712,7 @@ for (const action of ["assistant-describe", "assistant-improve-prompt"]) test(`$
       assert.equal(request.node.data.assistantProposePrompt, true);
       assert.deepEqual(request.node.data.assistantImages, []);
       assert.equal(request.imageInputs[0].url, reference.data.resultUrl);
+      assert.equal(request.quickAction, action);
       assert.equal(request.incoming.textIn?.length || 0, action === "assistant-describe" ? 0 : 1);
       return revisionReply;
     }

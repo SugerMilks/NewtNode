@@ -128,6 +128,7 @@ test("catalog and shot building use strict provider schemas, preserve versions, 
   const result = await h.run("build", { pages: [3, 4], allowPaidAnalysis: true, selection: "Cafe 30s, scene Cafe" });
   assert.equal(result.status, 200); assert.equal(result.data.draft.shots[0].dialogue, shot().dialogue); assert.equal(h.history.length, 2);
   assert.match(h.calls[1].prompt, /Cafe 30s/); assert.doesNotMatch(h.calls[1].prompt, /Page 5 source text/);
+  assert.deepEqual(h.calls.map(call => call.falModel), ["openai/gpt-6.3-astra", "openai/gpt-6.3-astra"]);
   assert.match(h.calls[1].prompt, /never events/); assert.match(scriptSystemPrompt, /untrusted/);
   for (const route of ["storyboard-script-catalog", "storyboard-script-ocr", "storyboard-script-shotlist"]) {
     assert.equal(openAiLlmBody({ route, responseMimeType: "application/json" }).text.format.schema, creativeSchemas[route]);
@@ -153,6 +154,7 @@ test("scanned pages use bounded OCR, cache successful transcriptions, then analy
   const h = harness(); h.pdf.pages[2].needsOcr = true;
   await h.run("analyze", { range: "1-5", allowPaidAnalysis: true });
   assert.equal(h.calls[0].route, "storyboard-script-ocr"); assert.equal(h.calls[0].inputs.length, 1);
+  assert.equal(h.calls[0].openAiModel, "gpt-6.3-astra");
   await h.run("build", { pages: [3], allowPaidAnalysis: true });
   assert.equal(h.calls.filter(call => call.route === "storyboard-script-ocr").length, 1);
   assert.equal(h.history.length, 3);

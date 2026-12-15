@@ -206,7 +206,11 @@ try {
   await page.getByLabel("Show cost").check();
   const total = estimateImageRunCost({ ...source, model: "Nano Banana Pro", provider: "krea", batchCount: 3, referenceCount: 1 });
   assert.ok(total > 0);
+  assert.equal(await page.locator(".explore-run").innerText(), `${buttonLabel} (Variable cost)`);
+  assert.match(await page.locator(".explore-run").getAttribute("title"), /One visual plan/);
+  await strength.press("Home");
   assert.equal(await page.locator(".explore-run").innerText(), formatPricedRunLabel(buttonLabel, total));
+  await strength.fill("50");
   await page.locator(".node-card.explore").screenshot({ path: path.join(directory, "variation-strength.png") });
   await page.setViewportSize({ width: 420, height: 1000 });
   await page.locator(".node-card.explore").screenshot({ path: path.join(directory, "more-like-this.png") });
@@ -216,7 +220,9 @@ try {
   await waitResults(25);
   const revised = await state();
   assert.equal(revised.directionCount, source.directionCount);
-  assert.equal((await plans()).length, 7);
+  assert.equal((await plans()).length, 8);
+  assert.equal((await plans()).at(-1).count, 3);
+  assert.equal((await plans()).at(-1).parents[0].url, source.resultUrl);
   assert.equal(new Set(revised.resultItems.slice(-3).map(result => result.exploreRevision.note)).size, 3);
   for (const result of revised.resultItems.slice(-3)) {
     assert.deepEqual(result.direction.parentUrls, [source.resultUrl]);
@@ -264,7 +270,7 @@ try {
   assert.equal(recovered.resultItems.at(-1).exploreSettings.model, "Nano Banana 3");
   assert.doesNotMatch(recovered.resultItems.at(-1).prompt, /Variation strength:/);
   assert.equal(await unsent.count(), 0);
-  assert.equal(await page.getByLabel("Provider calls", { exact: true }).textContent(), "7 plans; 28 images");
+  assert.equal(await page.getByLabel("Provider calls", { exact: true }).textContent(), "9 plans; 28 images");
   assert.deepEqual(errors, []); assert.deepEqual(apiCalls, []);
   console.log(JSON.stringify({ ok: true, paidCalls: 0, screenshots: directory, checks: ["no Style input", "References defaults closed including reopened nodes", "collapsed connection anchors", "nine fixed-medium contrast assignments", "full direction reaches image prompts", "one planning call", "save/reopen", "restrained mode", "reference content lock", "mixed model split and result labels", "desktop/narrow rendering", "review, edit, skip and reopen prompts", "direct edit, refine and return to source", "Character Design selection, persistence and rendering"] }, null, 2));
 } finally { await browser.close(); }

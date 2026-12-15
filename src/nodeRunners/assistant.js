@@ -3,7 +3,7 @@ import { workflowContextPayload } from "../workflowContext.js";
 import { assistantLimits, normalizeAssistantRequest, normalizeAssistantControls, parseAssistantResponse } from "../assistantConversation.js";
 import { assistantTextInputs, assistantReferenceItems, assistantSelectedImage, assistantRevisionSource } from "../assistantGraph.js";
 
-export async function runAssistantConversation({ node, incoming = {}, imageInputs = [], videoInputs = [], modelImageInputs = [], generationContext, workspace, workflowContext, canRevise = false, canCreateSet = false, canGenerate = false }) {
+export async function runAssistantConversation({ node, quickAction, incoming = {}, imageInputs = [], videoInputs = [], modelImageInputs = [], generationContext, workspace, workflowContext, canRevise = false, canCreateSet = false, canGenerate = false }) {
   const references = node.data.assistantUseReferences !== false;
   if (references && (incoming.imageIn || []).length !== imageInputs.length) throw new Error("An Assistant image reference is not ready.");
   if (references && (incoming.videoIn || []).length !== videoInputs.length) throw new Error("An Assistant video reference is not ready.");
@@ -30,6 +30,7 @@ export async function runAssistantConversation({ node, incoming = {}, imageInput
   }
   if (requestImages.length > assistantLimits.images) throw new Error(`Assistant supports up to ${assistantLimits.images} images total, including the selected result, Assistant attachments, Image Model references, Mood Boards and Character sheets. Reduce references before sending. No request was submitted.`);
   const request = normalizeAssistantRequest({
+    quickAction,
     message: node.data.assistantMessage, originalBrief: node.data.text, currentPrompt: node.data.resultText,
     conversation: node.data.assistantConversation || [], brief: node.data.assistantBrief || "",
     textInputs, imageInputs: requestImages, videoInputs: references ? videoInputs : [],

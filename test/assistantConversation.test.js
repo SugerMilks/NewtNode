@@ -24,12 +24,11 @@ function mocks(result = response) {
   const calls = [];
   const execute = async (kind, options) => {
     calls.push({ kind, options });
-    return { text: JSON.stringify(result), model: "gpt-6-sol", provider: "mock", endpoint: "mock-only", usage: { cost: 0.02 } };
+    return { text: JSON.stringify(result), model: options.falModel, provider: "mock", endpoint: "mock-only", usage: { cost: 0.02 } };
   };
   return {
     calls,
     deps: {
-      falTextModel: "openai/gpt-6-sol", openAiTextModel: "gpt-6-sol",
       runTextLlm: options => execute("text", options),
       runMediaDescriptionLlm: options => execute("vision", options),
       sampleVideos: async () => assert.fail("No unexpected video sampling")
@@ -404,7 +403,7 @@ test("parent-prefiltered references allow independent selected-result review", a
   assert.deepEqual(calls[1].options.inputs, [original, selected]);
 });
 
-test("text and vision use one existing Sol adapter call with JSON instructions and single-submission routing", async () => {
+test("text and vision use one Astra 6.3 adapter call with JSON instructions and single-submission routing", async () => {
   const { calls, deps } = mocks();
   for (const input of [request(), request({ imageInputs: [image] })]) {
     const result = await processAssistantConversation(input, deps);
@@ -417,8 +416,9 @@ test("text and vision use one existing Sol adapter call with JSON instructions a
   }
   assert.deepEqual(calls.map(call => call.kind), ["text", "vision"]);
   for (const { options } of calls) {
-    assert.equal(options.falModel, "openai/gpt-6-sol");
-    assert.equal(options.openAiModel, "gpt-6-sol");
+    assert.equal(options.falModel, "openai/gpt-6.3-astra");
+    assert.equal(options.openAiModel, "gpt-6.3-astra");
+    assert.equal(options.atlasModel, "gpt-6-astra");
     assert.equal(options.responseMimeType, "application/json");
     assert.equal(options.route, "assistant-chat");
     assert.equal(options.tools, undefined);
@@ -427,10 +427,34 @@ test("text and vision use one existing Sol adapter call with JSON instructions a
   assert.equal(calls[1].options.mediaType, "image");
 });
 
+test("only explicit Describe and Improve Prompt shortcuts use Sol, including sampled video", async () => {
+  const { calls, deps } = mocks();
+  deps.sampleVideos = sampled;
+  for (const input of [
+    { quickAction: "assistant-describe", imageInputs: [image] },
+    { quickAction: "assistant-describe", videoInputs: [video] },
+    { quickAction: "assistant-improve-prompt", currentPrompt: "A mountain vista" },
+    { quickAction: "assistant-improve-prompt", currentPrompt: "A mountain vista", imageInputs: [image] }
+  ]) {
+    const message = input.quickAction === "assistant-describe" ? "Describe this" : "Improve prompt";
+    const payload = normalizeAssistantRequest(request({ ...input, message, abilities: { generate: true, autoRevise: true, imageSets: true } }));
+    assert.equal(payload.abilities.generate, false);
+    assert.equal(payload.abilities.autoRevise, false);
+    assert.equal(payload.abilities.imageSets, false);
+    const result = await processAssistantConversation(payload, deps);
+    assert.equal(result.model, "openai/gpt-6-sol");
+    assert.equal(calls.at(-1).options.openAiModel, "gpt-6-sol");
+    const chat = await processAssistantConversation({ ...payload, quickAction: undefined }, deps);
+    assert.equal(chat.model, "openai/gpt-6.3-astra");
+  }
+  await assert.rejects(processAssistantConversation(request({ quickAction: "unknown" }), deps), error => error.status === 400);
+  assert.equal(calls.length, 8);
+});
+
 test("explicit model overrides are forwarded through both adapters", async () => {
   const { calls, deps } = mocks();
   for (const input of [request(), request({ imageInputs: [image] })]) {
-    await processAssistantConversation(input, { ...deps, falTextModel: "fal-override", openAiTextModel: "openai-override" });
+    await processAssistantConversation(input, { ...deps, models: { chat: { falModel: "fal-override", openAiModel: "openai-override" } } });
   }
   for (const { options } of calls) {
     assert.equal(options.falModel, "fal-override");

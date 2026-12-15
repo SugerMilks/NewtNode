@@ -133,6 +133,7 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
   const referenceCount = ["imageIn", "characterIn", "transferIn"].reduce((sum, key) => sum + (incoming[key]?.length || 0), 0);
   const parents = !revising ? [] : action === "combine" ? [data.selectedResultIndex, second] : [data.selectedResultIndex];
   const tooMany = referenceCount + parents.length > 8;
+  const smartVariations = action === "more" && variation.strength > 0;
   const reviewFirst = data.reviewPrompts && !direct;
   const costs = showApiCosts && !tooFew && !reviewing ? activeModels.map(model => estimateImageRunCost({
     ...data, model, batchCount: revising ? count : counts.get(model), provider, referenceCount: referenceCount + parents.length
@@ -141,9 +142,10 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
   const imageLabel = `${count} image${count === 1 ? "" : "s"}${activeModels.length > 1 ? ` across ${activeModels.length} models` : ""}`;
   const primaryLabel = reviewFirst ? revising ? "Plan revision" : `Plan ${count} prompt${count === 1 ? "" : "s"}`
     : action === "edit" ? "Generate 1 image" : revising ? `${revisionActions[action]} (${imageLabel})` : `Explore ${imageLabel}`;
-  const runLabel = !showApiCosts ? primaryLabel : direct && imageCost != null
+  const runLabel = !showApiCosts ? primaryLabel : direct && !smartVariations && imageCost != null
     ? formatPricedRunLabel(primaryLabel, imageCost) : `${primaryLabel} (Variable cost)`;
   const runTitle = reviewFirst ? "Plan only. Review and approve prompts before generating images."
+    : smartVariations ? `One visual plan for ${imageLabel} using the selected image. Planning is billed separately.`
     : direct ? `Generate ${imageLabel} without a new planning call`
     : showApiCosts ? `${imageCost == null ? "Image cost varies." : `Estimated images: $${imageCost.toFixed(2)}.`} Planning is billed separately; total cost varies.`
     : revising ? `One revision using ${branchModel}` : imageLabel;

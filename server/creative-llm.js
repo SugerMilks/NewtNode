@@ -1,5 +1,5 @@
 import Ajv from "ajv";
-import { explorePlanSchema, normalizeExplorePlan } from "../src/explore.js";
+import { explorePlanSchema, exploreMaxDirections, exploreEditLimit, normalizeExplorePlan } from "../src/explore.js";
 import { storyboardCastSchema } from "../src/storyboardCast.js";
 import { storyboardPlanSchema, storyboardRevisionSchema, storyboardReviewSchema, storyboardCastRepairSchema } from "../src/storyboardWorkflow.js";
 import { filmDirectorApproachOptions } from "../src/filmDirectorApproaches.js";
@@ -10,20 +10,49 @@ import { vectorLayerNameSchema } from "./vector-layer-names.js";
 import { lookAnalysisSchema } from "./looks-analysis.js";
 import { createLookAnalysisSchema } from "../src/createLookStyle.js";
 import { assistantResponseSchema } from "../src/assistantConversation.js";
+import { resolveSmartTextFalModel, resolveSmartTextOpenAiModel } from "../src/smartTextModel.js";
 
 export const creativeOpenAiModel = "gpt-6-astra";
 export const creativeFalModel = `openai/${creativeOpenAiModel}`;
 
-const directorAstraModel = "gpt-6.3-astra";
+const astraModel = "gpt-6.3-astra";
+
+function astraModels(falModel, openAiModel, atlasModel) {
+  return {
+    falModel: falModel || `openai/${astraModel}`,
+    openAiModel: openAiModel || astraModel,
+    // Keep Atlas on the compatible version unless explicitly overridden.
+    atlasModel: atlasModel || openAiModel || creativeOpenAiModel
+  };
+}
+
+export function assistantLlmModels(env = process.env) {
+  return {
+    chat: astraModels(env.ASSISTANT_FAL_MODEL, env.ASSISTANT_OPENAI_MODEL, env.ASSISTANT_ATLAS_MODEL),
+    quick: { falModel: resolveSmartTextFalModel(env), openAiModel: resolveSmartTextOpenAiModel(env) }
+  };
+}
+
+export function exploreLlmModels(env = process.env) {
+  return astraModels(env.EXPLORE_FAL_MODEL, env.EXPLORE_OPENAI_MODEL, env.EXPLORE_ATLAS_MODEL);
+}
+
+export function storyboardLlmModels(env = process.env) {
+  const text = astraModels(env.STORYBOARD_FAL_MODEL, env.STORYBOARD_OPENAI_MODEL, env.STORYBOARD_ATLAS_MODEL);
+  const vision = {
+    falModel: env.STORYBOARD_VISION_FAL_MODEL || env.STORYBOARD_QC_FAL_MODEL || text.falModel,
+    openAiModel: env.STORYBOARD_VISION_OPENAI_MODEL || text.openAiModel,
+    atlasModel: env.STORYBOARD_VISION_ATLAS_MODEL || env.STORYBOARD_ATLAS_MODEL || env.STORYBOARD_VISION_OPENAI_MODEL || text.atlasModel
+  };
+  return { text, vision };
+}
 
 export function directorLlmModels(env = process.env) {
-  const openAiOverride = env.FILM_DIRECTOR_OPENAI_MODEL || env.SKILL_DIRECTOR_OPENAI_MODEL;
-  const text = {
-    falModel: env.FILM_DIRECTOR_FAL_MODEL || env.SKILL_DIRECTOR_FAL_MODEL || `openai/${directorAstraModel}`,
-    openAiModel: openAiOverride || directorAstraModel,
-    // Atlas does not list 6.3 yet. Preserve its existing model and legacy shared overrides.
-    atlasModel: env.FILM_DIRECTOR_ATLAS_MODEL || openAiOverride || "gpt-6-astra"
-  };
+  const text = astraModels(
+    env.FILM_DIRECTOR_FAL_MODEL || env.SKILL_DIRECTOR_FAL_MODEL,
+    env.FILM_DIRECTOR_OPENAI_MODEL || env.SKILL_DIRECTOR_OPENAI_MODEL,
+    env.FILM_DIRECTOR_ATLAS_MODEL
+  );
   const vision = {
     ...text,
     falModel: env.FILM_DIRECTOR_VISION_FAL_MODEL || env.SKILL_DIRECTOR_VISION_FAL_MODEL || text.falModel
@@ -58,6 +87,7 @@ export const creativeSchemas = {
   "storyboard-sequence-review": storyboardReviewSchema,
   "storyboard-reference-analysis": object({ assets: list(object({ tag: nonempty, description: nonempty }), 1, 8) }),
   "explore-plan": explorePlanSchema,
+  "explore-variations": object({ edits: list({ ...nonempty, maxLength: exploreEditLimit }, 1, exploreMaxDirections) }),
   "film-director-style": object({ styleDirection: nonempty }),
   "film-director-motion": object({ cameraDirection: nonempty }),
   "film-director-shotlist": object(shotPlan),
@@ -114,7 +144,7 @@ export function openAiLlmBody({ model, prompt, systemPrompt, input = prompt, rea
   const schema = creativeSchemas[route];
   return {
     model, instructions: systemPrompt, input,
-    reasoning: { effort: [creativeOpenAiModel, directorAstraModel].includes(model) && ["none", "minimal"].includes(reasoningEffort) ? "low" : reasoningEffort },
+    reasoning: { effort: [creativeOpenAiModel, astraModel].includes(model) && ["none", "minimal"].includes(reasoningEffort) ? "low" : reasoningEffort },
     ...(schema ? { max_output_tokens: creativeOutputBudget(route), store: false } : {}),
     ...(responseMimeType === "application/json" ? { text: { format: schema
       ? { type: "json_schema", name: route.replaceAll("-", "_"), strict: true, schema }
@@ -124,8 +154,8 @@ export function openAiLlmBody({ model, prompt, systemPrompt, input = prompt, rea
 
 export function falLlmInput({ model, prompt, systemPrompt, route = "" }) {
   // Fal defaults to false even when omitted; Astra requires reasoning enabled.
-  const instructions = route === "explore-plan"
-    ? [systemPrompt, "Required response JSON Schema (return the matching JSON object only):", JSON.stringify(explorePlanSchema)].filter(Boolean).join("\n\n")
+  const instructions = route.startsWith("explore-") && creativeSchemas[route]
+    ? [systemPrompt, "Required response JSON Schema (return the matching JSON object only):", JSON.stringify(creativeSchemas[route])].filter(Boolean).join("\n\n")
     : systemPrompt;
   return { model, prompt, system_prompt: instructions,
     ...(creativeSchemas[route] ? { max_tokens: creativeOutputBudget(route) } : {}),
@@ -147,7 +177,7 @@ export function validateCreativeResponse(data, { route, provider, text: outputTe
   const validator = validators.get(route);
   if (!validator) return null;
   data = data?.data || data;
-  const label = route === "assistant-chat" ? "Assistant" : route.startsWith("look-") ? "Looks" : route === "explore-plan" ? "Explore" : route.startsWith("vector-") ? "Vector" : route.startsWith("storyboard") ? "Storyboard" : "Director";
+  const label = route === "assistant-chat" ? "Assistant" : route.startsWith("look-") ? "Looks" : route.startsWith("explore-") ? "Explore" : route.startsWith("vector-") ? "Vector" : route.startsWith("storyboard") ? "Storyboard" : "Director";
   const contents = (Array.isArray(data?.output) ? data.output : []).flatMap((item) => item.content || []);
   if (data?.error || data?.status === "failed") throw new Error(`${label}: ${provider} could not complete this response.`);
   if (data?.partial || data?.status === "incomplete" || ["length", "content_filter"].includes(data?.choices?.[0]?.finish_reason)

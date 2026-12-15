@@ -135,16 +135,19 @@ export function normalizeAssistantControls(value) {
   return { camera, references };
 }
 
+export const isAssistantQuickAction = action => ["assistant-describe", "assistant-improve-prompt"].includes(action);
+
 /** Produces bounded wire context without mutating or truncating saved conversation. */
 export function normalizeAssistantRequest(request = {}) {
   object(request, "Request");
   if (request.action !== undefined && request.action !== "conversation") fail("Only the conversation action is supported.");
+  if (request.quickAction !== undefined && !isAssistantQuickAction(request.quickAction)) fail("Unknown Assistant shortcut.");
   const enabled = abilities(request.abilities);
   const message = string(request.message, "Message", assistantLimits.message, true);
   const workspace = request.workspace === undefined ? null : normalizeAssistantWorkspace(request.workspace);
   const turnMode = workspace ? assistantTurnMode(message) : "creative";
   if (turnMode === "advice") enabled.propose = false;
-  if (turnMode !== "creative" || (workspace && workspace.imageTarget !== "selected")) {
+  if (request.quickAction || turnMode !== "creative" || (workspace && workspace.imageTarget !== "selected")) {
     enabled.generate = enabled.autoRevise = enabled.imageSets = false;
   }
   const textInputs = list(request.textInputs, "Text inputs", assistantLimits.textInputs).map((item, index) => {
@@ -161,6 +164,7 @@ export function normalizeAssistantRequest(request = {}) {
     .map(model => string(model, "Model label", assistantLimits.modelLabel, true));
   return {
     action: "conversation",
+    ...(request.quickAction ? { quickAction: request.quickAction } : {}),
     message,
     ...(workspace ? { workspace, turnMode } : {}),
     originalBrief: string(request.originalBrief, "Original brief", assistantLimits.originalBrief),

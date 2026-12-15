@@ -2,7 +2,7 @@ import { myNewtIntelligence } from "./intelligence.js";
 import { isCoverageNode } from "../coveragePresets.js";
 import { normalizeMyNewtFavoriteModels } from "./favoriteModels.js";
 
-export const MY_NEWT_MODEL = "gpt-6-astra";
+export { MY_NEWT_MODEL } from "./intelligence.js";
 export const myNewtBudgetLabels = Object.freeze({ llm: "LLM", image: "Image", video: "Video", audio: "Audio" });
 const taskBudgets = Object.freeze({ llm: 10, image: 10, video: 50, audio: 5 });
 

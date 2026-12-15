@@ -18,7 +18,7 @@ const assistant = (data = {}) => ({ id: "assistant", type: "text", data: {
 } });
 const connection = source => ({ source });
 const wire = (from, to, input = "promptIn", output = "promptOut") => ({ from: { nodeId: from, port: output }, to: { nodeId: to, port: input } });
-const llmResult = (patch = {}) => ({ text: JSON.stringify(response), model: "openai/gpt-6-sol", provider: "fal", usage: { cost: 0.02 }, ...patch });
+const llmResult = (patch = {}) => ({ text: JSON.stringify(response), model: "openai/gpt-6.3-astra", provider: "fal", usage: { cost: 0.02 }, ...patch });
 
 test("revision source prefers selected results and otherwise requires one unique enabled original", () => {
   const node = assistant();
@@ -244,8 +244,9 @@ for (const action of ["assistant-describe", "assistant-improve-prompt"]) test(`$
   const node = assistant({ resultText: "", assistantMessage: "Make the coat blue", assistantImages: [selected], assistantReviewResult: false, assistantProposePrompt: false });
   const incoming = { imageIn: [{}], textIn: [connection({ type: "plainText", data: { text: "A tree by a lake" } })] };
   const prepared = prepareAssistantQuickAction(node, action, incoming);
-  await runAssistantConversation({ node: prepared.node, incoming: prepared.incoming, imageInputs: [image], canRevise: true });
+  await runAssistantConversation({ node: prepared.node, quickAction: prepared.action, incoming: prepared.incoming, imageInputs: [image], canRevise: true });
   const sent = JSON.parse(calls.at(-1).options.body);
+  assert.equal(sent.quickAction, action);
   assert.equal(sent.abilities.autoRevise, false);
   assert.equal(sent.abilities.propose, true);
   assert.equal(calls.filter(call => call.options.method === "POST").length, 1);
@@ -264,7 +265,7 @@ for (const useReferences of [false, true]) test(`Improve Prompt sends full outpu
   const incoming = { textIn: [connection({ type: "plainText", data: { text: "" } })], imageIn: [{}], videoIn: [{}] };
   const before = structuredClone(node);
   const prepared = prepareAssistantQuickAction(node, "assistant-improve-prompt", incoming);
-  await runAssistantConversation({ node: prepared.node, incoming: prepared.incoming,
+  await runAssistantConversation({ node: prepared.node, quickAction: prepared.action, incoming: prepared.incoming,
     imageInputs: useReferences ? [image] : [], videoInputs: useReferences ? [video] : [], canRevise: true });
   const sent = JSON.parse(calls.at(-1).options.body);
   assert.equal(sent.currentPrompt, node.data.resultText);
@@ -414,18 +415,17 @@ test("strict structured replies and completion preserve approved output and newe
   assert.deepEqual(live, before);
 });
 
-test("backend uses one Sol request, not an extra description/rewrite or image generation", async () => {
+test("backend uses one Astra 6.3 request, not an extra description/rewrite or image generation", async () => {
   for (const media of [false, true]) {
     const calls = [];
     const run = async request => { calls.push(request); return llmResult(); };
     const result = await processAssistantConversation({ message: "Discuss options", imageInputs: media ? [image] : [] }, {
-      falTextModel: "openai/gpt-6-sol", openAiTextModel: "gpt-6-sol",
       runTextLlm: media ? () => assert.fail("No extra text request") : run,
       runMediaDescriptionLlm: media ? run : () => assert.fail("No vision request")
     });
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].falModel, "openai/gpt-6-sol");
-    assert.equal(calls[0].openAiModel, "gpt-6-sol");
+    assert.equal(calls[0].falModel, "openai/gpt-6.3-astra");
+    assert.equal(calls[0].openAiModel, "gpt-6.3-astra");
     assert.equal(calls[0].route, "assistant-chat", "Use the structured single-submission provider adapter");
     assert.equal(calls[0].responseMimeType, "application/json");
     if (media) assert.deepEqual(calls[0].inputs, [image]);
@@ -449,7 +449,6 @@ function routeHarness(result = llmResult()) {
   const run = async request => { paid.push(request); if (result instanceof Error) throw result; return result; };
   registerAssistantRoutes({ post(path, fn) { assert.equal(path, "/api/node/assistant-chat"); handler = fn; } }, {
     normalizedMediaInputs, runTextLlm: run, runMediaDescriptionLlm: run,
-    falTextModel: "openai/gpt-6-sol", openAiTextModel: "gpt-6-sol",
     sampleVideos: async inputs => { samples.push(inputs); return { frames: [{ type: "image", asset: { buffer: Buffer.from("mock-jpeg"), mimeType: "image/jpeg" } }], videos: [{ url: inputs[0].url, duration: 3, sampleTimes: [1], frameCount: 1 }] }; },
     estimateTextProcessingCost: ({ usage }) => ({ amountUsd: usage?.cost ?? null }), appendHistory: async record => { history.push(record); },
     projectFromBody: body => ({ id: body.projectId }), nodeFromBody: body => ({ id: body.nodeId, title: body.nodeTitle })

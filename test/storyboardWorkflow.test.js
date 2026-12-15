@@ -107,6 +107,7 @@ test("new planning returns structured continuity and native Auto, while custom c
   assert.equal(result.body.plan.continuity.axis, continuity.axis);
   assert.match(result.body.plan.frames[0].id, /^frame-/);
   assert.match(api.calls[0].prompt, /do not default to six/);
+  assert.equal(api.calls[0].falModel, "openai/gpt-6.3-astra");
   assert.equal(result.body.cost.amountUsd, 0.01);
   assert.equal(api.calls.length, 1);
   assert.equal((await api.request("plan-v2", { frameCount: 9 })).code, 400);
@@ -262,6 +263,7 @@ test("selected revision cast correction keeps neighbors/protected boards and sel
   assert.match(api.calls[1].prompt, /All panels \(unselected are read-only\)/);
   assert.deepEqual(api.calls[1].inputs, api.calls[0].inputs);
   assert.deepEqual(api.calls[1].inputs.map(item => item.url), ["/outputs/original-3.png"]);
+  assert.deepEqual(api.calls.map(call => call.falModel), ["openai/gpt-6.3-astra", "openai/gpt-6.3-astra"]);
   assert.deepEqual(original, before);
   assert.deepEqual(result.body.revision.warnings, []);
   assert.equal(result.body.cost.amountUsd, 0.02);
@@ -353,6 +355,7 @@ test("revision sends selected images as preservation references and rejects atte
   const result = await api.request("revise", { frames, frameIds: ["f2"], instruction: "Closer" });
   assert.equal(result.code, 200);
   assert.deepEqual(api.calls[0].inputs.map(item => item.url), ["/outputs/current.png"]);
+  assert.equal(api.calls[0].openAiModel, "gpt-6.3-astra");
   assert.deepEqual(frames, before);
   api.setResponse({ summary: "Wrong target", frames: [frame()], affectedFrameIds: [], warnings: [] });
   assert.equal((await api.request("revise", { frames, frameIds: ["f2"], instruction: "Closer" })).code, 400);

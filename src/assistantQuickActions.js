@@ -1,7 +1,7 @@
 import { assistantCompletionPatch } from "./assistantConversation.js";
+export { isAssistantQuickAction } from "./assistantConversation.js";
 
 const text = value => typeof value === "string" ? value.trim() : "";
-export const isAssistantQuickAction = action => ["assistant-describe", "assistant-improve-prompt"].includes(action);
 
 export function assistantQuickActions(incoming = {}, data = {}) {
   const hasVisual = Boolean(incoming.imageIn?.length || incoming.videoIn?.length);

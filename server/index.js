@@ -92,8 +92,8 @@ import { createNewtLearningSummarizer } from "./newt-learning-summary.js";
 import { createMyNewtMediaInspector } from "./my-newt-media.js";
 import { relayLocalVideo } from "./local-video-request.js";
 import { isVideoGenerationRoute } from "../src/videoJobPolicy.js";
-import { myNewtTokenCost, myNewtModelRates } from "../src/myNewt/intelligence.js";
-import { creativeOpenAiModel, creativeFalModel, directorLlmModels, openAiLlmBody, falLlmInput, creativeFinalOutputText, validateCreativeResponse, directorReasoningSkill, storyboardReasoningSkill } from "./creative-llm.js";
+import { myNewtBestModel, myNewtTokenCost, myNewtModelRates } from "../src/myNewt/intelligence.js";
+import { assistantLlmModels, exploreLlmModels, storyboardLlmModels, directorLlmModels, openAiLlmBody, falLlmInput, creativeFinalOutputText, validateCreativeResponse, directorReasoningSkill, storyboardReasoningSkill } from "./creative-llm.js";
 import { llmResponseEndpoints, llmResponseModel, llmUsageCost, requestLlmResponse } from "./llm-responses.js";
 import { currentAtlasLlmRates } from "../src/atlasLlmPricing.js";
 import { createCreativeAnalysisCache, creativeAnalysisKey } from "./creative-analysis-cache.js";
@@ -372,10 +372,9 @@ const preferredTextLlmProvider = String(process.env.TEXT_LLM_PROVIDER || "fal").
 const falTextModel = process.env.FAL_TEXT_MODEL || "openai/gpt-5.6-luna";
 const skillDirectorLlmEndpoint = "openrouter/router";
 const directorModels = directorLlmModels();
-const storyboardFalModel = process.env.STORYBOARD_FAL_MODEL || creativeFalModel;
-const storyboardOpenAiModel = process.env.STORYBOARD_OPENAI_MODEL || creativeOpenAiModel;
-const storyboardVisionFalModel = process.env.STORYBOARD_VISION_FAL_MODEL || process.env.STORYBOARD_QC_FAL_MODEL || storyboardFalModel;
-const storyboardVisionOpenAiModel = process.env.STORYBOARD_VISION_OPENAI_MODEL || storyboardOpenAiModel;
+const storyboardModels = storyboardLlmModels();
+const assistantModels = assistantLlmModels();
+const exploreModels = exploreLlmModels();
 const reuseDirectorVisualAnalysis = createCreativeAnalysisCache();
 const creativeUsageContext = new AsyncLocalStorage();
 const falVisionTextModel = process.env.FAL_VISION_TEXT_MODEL || "openai/gpt-5.6-luna";
@@ -659,11 +658,11 @@ const runVideoOutpaint = createVideoOutpaintRunner({ ...outpaintDependencies, se
     return { provider, apiKey: String(({ fal: process.env.FAL_KEY, atlas: process.env.ATLAS_API_KEY })[provider] || "").trim() };
   }, falKey: () => String(process.env.FAL_KEY || "").trim(), generateSeedance: handleVideoGeneration, generateWan: runWanVaceInpaintingUtility
 });
-registerExploreRoutes(app, { runTextLlm, runMediaDescriptionLlm, recordHistory: appendHistory, estimateCost: estimateTextProcessingCost });
-registerStoryboardRoutes(app, { runTextLlm, runMediaDescriptionLlm, recordHistory: appendHistory, estimateCost: estimateTextProcessingCost, readLocalAsset,
+registerExploreRoutes(app, { models: exploreModels, runTextLlm, runMediaDescriptionLlm, recordHistory: appendHistory, estimateCost: estimateTextProcessingCost });
+registerStoryboardRoutes(app, { models: storyboardModels, runTextLlm, runMediaDescriptionLlm, recordHistory: appendHistory, estimateCost: estimateTextProcessingCost, readLocalAsset,
   connection: () => { const provider = requireActiveLlmProvider(); return { provider, credential: activeLlmCredential(provider) }; } });
 
-registerStoryboardScriptRoutes(app, { runTextLlm, runMediaDescriptionLlm, recordHistory: appendHistory, estimateCost: estimateTextProcessingCost,
+registerStoryboardScriptRoutes(app, { models: storyboardModels, runTextLlm, runMediaDescriptionLlm, recordHistory: appendHistory, estimateCost: estimateTextProcessingCost,
   readAsset: async url => {
     const { filePath, fileName } = await resolveLocalAssetPathFromUrl(url);
     const info = await stat(filePath);
@@ -873,6 +872,7 @@ await registerMyNewtRemoteRoutes(app, {
 
 function buildHealthPayload() {
   const apiKeysFound = Object.values(apiKeyRuntimeConfig).some(({ envKey }) => Boolean(process.env[envKey]));
+  const myNewtLlmProvider = activeLlmProvider("openai");
   return {
     ok: true,
     version: appVersion,
@@ -988,6 +988,7 @@ function buildHealthPayload() {
       exploreLookVariation: true,
       exploreArtDirection: true,
       exploreCharacterDesign: true,
+      exploreSmartVariations: true,
       projectCanvases: true,
       skillDirector: true,
       creativeReasoningV2: true,
@@ -1024,6 +1025,8 @@ function buildHealthPayload() {
     openAiTextKeyConfigured: Boolean(openAiTextApiKey),
     openAiImage2ViaFalConfigured: Boolean(process.env.FAL_KEY),
     textLlmProvider: activeLlmProvider(),
+    myNewtLlmProvider,
+    myNewtBestModel: myNewtLlmProvider ? myNewtBestModel(myNewtLlmProvider) : null,
     llmGatewayRouting: true,
     agentLlmProvider: activeLlmProvider("openai"),
     preferredTextLlmProvider,
@@ -1034,10 +1037,20 @@ function buildHealthPayload() {
     skillDirectorVisionFalModel: directorModels.vision.falModel,
     skillDirectorOpenAiModel: directorModels.text.openAiModel,
     skillDirectorAtlasModel: directorModels.text.atlasModel,
-    storyboardFalModel,
-    storyboardOpenAiModel,
-    storyboardVisionFalModel,
-    storyboardVisionOpenAiModel,
+    exploreFalModel: exploreModels.falModel,
+    exploreOpenAiModel: exploreModels.openAiModel,
+    exploreAtlasModel: exploreModels.atlasModel,
+    assistantFalModel: assistantModels.chat.falModel,
+    assistantOpenAiModel: assistantModels.chat.openAiModel,
+    assistantAtlasModel: assistantModels.chat.atlasModel,
+    assistantQuickFalModel: assistantModels.quick.falModel,
+    assistantQuickOpenAiModel: assistantModels.quick.openAiModel,
+    storyboardFalModel: storyboardModels.text.falModel,
+    storyboardOpenAiModel: storyboardModels.text.openAiModel,
+    storyboardAtlasModel: storyboardModels.text.atlasModel,
+    storyboardVisionFalModel: storyboardModels.vision.falModel,
+    storyboardVisionOpenAiModel: storyboardModels.vision.openAiModel,
+    storyboardVisionAtlasModel: storyboardModels.vision.atlasModel,
     falVisionTextModel,
     imageGenerationConcurrency,
     outputDirectory: outputsDir
@@ -2153,7 +2166,7 @@ app.post("/api/node/extract-video-frame", async (req, res) => {
 });
 
 registerAssistantRoutes(app, { normalizedMediaInputs, runTextLlm, runMediaDescriptionLlm,
-  falTextModel: smartTextFalModel, openAiTextModel: smartTextOpenAiModel, sampleVideos: sampleSmartTextVideos,
+  models: assistantModels, sampleVideos: sampleSmartTextVideos,
   estimateTextProcessingCost, appendHistory, projectFromBody, nodeFromBody });
 
 app.post("/api/node/process-text", async (req, res) => {
@@ -3013,7 +3026,7 @@ app.post("/api/node/storyboard-qc", async (req, res) => {
     const reviewed = qcProvider
       ? await reviewStoryboardQc(qcInput, {
           connection: { provider: qcProvider, key: activeLlmCredential(qcProvider) },
-          model: `${storyboardVisionOpenAiModel}|${storyboardVisionFalModel}`,
+          model: JSON.stringify(storyboardModels.vision),
           policy: storyboardQcReviewPrompt({ adaptiveQc: true, qcMode: qcInput.qcMode }),
           recordUsage: (value, tier) => recordStoryboardLlmUsage(value, req.body, `Storyboard QC (${tier})`)
         })
@@ -9342,7 +9355,7 @@ async function runTextLlm({
       logs: true
     }, { route, model: falModel }, route.startsWith("storyboard-")
       ? createStoryboardFalClient({ credentials: key, endpoint: skillDirectorLlmEndpoint, model: falModel })
-      : ["smart-text", "assistant-chat"].includes(route) ? createSingleSubmissionFalClient({ credentials: key, endpoint: skillDirectorLlmEndpoint, model: falModel })
+      : route.startsWith("explore-") || ["smart-text", "assistant-chat"].includes(route) ? createSingleSubmissionFalClient({ credentials: key, endpoint: skillDirectorLlmEndpoint, model: falModel })
       : createFalClient({ credentials: key }));
     const text = extractFalText(data).trim();
     return checkedCreativeLlmResult({
@@ -9381,7 +9394,7 @@ function checkedCreativeLlmResult(result, data, route) {
       throw new Error(`${result.provider} returned an incomplete or failed response. Existing work has been preserved.`);
     }
     const validated = validateCreativeResponse(data, { ...result, route });
-    if (["explore-plan", "vector-layer-names", "look-style-analysis", "look-create-analysis"].includes(route)) result.text = JSON.stringify(validated);
+    if (["explore-plan", "explore-variations", "vector-layer-names", "look-style-analysis", "look-create-analysis"].includes(route)) result.text = JSON.stringify(validated);
     if (!result.text) throw new Error(`${result.provider} returned no text.`);
     return result;
   } catch (error) {
@@ -9424,7 +9437,7 @@ async function runMediaDescriptionLlm({
       logs: true
     }, { route, model: falModel }, route.startsWith("storyboard-")
       ? createStoryboardFalClient({ credentials: key, endpoint, model: falModel })
-      : ["smart-text", "assistant-chat", "look-style-analysis", "look-create-analysis"].includes(route) ? createSingleSubmissionFalClient({ credentials: key, endpoint, model: falModel })
+      : route.startsWith("explore-") || ["smart-text", "assistant-chat", "look-style-analysis", "look-create-analysis"].includes(route) ? createSingleSubmissionFalClient({ credentials: key, endpoint, model: falModel })
       : createFalClient({ credentials: key }));
     return checkedCreativeLlmResult({
       text: extractFalText(data).trim(),
@@ -11755,8 +11768,7 @@ ${directorExpansionInstruction
   const result = await runTextLlm({
     prompt,
     systemPrompt: `You are NewtNode's senior storyboard director. Return only valid JSON.\n\n${storyboardReasoningSkill}`,
-    falModel: storyboardFalModel,
-    openAiModel: storyboardOpenAiModel,
+    ...storyboardModels.text,
     responseMimeType: "application/json",
     reasoningEffort: "high",
     route: "storyboard-plan"
@@ -11985,8 +11997,7 @@ async function reviewStoryboardFrameWithOpenAi({
     mediaType: "image",
     prompt,
     systemPrompt: "Return only valid JSON for storyboard quality control. Do not use markdown.",
-    falModel: storyboardVisionFalModel,
-    openAiModel: storyboardVisionOpenAiModel,
+    ...storyboardModels.vision,
     responseMimeType: "application/json",
     reasoningEffort,
     connection,
@@ -12043,8 +12054,7 @@ async function storyboardExportDescriptions({ sceneName = "Storyboard", sceneDes
       [frame.shot, frame.lens, frame.angle].filter(Boolean).join(", ")
     ].filter(Boolean).join("\n")).join("\n\n");
     const result = await runTextLlm({
-      falModel: storyboardFalModel,
-      openAiModel: storyboardOpenAiModel,
+      ...storyboardModels.text,
       responseMimeType: "application/json",
       reasoningEffort: "high",
       route: "storyboard-export-captions",
@@ -12131,8 +12141,7 @@ Rules:
         mediaType: "image",
         prompt,
         systemPrompt: "Return only valid JSON with concise production-board captions in the supplied frame order.",
-        falModel: storyboardVisionFalModel,
-        openAiModel: storyboardVisionOpenAiModel,
+        ...storyboardModels.vision,
         responseMimeType: "application/json",
         reasoningEffort: "high",
         route: "storyboard-export-visual-captions"

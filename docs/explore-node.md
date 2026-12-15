@@ -47,15 +47,15 @@ Approving a saved draft reuses its exact model assignments, resolved looks, form
 
 Select an image to make it the active output. Double-click opens the standard image viewer. A star saves a favorite in this node. Choose **Revise** to develop one result. The selected image and its saved creative prompt are the starting point, even if the batch brief has changed. For planned revisions, choose Current brief to deliberately use the new text instead. Connected visual references and current look settings still apply. Revisions add new images and leave the source intact.
 
-- **More Like This** is the first option when you open Revise. It reuses the selected direction without a new planning call. Choose **Generations** (1 to 25, default 1) to make close variations. All use the same source image and revision model. The count is separate from Directions and starts at one for a new source. Results without a saved direction prompt default to Refine instead.
-- **Variation Strength** beside Generations controls how much each image changes, not how many you get. Each new source starts at **Moderate** (50) for a prominent change. Choose **Slight** (25) for small details or **Off** (0) for standard More Like This. **Strong** (75) pairs changes; **Bold** (100) asks for differences you can see in the thumbnail. In Character Design that could mean a flared coat and a new stance on the same character. A connected Character keeps its wardrobe and identity, so variations focus on pose and expression. A connected Image / Product locks the scene and framing, so the changes target lighting, contrast and texture. Direction Details shows the requested change.
+- **More Like This** is the first option when you open Revise. Above zero strength, one visual planning request examines the selected image and proposes a different edit for each generation. It also considers recent variations of that same image. Choose **Generations** (1 to 25, default 1) to make close variations. All use the same source image and revision model. The count is separate from Directions and starts at one for a new source. Results without a saved direction prompt default to Refine instead.
+- **Variation Strength** beside Generations controls how much each image changes, not how many you get. Each new source starts at **Moderate** (50) for a prominent change. Use **Off** (0) to reuse the direction without planning, 1-30 for subtle detail, 31-70 for a visible design change, or 71-100 for a bold reinterpretation that keeps the original concept recognizable. In Character Design that could mean a flared coat and a new stance on the same character. A connected Character keeps its wardrobe and identity, so variations focus on pose and expression. A connected Image / Product locks the scene and framing, so the changes target lighting, contrast and texture. Direction Details shows the requested change.
 - Refine applies a written adjustment.
 - Edit Prompt lets you rewrite the selected image prompt directly and generate a single image without another planning call.
 - Push Further develops a bolder child direction.
 - Combine uses A as the base. Choose a second image B and describe which qualities to take from each.
 - Direction Details shows the creative prompt with a copy action, revision note, links to available parent images, style and grade, art direction and full submitted prompt where available.
 
-Review prompts applies to Refine, Push Further and Combine. Edit Prompt and More Like This already have a prompt and bypass planning.
+Review prompts applies to Refine, Push Further and Combine. Edit Prompt and More Like This go straight to generation once the prompt or variation edits are ready.
 
 New images append to a compact horizontal thumbnail strip. Removing a result removes it from this node only; the local file and History remain. **Images output** is Explore's only output. Connect it to Preview to browse the entire collection at full resolution, retaining direction names. Connecting it to other image inputs uses the selected image.
 
@@ -63,7 +63,7 @@ The former Style input, Selected style output, Style brief output and Advanced O
 
 ## Cost and recovery
 
-Planning uses the existing OpenAI creative-model provider routing. Image generation uses the existing image providers, output storage and History/Stats. API Cost visibility follows Workspace settings. Planning is billed separately, so the full exploration price is variable; More Like This and Edit Prompt can show the existing image estimate.
+Planning defaults to GPT-6.3 Astra on Fal and direct OpenAI, or GPT-6 Astra on Atlas. Image generation uses the existing image providers, output storage and History/Stats. API Cost visibility follows Workspace settings. Planning is billed separately, so the total cost varies. Edit Prompt and More Like This at zero strength can show the image-only estimate.
 
 Images run sequentially. Stop lets the submitted image finish and leaves the rest unsubmitted. Resume uses the saved plan, references and original image settings, not newly edited settings. Successful siblings are never repeated by Resume.
 

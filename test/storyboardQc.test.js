@@ -201,7 +201,7 @@ test("real review adapter sends prepared snapshots, provider connection, effort 
     storyboardQcCharacterInputs, storyboardQcUnavailable,
     storyboardQcReviewPrompt: getFunction("storyboardQcReviewPrompt", { storyboardPromptPolicy, storyboardContinuityRules }),
     normalizeStoryboardQcResult: getFunction("normalizeStoryboardQcResult", { normalizeChoice: (value, options, fallback) => options.includes(value) ? value : fallback }),
-    storyboardVisionFalModel: "mock-fal", storyboardVisionOpenAiModel: "mock-direct",
+    storyboardModels: { vision: { falModel: "mock-fal", openAiModel: "mock-direct" } },
     parseStoryboardPlanJson: JSON.parse, estimateTextProcessingCost: () => ({ amountUsd: 0.12 }),
     runMediaDescriptionLlm: async body => { request = body; return { text: JSON.stringify(pass), usages: [] }; }
   });

@@ -341,13 +341,45 @@ test("Director unlocked sections remain editable and revisions have a real runne
   assert.ok(myNewtRunStages.skillDirector.includes("revise")); assert.ok(!myNewtRunStages.skillDirector.includes("scene"));
 });
 
-test("Auto uses Sol for creative work, Best opts into Astra, and Economy never upgrades itself", () => {
-  const routine = myNewtReasoningProfile({ reasoningMode: "auto" }, { brief: "Connect the image to Preview" });
-  const creative = myNewtReasoningProfile({ reasoningMode: "auto" }, { brief: "Create a cinematic storyboard with careful continuity" });
-  assert.equal(routine.model, "gpt-5.6-luna"); assert.equal(creative.model, "gpt-6.2-sol");
-  assert.equal(myNewtReasoningProfile({ reasoningMode: "auto" }, { escalated: true, brief: "Connect the image" }).model, "gpt-6.2-sol");
-  assert.equal(myNewtReasoningProfile({ reasoningMode: "economy" }, { escalated: true, brief: "Creative scene" }).model, "gpt-5.6-luna");
-  assert.equal(myNewtReasoningProfile({ reasoningMode: "best" }, { brief: "Rename a node" }).model, "gpt-6-astra");
+test("Auto diagnoses a failed canvas action once without rerunning it", async t => {
+  const models = [];
+  const { service, start } = await fixture(t, { invoke: async body => {
+    models.push(body.model);
+    if (models.length === 1) return response("update", { nodeId: "image", patch: { prompt: "Sky" }, stepId: "main" });
+    if (models.length === 2) return response("read", { nodeIds: ["image"] });
+    return response("ask", { message: "Confirm the change" });
+  } });
+  const job = await start({ allowExisting: true });
+  const action = { ...owner, actionId: job.pending.id, clientId: "test" };
+  await service.claim(job.id, action);
+  await service.complete(job.id, { ...action, result: { error: "Update failed" }, snapshot: snapshot() });
+  await wait(service);
+  assert.deepEqual(models, ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-sol"]);
+  assert.equal(service.jobs.get(job.id).status, "waiting");
+});
+
+test("Auto saves Astra for demanding planning and specific reasoning steps", () => {
+  const auto = (brief, context) => myNewtReasoningProfile({ reasoningMode: "auto" }, { brief, ...context });
+  const routine = auto("Connect the image to Preview");
+  const creative = auto("Plan a cinematic scene");
+  assert.equal(routine.model, "gpt-5.6-luna");
+  assert.equal(creative.model, "gpt-6.2-sol");
+  assert.equal(auto("Make four images of broken glass", { referenceCount: 4 }).model, creative.model);
+  assert.equal(auto("Rename the multi-node group", { referenceCount: 4 }).model, routine.model);
+  for (const brief of ["Create a cinematic storyboard with careful continuity", "Build a multi-node workflow",
+    "Create a storyboard then animate each shot in Director",
+    "Develop a campaign for a product launch", "Choose an art direction", "Critique these renders",
+    "Diagnose the failed workflow", "Compare the reference images"]) {
+    assert.equal(auto(brief).model, "gpt-6.3-astra", brief);
+    assert.notEqual(auto(brief, { planning: false }).model, "gpt-6.3-astra", brief);
+  }
+  for (const signal of ["visualReview", "failedStep", "escalated"]) {
+    const context = { planning: false, [signal]: true };
+    assert.equal(auto("Connect the image", context).model, "gpt-6.3-astra");
+    assert.equal(auto("Connect the image", { ...context, provider: "atlas" }).model, "gpt-6-astra");
+    assert.equal(myNewtReasoningProfile({ reasoningMode: "economy" }, context).model, routine.model);
+  }
+  assert.equal(myNewtReasoningProfile({ reasoningMode: "best" }, { brief: "Rename a node" }).model, "gpt-6.3-astra");
   assert.ok(myNewtReasoningAllowance(routine, 10000) < myNewtReasoningAllowance(creative, 10000) / 10);
 });
 
@@ -355,6 +387,7 @@ test("reasoning prices use each model's actual input, cache, and output rates", 
   const usage = { input_tokens: 1000000, output_tokens: 1000000, input_tokens_details: { cached_tokens: 200000, cache_write_tokens: 100000 } };
   assert.ok(Math.abs(myNewtTokenCost("gpt-5.6-luna", usage) - 1.369) < 1e-9);
   assert.equal(myNewtTokenCost("gpt-6-astra", usage), 58.45);
+  assert.equal(myNewtTokenCost("gpt-6.3-astra", { input_tokens: 1000, output_tokens: 1000 }), 0.048);
   assert.ok(Math.abs(myNewtTokenCost("gpt-6.2-sol", { input_tokens: 100000, output_tokens: 1000,
     input_tokens_details: { cached_tokens: 20000, cache_write_tokens: 10000 } }) - 0.177) < 1e-9);
   assert.equal(myNewtTokenCost("gpt-6.2-sol", { input_tokens: 300000, output_tokens: 1000 }), 1.215);

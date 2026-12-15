@@ -90,9 +90,9 @@ test("medium, reference authority and cinematic craft are explicit rather than a
 });
 
 test("Astra structured output and Fal local validation reject malformed, duplicate and incomplete plans", () => {
-  const request = { route: "explore-plan", model: "gpt-6-astra", prompt: "test", responseMimeType: "application/json", reasoningEffort: "medium" };
+  const request = { route: "explore-plan", model: "gpt-6.3-astra", prompt: "test", responseMimeType: "application/json", reasoningEffort: "medium" };
   assert.equal(openAiLlmBody(request).text.format.type, "json_schema");
-  assert.equal(falLlmInput({ ...request, model: "openai/gpt-6-astra" }).reasoning, true);
+  assert.equal(falLlmInput({ ...request, model: "openai/gpt-6.3-astra" }).reasoning, true);
   const plan = { directions: [direction(), direction("Reflections")] };
   assert.deepEqual(validateExplorePlan(plan, 2), plan);
   assert.throws(() => validateExplorePlan(plan, 3), /expected/);
@@ -102,7 +102,7 @@ test("Astra structured output and Fal local validation reject malformed, duplica
 });
 
 test("Explore gives Fal the exact output contract, including string palettes and no echoed look fields", () => {
-  const body = falLlmInput({ model: "openai/gpt-6-astra", route: "explore-plan", prompt: "Brief", systemPrompt: explorePlanningInstructions });
+  const body = falLlmInput({ model: "openai/gpt-6.3-astra", route: "explore-plan", prompt: "Brief", systemPrompt: explorePlanningInstructions });
   assert.ok(body.system_prompt.includes(JSON.stringify(explorePlanSchema)));
   assert.match(body.system_prompt, /Palette is one descriptive string, never an array or object/);
   assert.match(body.system_prompt, /request metadata are inputs only/);
@@ -140,7 +140,15 @@ function runnerFixture(patch = {}, options = {}) {
   let data = { ...exploreDefaults(), directionCount: 2, prompt: "Bottle", ...patch }, plans = 0, generations = [], planningRequests = [];
   const run = (confirmNewBatch = false) => runExploreGeneration({ node: { id: "explore-test", data, type: "explore" }, prompt: data.prompt, references: options.references || [], workflowContext: { projectId: "test" }, confirmNewBatch,
     update: update => { data = { ...data, ...structuredClone(update) }; options.onUpdate?.(data); }, shouldStop: options.shouldStop,
-    plan: async request => { plans++; planningRequests.push(request); return options.plan ? options.plan(request) : { directions: Array.from({ length: request.count }, (_, index) => direction(`Direction ${index + 1}`)) }; },
+    plan: async request => {
+      plans++;
+      planningRequests.push(request);
+      if (options.plan) return options.plan(request);
+      if (request.action === "more") return {
+        edits: Array.from({ length: request.count }, (_, i) => `Edit visible feature ${request.previousVariations.length + i + 1}.`)
+      };
+      return { directions: Array.from({ length: request.count }, (_, index) => direction(`Direction ${index + 1}`)) };
+    },
     generate: async args => { generations.push(args); if (options.generate) return options.generate(args, generations.length); return [item(`Image ${generations.length}`)]; }
   });
   return { run, data: () => data, plans: () => plans, generations, planningRequests, patch: patch => { data = { ...data, ...patch }; } };
@@ -254,7 +262,8 @@ test("random batches save actual looks per result, resume the same choices and r
   const chosen = fixture.data().resultItems[1];
   fixture.patch({ exploreAction: "more", exploreParentIndexes: [1], styleFamily: "Random", gradePreset: "Random" });
   await fixture.run();
-  assert.equal(fixture.plans(), 1);
+  assert.equal(fixture.plans(), 2);
+  assert.deepEqual(fixture.planningRequests[1].directionLooks, [request.directionLooks[1]]);
   assert.equal(fixture.data().resultItems.at(-1).exploreSettings.styleFamily, chosen.exploreSettings.styleFamily);
   assert.equal(fixture.data().resultItems.at(-1).exploreSettings.gradePreset, chosen.exploreSettings.gradePreset);
   const refined = exploreRequest(input({ data: { styleFamily: "Random", gradePreset: "Random" }, action: "refine", parents: [chosen], note: "Softer highlights" }));
@@ -281,6 +290,7 @@ test("new look requests require updated backend support before paid planning", a
   assert.equal(posts, 1);
   characterDesign = true;
   await nodeApi.planExplore(casting);
+  await assert.rejects(nodeApi.planExplore({ ...request, action: "more" }), /image-aware variations/);
   assert.equal(posts, 2);
 });
 
@@ -439,7 +449,7 @@ test("mixed model choices migrate once, deduplicate and keep branches to one ima
     const fixture = runnerFixture({ ...saved, prompt: "Bottle", exploreAction: action, resultItems: [parent, item("Second")],
       exploreNote: "Focus on texture", exploreParentIndexes: action === "combine" ? [0, 1] : [0] });
     await fixture.run();
-    assert.equal(fixture.plans(), action === "more" ? 0 : 1);
+    assert.equal(fixture.plans(), 1);
     assert.deepEqual(fixture.generations.map(args => args.node.data.model), ["Nano Banana 3"]);
   }
   const changed = runnerFixture({ exploreAction: "more", resultItems: [parent], exploreParentIndexes: [0], exploreExtraModels: ["Seedream 5.5"] });
@@ -459,10 +469,12 @@ test("the default run plans and generates all nine images with Flare medium qual
   }
 });
 
-test("More Like This defaults to Moderate 50 with the selected image and no new plan", async () => {
+test("More Like This defaults to Moderate 50 with the selected image and one visual plan", async () => {
   const fixture = runnerFixture({ resultItems: [item()], exploreAction: "more", exploreParentIndexes: [0], variations: 2 });
   await fixture.run();
-  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.plans(), 1);
+  assert.equal(fixture.planningRequests[0].variationStrength, 50);
+  assert.equal(fixture.planningRequests[0].parents[0].url, item().url);
   assert.equal(fixture.generations.length, 1);
   assert.equal(fixture.generations[0].imagePromptItems[0].url, item().url);
   assert.match(fixture.generations[0].imagePromptItems[0].label, /direction/);
@@ -473,6 +485,7 @@ test("More Like This defaults to Moderate 50 with the selected image and no new 
 test("More Like This respects an explicit Off instead of applying Moderate", async () => {
   const fixture = runnerFixture({ resultItems: [item()], exploreAction: "more", exploreParentIndexes: [0], exploreVariationStrength: 0 });
   await fixture.run();
+  assert.equal(fixture.plans(), 0);
   assert.match(fixture.generations[0].prompt, /Create a close variation/);
   assert.doesNotMatch(fixture.generations[0].prompt, /Variation strength:/);
 });
@@ -481,7 +494,7 @@ test("legacy Variation Strength queues retain their original cues and zero stays
   const fixture = runnerFixture({ resultItems: [item()], exploreAction: "more", exploreParentIndexes: [0], exploreVariationStrength: 25 });
   await fixture.run();
   const { request, direction } = fixture.data().exploreQueue[0];
-  const { variationBrief, ...legacy } = request;
+  const { variationBrief, smartVariation, ...legacy } = request;
   const promptAt = variationStrength => exploreImagePrompt({ ...legacy, variationStrength }, direction);
   assert.match(promptAt(0), /Create a close variation/);
   assert.doesNotMatch(promptAt(0), /Variation strength:/);
@@ -513,18 +526,17 @@ test("More Like This moves from detail to design edits without telling the model
     assert.ok(prompt.indexOf(result.exploreRevision.note) < prompt.indexOf(parent.exploreBrief));
     assert.match(prompt, scope);
     assert.doesNotMatch(prompt, /Unrelated new brief|curious forward lean|Hard directional key|Execute this complete art direction|leave everything else unchanged/);
-    if (strength >= 40) {
-      assert.match(prompt, /alternate design of the same character/);
-      assert.match(result.exploreRevision.note, /outer|silhouette|costume/);
-      assert.equal(result.exploreRevision.note.split(". ").length, strength >= 65 ? 2 : 1);
-    }
+    if (strength > 30) assert.match(prompt, /alternate design of the same character/);
+    assert.equal(fixture.planningRequests.at(-1).variationBrief, parent.exploreBrief);
+    assert.equal(fixture.planningRequests.at(-1).variationStrength, strength);
   }
   const selected = fixture.data().resultItems.at(-1);
   fixture.patch({ exploreAction: "more", exploreParentIndexes: [4] });
   await fixture.run();
   assert.ok(fixture.generations.at(-1).prompt.includes(parent.exploreBrief));
   assert.equal(fixture.generations.at(-1).imagePromptItems[0].url, selected.url);
-  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.plans(), 5);
+  assert.deepEqual(fixture.planningRequests.at(-1).previousVariations, []);
 });
 
 test("Bold rotates designs across single runs, queues distinct siblings and resumes the saved changes", async () => {
@@ -551,7 +563,9 @@ test("Bold rotates designs across single runs, queues distinct siblings and resu
     assert.match(prompt, /Variation strength: 100\/100/);
     assert.ok(prompt.includes(changes[index]));
   });
-  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.plans(), 6);
+  assert.deepEqual(fixture.planningRequests[5].previousVariations, saved.resultItems.slice(1).map(result => result.exploreRevision.note));
+  assert.equal(fixture.planningRequests[5].count, 25);
 });
 
 test("Bold with a Character reference changes pose and expression, never the character design", async () => {
@@ -578,12 +592,11 @@ test("Variation Strength preserves the chosen character and the same per-image c
   const saved = JSON.parse(JSON.stringify(fixture.data()));
   const tweaks = saved.exploreQueue.map(entry => entry.request.slightVariation);
   assert.equal(new Set(tweaks).size, 5);
-  assert.ok(tweaks.some(tweak => tweak.includes("expression")));
-  assert.ok(tweaks.some(tweak => tweak.includes("posture")));
+  assert.equal(fixture.planningRequests[0].references[0].role, "character");
   stop = false;
   fixture.patch({ ...saved, exploreAction: "retry", exploreVariationStrength: 90, creativeTask: "Product" });
   assert.equal((await fixture.run()).status, "complete");
-  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.plans(), 1);
   assert.equal(fixture.generations.length, 5);
   fixture.data().resultItems.slice(1).forEach((result, index) => {
     assert.equal(result.direction.prompt, parent.direction.prompt);
@@ -605,14 +618,14 @@ test("maximum Variation Strength respects image locks, user-edited prompts and t
     references: [{ role: "product", url: "/outputs/locked.png" }]
   });
   await fixture.run();
-  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.plans(), 1);
   const tweaks = fixture.data().exploreQueue.map(entry => entry.request.slightVariation);
   assert.equal(new Set(tweaks).size, 25);
-  for (const { prompt } of fixture.generations) {
+  for (const [index, { prompt }] of fixture.generations.entries()) {
     assert.match(prompt, /Keep the logo intact/);
     assert.match(prompt, /CONTENT LOCK/);
     assert.match(prompt, /Variation strength: 100\/100/);
-    assert.match(prompt, /Required change from the image: (Relight|Use a luminous|Backlight|Concentrate the light|Reverse the dominant)/);
+    assert.ok(prompt.includes(tweaks[index]));
     assert.doesNotMatch(prompt, /alternate design|head tilt|Shift the weight|Relax the posture|Adjust one fold|more curiosity/);
   }
 });
@@ -625,7 +638,7 @@ test("Variation Strength works on one image and does not carry into a different 
   assert.match(fixture.generations[0].prompt, /Strong variation:/);
   fixture.patch({ exploreAction: "refine", exploreNote: "Increase contrast" });
   await fixture.run();
-  assert.equal(fixture.plans(), 1);
+  assert.equal(fixture.plans(), 2);
   assert.doesNotMatch(fixture.generations[1].prompt, /Variation strength:/);
   assert.equal(fixture.data().resultItems.at(-1).exploreRevision.note, "Increase contrast");
 });
@@ -644,7 +657,7 @@ test("More Like This renders siblings of one source and resumes only the remaini
   stop = false;
   fixture.patch({ ...JSON.parse(JSON.stringify(fixture.data())), exploreAction: "retry", exploreMoreCount: 1, exploreExtraModels: [] });
   assert.equal((await fixture.run()).status, "complete");
-  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.plans(), 1);
   assert.equal(fixture.generations.length, 4);
   assert.equal(new Set(fixture.generations.map(entry => entry.prompt)).size, 4);
   assert.equal(fixture.data().exploreDirections.length, 1);
@@ -806,10 +819,10 @@ test("an interrupted More Like This batch can explicitly generate only unsent im
   fixture.patch({ exploreAction: "unsent" });
   await assert.rejects(fixture.run(), /No unfinished/);
   assert.equal(fixture.generations.length, 2);
-  assert.equal(fixture.plans(), 0);
+  assert.equal(fixture.plans(), 1);
   fixture.patch({ exploreAction: "explore", directionCount: 1 });
   assert.equal((await fixture.run(true)).status, "complete");
-  assert.equal(fixture.plans(), 1);
+  assert.equal(fixture.plans(), 2);
 });
 
 test("unsent-only skips failed and completed entries and never runs an active request", async () => {
@@ -839,13 +852,14 @@ test("Explore chimes once after the full batch, not incremental results or a pau
 test("planning route records successful and rejected paid usage, sends labeled images in one request", async () => {
   let handler, calls = [], history = [], output = { directions: [direction(), direction("Reflections")] };
   registerExploreRoutes({ post: (_, fn) => { handler = fn; } }, { runTextLlm: async () => { throw Error("Unexpected text-only call"); },
-    runMediaDescriptionLlm: async args => { calls.push(args); return { text: JSON.stringify(output), provider: "mock", model: "gpt-6-astra", usages: [{ cost: .01 }] }; },
+    runMediaDescriptionLlm: async args => { calls.push(args); return { text: JSON.stringify(output), provider: "mock", model: "gpt-6.3-astra", usages: [{ cost: .01 }] }; },
     recordHistory: async entry => { history.push(entry); }, estimateCost: () => ({ amountUsd: .01 }) });
   const body = { ...exploreRequest(input({ data: { directionCount: 2 }, references: [{ role: "product", label: "Bottle", url: "/outputs/bottle.png" }] })), nodeId: "test" };
   const response = () => ({ code: 200, status(code) { this.code = code; return this; }, json(value) { this.value = value; return this; } });
   const res = response(); await handler({ body }, res);
   assert.equal(res.code, 200);
   assert.equal(calls.length, 1);
+  assert.equal(calls[0].falModel, "openai/gpt-6.3-astra");
   assert.equal(calls[0].inputs[0].label, "product: Bottle");
   assert.equal(history[0].cost.amountUsd, .01);
   output = { directions: [direction()] };
@@ -858,11 +872,83 @@ test("planning route records successful and rejected paid usage, sends labeled i
   assert.equal(calls.length, 2);
 });
 
+test("one Astra vision call plans the entire More Like This batch around the actual selected result", async () => {
+  let handler, edits = ["Broaden the key light on the glass rim.", "Soften the shadow under the bottle."];
+  const calls = [], history = [];
+  registerExploreRoutes({ post: (_, fn) => { handler = fn; } }, {
+    runTextLlm: async () => assert.fail("A variation requires the selected image"),
+    runMediaDescriptionLlm: async options => {
+      calls.push(options);
+      return { text: JSON.stringify({ edits }), model: options.falModel, provider: "fal", usages: [{ cost: .01 }] };
+    },
+    estimateCost: () => ({ amountUsd: .01 }), recordHistory: async entry => history.push(entry)
+  });
+  const invoke = async body => {
+    const res = { status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
+    await handler({ body }, res);
+    if (res.code) throw new Error(res.value.error);
+    return res.value;
+  };
+  const source = { ...item("Glass"), exploreBrief: "An amber bottle on a black plinth." };
+  const fixture = runnerFixture({ resultItems: [item("Other"), source], exploreAction: "more", exploreParentIndexes: [1],
+    exploreMoreCount: 2, exploreVariationStrength: 70, gradePreset: "Warm", styleFamily: "Claymation" }, {
+    references: [{ url: "/outputs/locked.png", role: "product" }, { url: "/outputs/mood.png", role: "mood" }], plan: invoke
+  });
+  await fixture.run();
+  assert.equal(calls.length, 1);
+  const [call] = calls;
+  assert.equal(call.route, "explore-variations");
+  assert.equal(call.falModel, "openai/gpt-6.3-astra");
+  assert.equal(call.openAiModel, "gpt-6.3-astra");
+  assert.equal(call.atlasModel, "gpt-6-astra");
+  assert.deepEqual(call.inputs.map(ref => ref.url), ["/outputs/locked.png", "/outputs/mood.png", source.url]);
+  const context = JSON.parse(call.prompt);
+  assert.equal(context.count, 2);
+  assert.equal(context.brief, source.exploreBrief);
+  assert.equal(context.grade, "Warm");
+  assert.equal(context.styleFamily, "Claymation");
+  assert.equal(context.variationStrength, 70);
+  assert.deepEqual(context.imageRoles, ["product", "mood", "selected image"]);
+  assert.ok(!call.prompt.includes(source.direction.prompt));
+  assert.match(call.systemPrompt, /reference 3/);
+  assert.match(call.systemPrompt, /CONTENT LOCK/);
+  assert.match(call.systemPrompt, /one prominent feature/);
+  const schema = openAiLlmBody({ ...call, model: call.openAiModel }).text.format.schema;
+  assert.deepEqual(schema.required, ["edits"]);
+  assert.ok(falLlmInput({ ...call, model: call.falModel }).system_prompt.includes(JSON.stringify(schema)));
+  assert.equal(history.length, 1);
+  assert.equal(history[0].modelName, call.falModel);
+  assert.equal(history[0].settings.variationStrength, 70);
+  assert.deepEqual(fixture.data().resultItems.slice(2).map(result => result.exploreRevision.note), edits);
+  for (const [index, generation] of fixture.generations.entries()) {
+    assert.ok(generation.prompt.includes(edits[index]));
+    assert.ok(!generation.prompt.includes(edits[1 - index]));
+  }
+
+  const previous = structuredClone(fixture.data());
+  for (const invalid of [["Same edit", "Same EDIT."], ["Only one"], [null, ""], ["x".repeat(501), "Valid"]]) {
+    edits = invalid;
+    fixture.patch({ exploreAction: "more" });
+    await assert.rejects(fixture.run(), /duplicate|expected|incomplete planning/);
+    assert.ok(history.at(-1).error);
+    assert.equal(history.at(-1).cost.amountUsd, .01);
+    assert.deepEqual(fixture.data().exploreQueue, previous.exploreQueue);
+    assert.deepEqual(fixture.data().resultItems, previous.resultItems);
+  }
+  assert.equal(calls.length, 5);
+  assert.equal(history.length, 5);
+  assert.equal(fixture.generations.length, 2);
+  for (const invalid of [{ variationStrength: 0 }, { variationStrength: 101 }, { parents: [] }, { count: 26 }]) {
+    await assert.rejects(invoke({ ...fixture.planningRequests[0], ...invalid }), /Explore|Select one/);
+  }
+  assert.equal(calls.length, 5);
+});
+
 test("planning cleanup reaches the image runner once, preserves old work and records malformed usage without replay", async () => {
   let handler, calls = 0, history = [], invalid = false;
   const output = { directions: [direction(), direction("Reflections")].map(value => ({ ...value, palette: ["Ivory", "Charcoal"], styleFamily: "Extra", gradePreset: "Extra" })) };
   registerExploreRoutes({ post: (_, fn) => { handler = fn; } }, {
-    runTextLlm: async () => { calls++; return { provider: "fal", model: "openai/gpt-6-astra", usage: { cost: .02 }, text: JSON.stringify(invalid ? { directions: [{ ...direction(), palette: { color: "blue" } }] } : output) }; },
+    runTextLlm: async () => { calls++; return { provider: "fal", model: "openai/gpt-6.3-astra", usage: { cost: .02 }, text: JSON.stringify(invalid ? { directions: [{ ...direction(), palette: { color: "blue" } }] } : output) }; },
     recordHistory: async entry => history.push(entry), estimateCost: () => ({ amountUsd: .02 })
   });
   const fixture = runnerFixture({ resultItems: [item("Existing")], styleFamily: "Random", gradePreset: "Random" }, {
@@ -900,13 +986,20 @@ test("planning cleanup reaches the image runner once, preserves old work and rec
 test("the planning route and structured schema accept 25 directions and reject oversized batches", async () => {
   let handler, calls = 0;
   const plan = { directions: Array.from({ length: 25 }, (_, index) => direction(`Look ${index + 1}`)) };
-  const llmRequest = { route: "explore-plan", model: "gpt-6-astra", prompt: "test", responseMimeType: "application/json" };
+  const llmRequest = { route: "explore-plan", model: "gpt-6.3-astra", prompt: "test", responseMimeType: "application/json" };
   assert.equal(openAiLlmBody(llmRequest).text.format.schema.properties.directions.maxItems, 25);
   assert.equal(openAiLlmBody(llmRequest).max_output_tokens, 24000);
-  assert.equal(falLlmInput({ ...llmRequest, model: "openai/gpt-6-astra" }).max_tokens, 24000);
+  assert.equal(falLlmInput({ ...llmRequest, model: "openai/gpt-6.3-astra" }).max_tokens, 24000);
   assert.doesNotThrow(() => validateCreativeResponse({}, { route: "explore-plan", provider: "mock", text: JSON.stringify(plan) }));
   registerExploreRoutes({ post: (_, fn) => { handler = fn; } }, {
-    runTextLlm: async args => { calls++; assert.equal(JSON.parse(args.prompt).count, 25); return { text: JSON.stringify(plan), provider: "mock", model: "gpt-6-astra" }; },
+    runTextLlm: async args => {
+      calls++;
+      assert.equal(JSON.parse(args.prompt).count, 25);
+      assert.equal(args.falModel, "openai/gpt-6.3-astra");
+      assert.equal(args.openAiModel, "gpt-6.3-astra");
+      assert.equal(args.atlasModel, "gpt-6-astra");
+      return { text: JSON.stringify(plan), provider: "mock", model: args.falModel };
+    },
     recordHistory: async () => {}, estimateCost: () => ({ amountUsd: 0 })
   });
   const response = () => ({ code: 200, status(code) { this.code = code; return this; }, json(value) { this.value = value; } });

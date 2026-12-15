@@ -98,7 +98,7 @@ for (const useStoryboardStyle of [undefined, true, false]) {
       cast: [{ tag: "Red", visibility: "visible", position: "screen-left foreground", action: "Removes a jacket", eyeline: "Right" }] };
     const generate = getFunction(server, "generateStoryboardPlanWithOpenAi", {
       assertStoryboardCharacterTags, storyboardDirectorExpansionInstruction, storyboardCastPlanningRules, storyboardCastPlanIssues, storyboardPlanIssues,
-      storyboardPromptPolicy, storyboardReasoningSkill, storyboardFalModel: "mock", storyboardOpenAiModel: "mock",
+      storyboardPromptPolicy, storyboardReasoningSkill, storyboardModels: { text: { falModel: "mock", openAiModel: "mock" } },
       runTextLlm: async (body) => { request = body; calls += 1; return { text: JSON.stringify({ sceneTitle: "Scene", analysis: "Stable geography", frames: [frame] }), usage: {} }; },
       parseStoryboardPlanJson: JSON.parse, estimateTextProcessingCost: () => ({ amountUsd: null })
     });
@@ -144,7 +144,7 @@ for (const useStoryboardStyle of [undefined, true, false]) {
     const review = getFunction(server, "reviewStoryboardFrameWithOpenAi", {
       storyboardQcCharacterInputs, storyboardQcUnavailable, storyboardQcReviewPrompt: getFunction(server, "storyboardQcReviewPrompt", { storyboardPromptPolicy, storyboardContinuityRules }),
       runMediaDescriptionLlm: async (body) => { request = body; return { text: '{"pass":true}', usages: [] }; },
-      storyboardVisionFalModel: "mock", storyboardVisionOpenAiModel: "mock", estimateTextProcessingCost: () => ({}),
+      storyboardModels: { vision: { falModel: "mock", openAiModel: "mock" } }, estimateTextProcessingCost: () => ({}),
       normalizeStoryboardQcResult: (value) => value, parseStoryboardPlanJson: JSON.parse
     });
     await review({ sourceUrl: "/outputs/board.png", characterReferences: [{ tag: "Red", url: "/outputs/red.png" }], framePrompt: "@Red removes a jacket.", useStoryboardStyle });
@@ -207,7 +207,7 @@ test("live route handlers pass the explicit rendering choice through, defaulting
     generateStoryboardPlanWithOpenAi: async (body) => { captured.push(body); return { plan: {} }; },
     reviewStoryboardFrameWithOpenAi: async (body) => { captured.push(body); return { qc: { pass: true } }; },
     createStoryboardQc: ({ review }) => review, readLocalAsset: async () => {},
-    activeLlmCredential: () => "test", storyboardVisionOpenAiModel: "mock", storyboardVisionFalModel: "mock",
+    activeLlmCredential: () => "test", storyboardModels: { vision: { openAiModel: "mock", falModel: "mock" } },
     storyboardQcReviewPrompt: () => "Policy",
     recordStoryboardLlmUsage: async () => {}, normalizeStoryboardPlan: (plan) => plan
   };

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   creativeOpenAiModel, creativeFalModel, creativeSchemas, openAiLlmBody, falLlmInput, creativeFinalOutputText, validateCreativeResponse,
-  directorLlmModels, directorReasoningSkill, storyboardReasoningSkill
+  directorLlmModels, storyboardLlmModels, exploreLlmModels, assistantLlmModels, directorReasoningSkill, storyboardReasoningSkill
 } from "../server/creative-llm.js";
 import { myNewtTokenCost } from "../src/myNewt/intelligence.js";
 import { storyboardDirectorExpansionInstruction } from "../src/storyboardShotExpansion.js";
@@ -22,11 +22,16 @@ const directorModels = directorLlmModels({});
 const output = JSON.stringify({ styleDirection: "Muted color, motivated light, restrained performances." });
 const request = { route, prompt: "A quiet scene", systemPrompt: "Return JSON only", reasoningEffort: "high", responseMimeType: "application/json" };
 
-test("only Director selects Astra 6.3 for text and vision on Fal and OpenAI", () => {
+test("Director, Storyboard, Explore and chat select Astra 6.3 for text and vision on Fal and OpenAI", () => {
   assert.equal(creativeOpenAiModel, "gpt-6-astra");
   assert.equal(creativeFalModel, "openai/gpt-6-astra");
   assert.deepEqual(directorModels.text, { falModel: "openai/gpt-6.3-astra", openAiModel: "gpt-6.3-astra", atlasModel: "gpt-6-astra" });
   assert.deepEqual(directorModels.vision, directorModels.text);
+  assert.deepEqual(exploreLlmModels({}), directorModels.text);
+  assert.deepEqual(storyboardLlmModels({}), directorModels);
+  const assistant = assistantLlmModels({});
+  assert.deepEqual(assistant.chat, directorModels.text);
+  assert.deepEqual(assistant.quick, { falModel: "openai/gpt-6-sol", openAiModel: "gpt-6-sol" });
   const body = openAiLlmBody({ ...request, model: directorModels.text.openAiModel });
   assert.equal(body.reasoning.effort, "high");
   assert.equal(body.text.format.type, "json_schema");
@@ -34,6 +39,21 @@ test("only Director selects Astra 6.3 for text and vision on Fal and OpenAI", ()
   assert.equal(body.store, false);
   assert.ok(body.max_output_tokens >= 8000);
   for (const key of ["temperature", "top_p", "logprobs"]) assert.equal(Object.hasOwn(body, key), false);
+});
+
+test("Storyboard and Chat Model keep their independent overrides and legacy shortcut settings", () => {
+  const env = {
+    STORYBOARD_FAL_MODEL: "plan", STORYBOARD_QC_FAL_MODEL: "qc", STORYBOARD_OPENAI_MODEL: "shared",
+    STORYBOARD_VISION_OPENAI_MODEL: "vision", STORYBOARD_ATLAS_MODEL: "atlas",
+    ASSISTANT_FAL_MODEL: "conversation", SMART_TEXT_FAL_MODEL: "shortcut"
+  };
+  const { text, vision } = storyboardLlmModels(env);
+  assert.deepEqual(text, { falModel: "plan", openAiModel: "shared", atlasModel: "atlas" });
+  assert.deepEqual(vision, { falModel: "qc", openAiModel: "vision", atlasModel: "atlas" });
+  assert.equal(storyboardLlmModels({ ...env, STORYBOARD_VISION_FAL_MODEL: "visual" }).vision.falModel, "visual");
+  assert.equal(assistantLlmModels(env).chat.falModel, "conversation");
+  assert.equal(assistantLlmModels(env).quick.falModel, "shortcut");
+  assert.deepEqual(directorLlmModels(env), directorModels);
 });
 
 test("Director keeps legacy overrides and allows independent Fal vision and Atlas models", () => {
@@ -229,12 +249,15 @@ test("Explore text and vision adapters forward the locally normalized plan witho
       const api = adapterFixture({ provider, data: provider === "fal"
         ? { output: text, usage: { cost: .023 } }
         : { status: "completed", output_text: text, usage: { input_tokens: 1000, output_tokens: 100 } },
-      onRequest: (_url, body) => {
+      onRequest: (_url, body, _context, client) => {
         calls++;
-        if (provider === "fal") assert.ok(body.system_prompt.includes(JSON.stringify(explorePlanSchema)));
-        else assert.deepEqual(body.text.format.schema, explorePlanSchema);
+        assert.equal(body.model, provider === "atlas" ? "openai/gpt-6-astra" : provider === "fal" ? "openai/gpt-6.3-astra" : "gpt-6.3-astra");
+        if (provider === "fal") {
+          assert.equal(client.singleSubmission, true);
+          assert.ok(body.system_prompt.includes(JSON.stringify(explorePlanSchema)));
+        } else assert.deepEqual(body.text.format.schema, explorePlanSchema);
       } });
-      const options = { ...request, route: "explore-plan", systemPrompt: explorePlanningInstructions, inputs: [{ url: "/outputs/reference.png" }] };
+      const options = { ...request, ...exploreLlmModels({}), route: "explore-plan", systemPrompt: explorePlanningInstructions, inputs: [{ url: "/outputs/reference.png" }] };
       const result = await (vision ? api.runMediaDescriptionLlm(options) : api.runTextLlm(options));
       const normalized = JSON.parse(result.text).directions[0];
       assert.equal(normalized.palette, "Ivory, Charcoal");
@@ -242,6 +265,32 @@ test("Explore text and vision adapters forward the locally normalized plan witho
       assert.equal(normalized.prompt, direction.prompt); assert.equal(calls, 1);
       assert.ok((result.usage || result.usages[0]).cost > 0);
     }
+  }
+});
+
+test("Explore variations send one visual request with the edit schema on each provider", async () => {
+  const text = JSON.stringify({ edits: ["Round the visible corner of the collar."] });
+  for (const provider of ["fal", "openai", "atlas"]) {
+    let calls = 0;
+    const api = adapterFixture({ provider, data: provider === "fal" ? { output: text } : { status: "completed", output_text: text },
+      onRequest: (url, body, _context, client) => {
+        calls++;
+        if (provider === "fal") {
+          assert.equal(client.singleSubmission, true);
+          assert.equal(url, "openrouter/router/vision");
+          assert.equal(body.model, "openai/gpt-6.3-astra");
+          assert.deepEqual(body.image_urls, ["/outputs/selected.png"]);
+          assert.ok(body.system_prompt.includes(JSON.stringify(creativeSchemas["explore-variations"])));
+        } else {
+          assert.equal(body.model, provider === "atlas" ? "openai/gpt-6-astra" : "gpt-6.3-astra");
+          assert.deepEqual(body.text.format.schema, creativeSchemas["explore-variations"]);
+        }
+      }
+    });
+    const result = await api.runMediaDescriptionLlm({ ...request, ...exploreLlmModels({}), route: "explore-variations",
+      inputs: [{ url: "/outputs/selected.png" }] });
+    assert.equal(result.text, text);
+    assert.equal(calls, 1);
   }
 });
 
@@ -356,14 +405,14 @@ test("Storyboard planning passes its verified Astra contract and rejects collaps
   const shotList = "CUT 1 - A child plays soccer, then the camera rises to a bird's eye view of the entire field, then ascends above the clouds.";
   const plan = { sceneTitle: "Soccer", analysis: "A continuous ascent.", frames: [1, 2, 3].map((number) => ({ number, notes: "CUT 1 - keyframe", prompt: `Visual state ${number}`, cast: [] })) };
   const deps = { storyboardDirectorExpansionInstruction, storyboardPlanIssues, storyboardReasoningSkill, assertStoryboardCharacterTags, storyboardCastPlanningRules, storyboardCastPlanIssues, storyboardPromptPolicy,
-    storyboardFalModel: creativeFalModel, storyboardOpenAiModel: creativeOpenAiModel,
+    storyboardModels: storyboardLlmModels({}),
     runTextLlm: async (body) => {
-      assert.equal(body.openAiModel, creativeOpenAiModel);
-      assert.equal(body.falModel, creativeFalModel);
+      assert.equal(body.openAiModel, "gpt-6.3-astra");
+      assert.equal(body.falModel, "openai/gpt-6.3-astra");
       assert.equal(body.reasoningEffort, "high");
       assert.match(body.prompt, /child plays soccer/);
       assert.match(body.prompt, /Within one continuous CUT/);
-      return { text: JSON.stringify(plan), usage: { cost: 0.03 }, provider: "fal", model: creativeFalModel };
+      return { text: JSON.stringify(plan), usage: { cost: 0.03 }, provider: "fal", model: body.falModel };
     },
     estimateTextProcessingCost: ({ usage }) => ({ amountUsd: usage.cost }), parseStoryboardPlanJson: JSON.parse
   };
@@ -373,7 +422,7 @@ test("Storyboard planning passes its verified Astra contract and rejects collaps
   await assert.rejects(generate({ sceneDescription: "Soccer", frameCount: 3, directorShotList: shotList }), (error) => {
     assert.match(error.message, /at least 3 keyframes/);
     assert.equal(error.cost.amountUsd, 0.03);
-    assert.equal(error.llmResult.model, creativeFalModel);
+    assert.equal(error.llmResult.model, "openai/gpt-6.3-astra");
     return true;
   });
 });

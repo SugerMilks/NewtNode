@@ -2,7 +2,7 @@ import { nodeApi } from "../api/newtApi.js";
 import { workflowContextPayload } from "../workflowContext.js";
 import { normalizeExploreData, exploreModelPlan, exploreRequest, exploreDirectionRequest, validateExplorePlan,
   exploreImagePrompt, exploreSelectionPatch, exploreMaxDirections, exploreSourcePrompt, exploreResumeItems, approveExploreDraft, editedExploreDirection,
-  exploreVariationCues, exploreVariationLevel } from "../explore.js";
+  validateExploreEdits, exploreVariationLevel } from "../explore.js";
 import { appendedNodeResultState } from "../nodeRunner.js";
 import { runImageModelGeneration } from "./mediaModels.js";
 
@@ -50,6 +50,7 @@ export async function runExploreGeneration({ node, prompt, references, style, ca
         parent.label = `Direction ${index ? "B" : "A"}: ${parent.label}`;
       });
     }
+    const submitPlan = extra => plan({ ...request, ...extra, ...workflowContextPayload(workflowContext), nodeId: node.id, nodeTitle: data.title });
     let planned;
     if (edited) {
       planned = [edited];
@@ -58,7 +59,7 @@ export async function runExploreGeneration({ node, prompt, references, style, ca
       planned = [parents[0].direction];
     } else {
       update({ exploreProgress: "Developing art directions..." });
-      const response = await plan({ ...request, ...workflowContextPayload(workflowContext), nodeId: node.id, nodeTitle: data.title });
+      const response = await submitPlan();
       planned = validateExplorePlan(response, request.count).directions;
       warning = response.warning || "";
     }
@@ -74,9 +75,13 @@ export async function runExploreGeneration({ node, prompt, references, style, ca
       request.variationBrief = parent.direction.userEdited || data.exploreUseCurrentBrief ? request.prompt
         : parent.exploreBrief && parent.exploreBrief !== parent.direction.prompt ? parent.exploreBrief : "";
       request.variationStrength = strength;
-      const previous = results.filter(item => item.exploreRevision?.action === "more" && item.direction?.parentUrls?.[0] === parent.url)
-        .map(item => item.exploreRevision.note);
-      tweaks = exploreVariationCues(request, variations, Math.random, previous);
+      const previousVariations = results.filter(item => item.exploreRevision?.action === "more" && item.direction?.parentUrls?.[0] === parent.url)
+        .map(item => item.exploreRevision.note).filter(Boolean).slice(-exploreMaxDirections);
+      update({ exploreProgress: "Developing variations..." });
+      const response = await submitPlan({ count: variations, previousVariations });
+      tweaks = validateExploreEdits(response, variations).edits;
+      warning = response.warning || "";
+      request.smartVariation = true;
     }
     queue = planned.flatMap((direction, index) => {
       const resolved = exploreDirectionRequest(request, index);

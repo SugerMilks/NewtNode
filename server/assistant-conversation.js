@@ -1,7 +1,6 @@
 import { assistantLimits, normalizeAssistantRequest, buildAssistantPrompt, assistantInstructions, parseAssistantResponse } from "../src/assistantConversation.js";
 import { assistantKnowledge } from "./assistant-knowledge.js";
-import { creativeFinalOutputText } from "./creative-llm.js";
-import { resolveSmartTextFalModel, resolveSmartTextOpenAiModel } from "../src/smartTextModel.js";
+import { assistantLlmModels, creativeFinalOutputText } from "./creative-llm.js";
 
 function validatedVideoReview(review, inputs) {
   const invalid = () => { throw new Error("Assistant video review did not complete. Existing conversation and prompt have been kept."); };
@@ -28,10 +27,9 @@ function validatedVideoReview(review, inputs) {
   return { frames, videos };
 }
 
-/** One conversational request through the same injected Sol adapters as Smart Text. */
+/** Only the two explicit shortcuts use Sol, regardless of the message or attachments. */
 export async function processAssistantConversation(request, {
-  runTextLlm, runMediaDescriptionLlm, sampleVideos,
-  falTextModel = resolveSmartTextFalModel(process.env), openAiTextModel = resolveSmartTextOpenAiModel(process.env)
+  runTextLlm, runMediaDescriptionLlm, sampleVideos, models = assistantLlmModels()
 }) {
   request = normalizeAssistantRequest(request);
   const needsVision = request.imageInputs.length > 0 || request.videoInputs.length > 0;
@@ -42,7 +40,8 @@ export async function processAssistantConversation(request, {
     : { frames: [], videos: [] };
   const prompt = buildAssistantPrompt(request, review.frames);
   const options = {
-    prompt, systemPrompt: assistantInstructions(await assistantKnowledge(request)), falModel: falTextModel, openAiModel: openAiTextModel,
+    prompt, systemPrompt: assistantInstructions(await assistantKnowledge(request)),
+    ...(request.quickAction ? models.quick : models.chat),
     responseMimeType: "application/json", reasoningEffort: "low",
     route: "assistant-chat"
   };

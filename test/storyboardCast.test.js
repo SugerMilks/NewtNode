@@ -154,7 +154,7 @@ test("QC gets full identity sheets with explicit labels alongside generated and 
   const review = getFunction(server, "reviewStoryboardFrameWithOpenAi", {
     storyboardQcCharacterInputs, storyboardQcUnavailable, storyboardQcReviewPrompt: prompt,
     runMediaDescriptionLlm: async (request) => { captured = request; return { text: '{"pass":true}', usages: [] }; },
-    storyboardVisionFalModel: "mock", storyboardVisionOpenAiModel: "mock", estimateTextProcessingCost: () => ({}),
+    storyboardModels: { vision: { falModel: "mock", openAiModel: "mock" } }, estimateTextProcessingCost: () => ({}),
     normalizeStoryboardQcResult: (value) => value, parseStoryboardPlanJson: JSON.parse
   });
   const refs = resolveStoryboardFrameCast(planned(), characters).references;

@@ -51,7 +51,12 @@ function Harness() {
     try {
       await runExploreGeneration({ node: request, prompt: request.data.prompt, references: connected ? [{ role: "product", label: "Campaign bottle", url: "/outputs/mock-bottle.png" }] : [], workflowContext: {}, update: patch => update(node.id, patch),
         shouldStop: () => ref.current.data.exploreStopRequested, confirmNewBatch: action === "explore-new-batch",
-        plan: async body => { setPlans(value => [...value, body]); setCalls(value => ({ ...value, plan: value.plan + 1 })); return { directions: Array.from({ length: body.count }, (_, index) => ({ name: `${names[index % names.length]} ${index + 1}`, concept: `${names[index % names.length]}: intentional composition ${index + 1}.`, composition: "Asymmetric framing", lighting: "Soft window light", palette: "Red, cyan and neutral gray", treatment: "Editorial photography", styleBrief: "Motivated light, precise color and restrained materials.", prompt: `A perfume bottle with ${names[index % names.length]}, execution ${index + 1}.` })) }; },
+        plan: async body => {
+          setPlans(value => [...value, body]);
+          setCalls(value => ({ ...value, plan: value.plan + 1 }));
+          if (body.action === "more") return { edits: Array.from({ length: body.count }, (_, index) => `Emphasize contour ${index + 1} on the selected design.`) };
+          return { directions: Array.from({ length: body.count }, (_, index) => ({ name: `${names[index % names.length]} ${index + 1}`, concept: `${names[index % names.length]}: intentional composition ${index + 1}.`, composition: "Asymmetric framing", lighting: "Soft window light", palette: "Red, cyan and neutral gray", treatment: "Editorial photography", styleBrief: "Motivated light, precise color and restrained materials.", prompt: `A perfume bottle with ${names[index % names.length]}, execution ${index + 1}.` })) };
+        },
         generate: async args => {
           await new Promise(resolve => setTimeout(resolve, 700));
           setCalls(value => ({ ...value, images: value.images + 1 }));

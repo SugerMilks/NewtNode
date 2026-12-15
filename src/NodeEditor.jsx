@@ -6239,7 +6239,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         assertCharacterOutputReferences(modelImageConnections);
         if (modelImageConnections.some(connection => !connectedImagePromptItems([connection], byNode).some(item => item.url))) throw new Error("A connected Image Model reference is not ready. No Assistant request was submitted.");
         revisionSource = quickAction ? null : currentRevisionSource(current);
-        const processed = await runAssistantConversation({ node: quickAction?.node || current, incoming: requestIncoming,
+        const processed = await runAssistantConversation({ node: quickAction?.node || current, quickAction: quickAction?.action, incoming: requestIncoming,
           imageInputs: connectedAssetItems(requestIncoming.imageIn).filter(item => item.type === "image"),
           videoInputs: connectedAssetItems(requestIncoming.videoIn).filter(item => item.type === "video"),
           modelImageInputs: connectedImagePromptItems(modelImageConnections, byNode),

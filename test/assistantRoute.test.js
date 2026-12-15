@@ -5,9 +5,9 @@ import { readFile } from "node:fs/promises";
 import { openAiLlmBody, falLlmInput, validateCreativeResponse } from "../server/creative-llm.js";
 import { assistantResponseSchema } from "../src/assistantConversation.js";
 
-test("Assistant adapters enforce a bounded response contract and single submission", async () => {
-  const options = { route: "assistant-chat", model: "gpt-6-sol", responseMimeType: "application/json" };
-  const direct = openAiLlmBody(options), fal = falLlmInput({ ...options, model: "openai/gpt-6-sol" });
+for (const model of ["gpt-6.3-astra", "gpt-6-sol"]) test(`Assistant adapters enforce a bounded response contract and single submission for ${model}`, async () => {
+  const options = { route: "assistant-chat", model, responseMimeType: "application/json" };
+  const direct = openAiLlmBody(options), fal = falLlmInput({ ...options, model: `openai/${model}` });
   assert.deepEqual(direct.text.format.schema, assistantResponseSchema);
   assert.equal(direct.text.format.strict, true);
   assert.equal(direct.store, false);

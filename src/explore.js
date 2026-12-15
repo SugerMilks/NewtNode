@@ -313,126 +313,59 @@ const revisionGuidance = {
   more: "Create a close variation of the selected direction. Keep the subject, framing and approved visual decisions; vary only secondary details."
 };
 
-export function exploreVariationLevel(value = 50) {
+export function exploreVariationLevel(value = 50, legacy = false) {
   const strength = bounded(value, 0, 0, 100);
   if (!strength) return { strength, label: "Off" };
   if (strength < 20) return { strength, label: "Minimal", instruction: "Make a barely noticeable adjustment to one detail, apparent only on close inspection" };
-  if (strength < 40) return { strength, label: "Slight", instruction: "Make just one small but perceptible change" };
-  if (strength < 65) return { strength, label: "Moderate", instruction: "Make one clearly visible change that reads at normal viewing size" };
+  if (strength < (legacy ? 40 : 31)) return { strength, label: "Slight", instruction: "Make just one small but perceptible change" };
+  if (strength < (legacy ? 65 : 71)) return { strength, label: "Moderate", instruction: "Make one clearly visible change that reads at normal viewing size" };
   if (strength < 85) return { strength, label: "Strong", instruction: "Make a pronounced change to this feature and harmonize one closely related detail" };
   return { strength, label: "Bold", instruction: "Explore a distinctly different interpretation of this feature and up to two closely related details, without redesigning the subject" };
 }
 
-// At larger strengths, change something that reads at gallery size. Combine
-// independent choices so a full batch never falls back to tiny local retouches.
-function visibleVariationAxes(request) {
-  const poses = [
-    "Turn the torso into a strong diagonal and counterturn the head.",
-    "Open the stance into a wide, grounded silhouette.",
-    "Pull the pose into a compact, guarded shape with a low center of gravity.",
-    "Catch the figure mid-stride with a clear line of action.",
-    "Shift into a sweeping asymmetric lean with open space between the limbs."
-  ];
-  const lighting = [
-    "Relight from the side with hard, long graphic shadows.",
-    "Use a luminous high key with broad diffuse light and open shadows.",
-    "Backlight the subject with a bright contour against deeper midtones.",
-    "Concentrate the light in a narrow overhead pool with steep falloff.",
-    "Reverse the dominant light direction and rebuild the shadow pattern."
-  ];
-  const values = [
-    "Separate the subject from the background with contrasting values.",
-    "Simplify midtones into large, clean light and dark shapes.",
-    "Emphasize surface relief with pronounced texture contrast.",
-    "Roll off highlights into a soft matte finish.",
-    "Concentrate sharp highlights along the focal contours."
-  ];
-  if (request.preserveImageContent) return [lighting, values];
-  if (request.references.some(ref => ref.role === "character")) return [poses, [
-    "Give the face a determined, challenging expression.",
-    "Direct the gaze upward with wide-eyed surprise.",
-    "Look back over the shoulder with suspicion.",
-    "Show an unmistakably playful, mischievous reaction.",
-    "Angle the head down with a stern, concentrated gaze."
-  ]];
-  if (request.creativeTask === characterDesignTask) return [[
-    "Reshape the outer design into broad upper forms tapering sharply toward the base.",
-    "Rebuild the silhouette around a flared, bottom-heavy shape and compact upper forms.",
-    "Rework the costume or outer surface into asymmetric, overlapping diagonal shapes.",
-    "Replace the dominant outer contours with rounded, interlocking volumes.",
-    "Develop a sharper, sculptural silhouette with stepped edges and bold angular planes."
-  ], poses];
-  if (["Brand / Logo", "Abstract", "Illustration"].includes(request.creativeTask)) return [[
-    "Rebuild the main motif around a strong diagonal rhythm.",
-    "Simplify the main forms into a few bold geometric masses.",
-    "Emphasize sweeping curves in the main contours.",
-    "Make negative space the defining shape of the design.",
-    "Rebalance the design around a pronounced contrast of large and small shapes."
-  ], [
-    "Use sharply defined interior edges.", "Group the dark shapes into a strong visual anchor.",
-    "Use open spacing between major forms.", "Repeat a secondary shape at different scales.",
-    "Create a bold focal accent through contrasting visual weight."
-  ]];
-  return [lighting, values];
+export const exploreEditLimit = 500;
+
+export function validateExploreEdits(plan, count) {
+  if (!Array.isArray(plan?.edits) || plan.edits.length !== count) {
+    throw new Error(`Explore expected ${count} complete variations. Previous work has been preserved.`);
+  }
+  const edits = plan.edits.map(edit => clean(edit, exploreEditLimit + 1));
+  const keys = edits.map(edit => edit.toLowerCase().replace(/[\s\p{P}]+/gu, " ").trim());
+  if (keys.some(key => !key) || edits.some(edit => edit.length > exploreEditLimit) || new Set(keys).size !== count) {
+    throw new Error("Explore received invalid or duplicate variations. Previous work has been preserved.");
+  }
+  return { edits };
 }
 
-// Choose once per batch. The queue stores each instruction so Resume never rolls a new edit.
-export function exploreVariationCues(request, count, random = Math.random, previous = []) {
-  if (request.variationStrength >= 40) {
-    const [primary, secondary] = visibleVariationAxes(request).map(axis => shuffled(axis, random));
-    // Prefer a different direction on successive single-image runs from the same source.
-    const lastUse = cue => previous.findLastIndex(note => typeof note === "string" && note.startsWith(cue));
-    primary.sort((a, b) => lastUse(a) - lastUse(b));
-    return Array.from({ length: count }, (_, i) => {
-      const change = primary[i % primary.length];
-      const companion = secondary[(i + Math.floor(i / primary.length)) % secondary.length];
-      return request.variationStrength >= 65 || i >= primary.length ? `${change} ${companion}` : change;
-    });
-  }
-  let details = [];
-  if (!request.preserveImageContent) {
-    if (request.creativeTask === characterDesignTask || request.references.some(ref => ref.role === "character")) {
-      details = [
-        "Shift the expression toward a contrasting emotion.",
-        "Adjust the head tilt, keeping the gaze on the same target.",
-        "Shift the weight without moving the feet.",
-        "Adjust one fold in the existing outfit without altering the garment.",
-        "Relax the posture while preserving the overall silhouette."
-      ];
-    } else if (["Brand / Logo", "Abstract", "Illustration"].includes(request.creativeTask)) {
-      details = [
-        "Refine the curvature of one interior contour.",
-        "Give one area of negative space more breathing room.",
-        "Lighten the weight of one secondary stroke.",
-        "Soften one interior corner.",
-        "Simplify a single secondary detail without changing the outer silhouette."
-      ];
-    } else {
-      details = [
-        "Refine one existing surface detail.",
-        "Adjust the finish of a single existing material without replacing it.",
-        "Let one background detail recede.",
-        "Soften one existing reflection.",
-        "Give one existing focal detail more definition."
-      ];
-    }
-  }
-  // Image / Product references allow rendering changes only. Rotate the focus
-  // independently of the treatment to keep even a 25-image batch distinct.
-  const variations = shuffled(details, random);
-  if (count <= variations.length) return variations.slice(0, count);
-  const treatments = shuffled(["Soften one transition", "Lift a shadow", "Refine the fine texture",
-    "Strengthen local contrast", "Subdue a bright accent"], random);
-  const areas = shuffled(["near the focal point", "along an existing contour", "in a secondary detail",
-    "within one midtone area", "on a small part of the light-facing surface"], random);
-  for (let i = 0; variations.length < count && variations.length < exploreMaxDirections; i++) {
-    const area = areas[(i + Math.floor(i / treatments.length)) % areas.length];
-    variations.push(`${treatments[i % treatments.length]} ${area}.`);
-  }
-  return variations;
+// The planner and renderer must agree on what is allowed to change.
+export function exploreVariationScope(request, level) {
+  const characterLock = request.references.some(ref => ref.role === "character");
+  const scope = level.strength <= 30 ? level.instruction
+    : level.strength <= 70 ? "Change one prominent feature enough to read at normal viewing size"
+    : level.strength < 85 ? "Make a bold reinterpretation of a prominent feature and a related detail; make both changes pronounced"
+    : "Push the design to a distinctly different alternative, recognizable even as a thumbnail, while retaining its defining traits";
+  const design = request.creativeTask === characterDesignTask && !characterLock && !request.preserveImageContent;
+  return [
+    `${level.label} variation: edit the selected image in place (reference ${request.references.length + 1}). Variation strength: ${level.strength}/100. ${scope}.`,
+    request.preserveImageContent ? contentPreservation
+      : characterLock ? "Keep the same subject, identity and wardrobe. Preserve face, proportions and hair. Gesture, expression and lighting can vary."
+      : design && level.strength > 30 ? "Explore an alternate design of the same character. Consider outer forms, costume construction or pose. Keep its recognizable face, anatomy and signature traits."
+      : design ? "Keep this character's identity, silhouette, pose and wardrobe. Refine one small visible detail."
+      : ["Brand / Logo", "Abstract", "Illustration"].includes(request.creativeTask)
+        ? "Work with existing shapes, negative space, line weight and graphic hierarchy. Do not introduce new symbols or lettering."
+        : "Keep the subject, identity, wardrobe, setting and framing. Develop only unlocked visual features of this scene.",
+    "Keep framing, style, grade, wording and brand marks intact. Explicit constraints, Camera and references take priority over variation strength."
+  ].join("\n");
 }
 
 function variationEditPrompt(request, level) {
+  if (request.smartVariation) return [
+    `Required change from the image: ${request.slightVariation}`,
+    exploreVariationScope(request, level),
+    "Preserve all unrelated details and prior refinements in the selected image. Do not print the instructions.",
+    request.variationBrief && `Original brief for subject and explicit constraints only: ${clean(request.variationBrief)}`
+  ].filter(Boolean).join("\n");
+  // Unfinished queues from the local cue generator keep their original prompts.
   const character = request.creativeTask === characterDesignTask && !request.preserveImageContent
     && !request.references.some(ref => ref.role === "character");
   const scope = level.strength < 40 ? level.instruction
@@ -454,7 +387,7 @@ export function exploreImagePrompt(request, direction, variation = 0) {
   const focused = request.focusedRevision;
   const reviewed = direction.userEdited;
   // Earlier saved queues contain only the cue from the Slight Variations checkbox.
-  const level = exploreVariationLevel(request.variationStrength ?? (request.slightVariation ? 25 : 0));
+  const level = exploreVariationLevel(request.variationStrength ?? (request.slightVariation ? 25 : 0), !request.smartVariation);
   const tweak = focused && request.action === "more" && level.strength && request.slightVariation;
   // New variations lead with the edit, not a second instruction to reproduce
   // the old plan. Queues saved without variationBrief keep their original prompt.
@@ -494,6 +427,6 @@ export function exploreImagePrompt(request, direction, variation = 0) {
         request.preserveImageContent ? "All contrast comes from the unlocked look treatment; keep the supplied image content and composition fixed." : "Use the planned viewpoint, lens perspective, framing, scale, staging, lighting and palette as specified; these may differ radically from other directions without replacing the subject.",
         ["more", "refine", "combine"].includes(request.action) ? "This is a focused branch, not a new eclectic batch. Keep the parent's approved decisions except where the requested adjustment or combination explicitly changes them." : "Do not introduce a different unplanned style or unrelated content."].join(" ")
       : request.version >= 2 ? "Make the planned look distinct and intentional through visual treatment, not by changing the subject or adding unrelated content. Do not introduce a different unplanned style." : "",
-    request.preserveImageContent ? contentPreservation : ""
+    request.preserveImageContent && !(edit && request.smartVariation) ? contentPreservation : ""
   ].filter(Boolean).join("\n\n");
 }
