@@ -1,11 +1,12 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { Camera, Play, CirclePlay, Pause, SkipBack, SkipForward, Trash2, ChevronLeft, ChevronRight, ChevronDown, Download, ScanEye, Sparkles, ArrowUpRight, RefreshCw, LoaderCircle, Aperture, X } from "lucide-react";
 import { NodeRow, OutputPortRow } from "./NodePorts.jsx";
 import { useCameraCoverage } from "./useCameraCoverage.js";
 import { cameraCoverageModels, coverageShotItem, coverageOutputPatch, coverageRefineRatio,
   coverageLensOptions, coverageLensFramings, coverageLensSettings, coverageLensSource, coverageLensLabel, isCoverageImageJob } from "../cameraCoverage.js";
 import { estimateImageRunCost, formatPricedRunLabel } from "../generationPricing.js";
-import { setOutputItemDragData, finishOutputItemDragData } from "../mediaAssets.js";
+import { setOutputItemDragData, finishOutputItemDragData, fullResolutionImageProps } from "../mediaAssets.js";
 import "../cameraCoverage.css";
 
 const IconButton = ({ title, children, ...props }) => <button type="button" className="coverage-icon" title={title} aria-label={title} {...props}>{children}</button>;
@@ -14,6 +15,7 @@ const timeLabel = time => `${Math.floor(time / 60).toString().padStart(2, "0")}:
 export function CameraCoverageNodeBody({ node, config, sources = [], connected = false, onUpdate, workflowContext, onPreviewOpen,
   onConnectStart, onDisconnectInput, connectedPortKeys, imageModels = cameraCoverageModels, ratios = ["16:9", "1:1"], resolutions = ["2K"], qualities = [],
   modelPatch = model => ({ model }), provider = "fal", showApiCosts = false, api, refine, renderToolSwitcher }) {
+  const [ask, confirmation] = useConfirmation(node.id);
   const enabledModels = imageModels.filter(model => cameraCoverageModels.includes(model));
   const { data, update, working, upscale, check, capture, refineShot, changeLens, release } = useCameraCoverage({ node, onUpdate, workflowContext, api, refine,
     refineOptions: { models: enabledModels, ratios, resolutions } });
@@ -57,6 +59,7 @@ export function CameraCoverageNodeBody({ node, config, sources = [], connected =
       if (event.key === " ") togglePlay(); else seek(time + (event.key === "ArrowRight" ? 1 : -1) / (pass.fps || 24));
     }
   }}>
+    {confirmation}
     {renderToolSwitcher?.(jobs.length > 0 || Object.values(working).some(Boolean))}
     <div className="coverage-source-row">
       <NodeRow label="Master image" inputPort={config.input[0]} {...ports}>
@@ -102,7 +105,7 @@ export function CameraCoverageNodeBody({ node, config, sources = [], connected =
           const job = activeShotJobs.get(s.id), progress = job ? `${job.kind === "upscale" ? "Upscaling" : job.kind === "lens" ? "Changing lens for" : "Refining"} ${s.label}` : "";
           return <button key={s.id} className={s.id === shot?.id ? "selected" : ""} aria-label={`Select ${s.label}`} aria-pressed={s.id === shot?.id} aria-busy={Boolean(job)} title={progress || s.label} onClick={() => selectShot(s.id)} {...dragProps(coverageShotItem(s))}>
             <span className="coverage-thumbnail">
-              <img src={coverageShotItem(s)?.thumbnailUrl || coverageShotItem(s)?.url} alt={s.label} draggable={false} loading="lazy" />
+              <img {...fullResolutionImageProps(coverageShotItem(s))} src={coverageShotItem(s)?.thumbnailUrl || coverageShotItem(s)?.url} alt={s.label} draggable={false} loading="lazy" />
               {job && <span className="coverage-shot-progress" role="img" aria-label={progress}><LoaderCircle size={16} className="coverage-shot-spinner" aria-hidden="true" /></span>}
             </span>
             <span className="coverage-shot-label">{s.label}</span>
@@ -157,7 +160,7 @@ export function CameraCoverageNodeBody({ node, config, sources = [], connected =
     {jobs.map(job => <div key={job.id} className="coverage-job-entry" data-job-id={job.id}>
       <div className="coverage-job"><span role="status">{job.kind === "pass" ? "Camera pass" : `${data.coverageShots.find(s => s.id === job.shotId)?.label || "Shot"} - ${job.kind === "refine" ? "Refine" : job.kind === "lens" ? "Change Lens" : "Upscale"}`}: {job.status}</span>
         {!isCoverageImageJob(job) && <IconButton title="Check existing request; never submits again" disabled={job.status === "submitting"} onClick={() => check(job.id)}><RefreshCw size={16} /></IconButton>}
-        {(!isCoverageImageJob(job) || ["failed", "interrupted"].includes(job.status)) && <IconButton title="Release this job from the node. Does not cancel the provider request." onClick={() => { if (window.confirm("This does not cancel the provider request or its charge. Check History and the provider before starting another. Release the job from this node?")) release(job.id); }}><X size={16} /></IconButton>}
+        {(!isCoverageImageJob(job) || ["failed", "interrupted"].includes(job.status)) && <IconButton title="Release this job from the node. Does not cancel the provider request." onClick={async () => { if (await ask({ title: "Release this job?", kind: "warning", action: "Release", message: "This does not cancel the provider request or its charge. Check History and the provider before starting another." })) release(job.id); }}><X size={16} /></IconButton>}
       </div>
       {job.error && <div className="node-error" role="alert">{job.error}</div>}
     </div>)}

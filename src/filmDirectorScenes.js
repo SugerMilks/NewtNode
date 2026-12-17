@@ -132,6 +132,7 @@ const sceneStateKeys = [
   "skillSeedanceDraft",
   "skillAspectRatio",
   "skillDirectorVisualStyle",
+  "skillDirectorDisabledInputs",
   "skillDirectorFreedom",
   "skillDirectorContinue",
   "skillDirectorLockedEnding",
@@ -216,6 +217,7 @@ function sceneDefaults(sceneName = "") {
     skillSeedanceDraft: false,
     skillAspectRatio: "16:9",
     skillDirectorVisualStyle: false,
+    skillDirectorDisabledInputs: [],
     skillDirectorFreedom: "balanced",
     skillDirectorContinue: false,
     skillDirectorLockedEnding: "",
@@ -272,6 +274,7 @@ export function filmDirectorSceneSnapshot(data = {}, fallbackName = "") {
     snapshot[key] = cloneValue(Object.prototype.hasOwnProperty.call(data, key) ? data[key] : defaults[key]);
   });
   snapshot.sceneName = String(snapshot.sceneName || fallbackName || "");
+  if (!Array.isArray(snapshot.skillDirectorDisabledInputs)) snapshot.skillDirectorDisabledInputs = [];
   snapshot.skillVideoModel = normalizeFilmDirectorVideoModel(snapshot.skillVideoModel);
   snapshot.skillApproach = normalizeFilmDirectorApproach(snapshot.skillApproach);
   snapshot.skillDirectorLockedApproach = normalizeFilmDirectorApproach(snapshot.skillDirectorLockedApproach);

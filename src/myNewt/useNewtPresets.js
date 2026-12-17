@@ -47,11 +47,12 @@ export function useNewtPresets(adapter) {
     await live.current.insert(preset.graph, replacements);
     live.current.onStatus(`Inserted Newt Preset: ${preset.name}`);
   });
-  const remove = (id = selectedId) => {
+  const remove = async (id = selectedId) => {
     if (operation.current) return;
     const selected = items.find((item) => item.id === id);
     if (selected?.isSystem !== false) return;
-    if (!selected || !window.confirm(`Delete Newt Preset "${selected.name}"? Nodes already placed in projects will be kept.`)) return;
+    if (!await adapter.ask({ kind: "delete", title: "Delete Newt Preset?", action: "Delete Preset",
+      message: `Delete "${selected.name}"? Nodes already placed in projects will be kept.` })) return;
     return perform(async () => {
       await newtPresetsApi.remove(selected.id);
       setItems((current) => current.filter((item) => item.id !== selected.id)); setSelectedId("");

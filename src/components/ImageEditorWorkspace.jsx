@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation, releasePsd } from "./ConfirmationDialog.jsx";
 import { createPortal } from "react-dom";
 import { Pencil, X, LoaderCircle, Check, RefreshCw, Merge, History, Download, ChevronDown } from "lucide-react";
 import ImageLayersWorkspace from "./ImageLayersDialog.jsx";
@@ -17,6 +18,7 @@ export default function ImageEditorWorkspace({ node, workflowContext, provider, 
   const [busy, setBusy] = React.useState(false), [toolBusy, setToolBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const scope = JSON.stringify([node.id, workflowContext?.projectId, workflowContext?.workflowPackageId, workflowContext?.workflowPackagePath]);
+  const [ask, confirmation] = useConfirmation(scope);
   const current = React.useRef({ node, onUpdate, onAddImage, scope }); current.current = { node, onUpdate, onAddImage, scope };
   const update = patch => current.current.onUpdate(current.current.node.id, patch);
   const psd = useLayersPsdExport({ node, workflowContext, onUpdate, api });
@@ -70,14 +72,16 @@ export default function ImageEditorWorkspace({ node, workflowContext, provider, 
       if (!apply(next)) throw new Error("Could not add the merged layer. The original layers are unchanged.");
     });
   }
-  function loadVersion(id) {
+  async function loadVersion(id) {
     if (blocked) return;
     const saved = current.current.node.data.imageEditorVersions?.find(document => document.id === id);
-    if (!saved || !window.confirm("Replace the working document with this saved version? This can be undone. The published output will stay unchanged.")) return;
+    if (!saved || !await ask({ kind: "restore", title: "Load saved version?", action: "Load Version",
+      message: "This replaces the working document. You can undo this change. The published output will stay unchanged." }) || blockedRef.current) return;
     const next = validateLayerDocument(saved);
     workspace?.replaceDocument(next);
   }
   const content = <dialog ref={root} className="image-editor-dialog" aria-label="Image Editor" onCancel={event => { event.preventDefault(); if (!blockedRef.current) onClose(); }} onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+    {confirmation}
     <header className="image-editor-header">
       <div className="image-editor-heading"><Pencil size={19} aria-hidden="true" /><strong title={node.data.title || "Image Editor"}>{node.data.title || "Image Editor"}</strong></div>
       <div className="image-editor-header-actions">
@@ -116,7 +120,7 @@ export default function ImageEditorWorkspace({ node, workflowContext, provider, 
       sidebarHeader={importError && <div className="layers-error" role="alert">{importError}<button type="button" title="Retry adding images" aria-label="Retry adding images" disabled={blocked} onClick={onRetryImport}><RefreshCw size={16} /></button></div>}
       actions={document => <div className="image-editor-delivery">
         <button type="button" className="layers-save" disabled={blocked || imageEditorSignature(document) === imageEditorSignature(node.data.imageEditorPublished)} onClick={() => updateOutput(document)}>{busy ? <LoaderCircle className="layers-export-spinner" size={17} /> : <Check size={17} />}Update Output</button>
-        {node.data.layersPsdJob && !psd.busy && <div className="layers-job"><span>PSD export pending</span><button type="button" title="Check PSD export" onClick={psd.check}><RefreshCw size={16} /></button><button type="button" title="Release PSD export" onClick={() => { if (window.confirm("Check the export destination before releasing this request. Continue?")) psd.release(); }}><X size={16} /></button></div>}
+        {node.data.layersPsdJob && !psd.busy && <div className="layers-job"><span>PSD export pending</span><button type="button" title="Check PSD export" onClick={psd.check}><RefreshCw size={16} /></button><button type="button" title="Release PSD export" onClick={async () => { if (await ask(releasePsd)) psd.release(); }}><X size={16} /></button></div>}
       </div>} />
   </dialog>;
   return createPortal(content, globalThis.document.body);

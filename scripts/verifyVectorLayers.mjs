@@ -22,7 +22,7 @@ const fixtureServer = await startVectorQaServer({ svg, png, assets, service });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   page.on("pageerror", error => errors.push(error.message));
-  page.on("dialog", dialog => dialog.accept());
+
   await page.route(/^https?:\/\/[^/]+\/api\//, route => { forbidden.push(route.request().url()); return route.abort(); });
   await page.goto(`${fixtureServer.url}/test/browser/vector.html`);
   const button = name => page.getByRole("button", { name, exact: true });
@@ -110,6 +110,7 @@ try {
   await button("Undo layer edit").click(); await ready(); assert.equal(await row("color").count(), 1);
 
   await row("detail").click(); await button("Auto Name Layers (optional paid AI analysis; review names before applying)").click();
+  await page.getByRole("alertdialog", { name: "Suggest layer names?" }).getByRole("button", { name: "Analyze", exact: true }).click();
   await page.getByLabel("Suggested name detail").waitFor();
   assert.equal((await calls()).naming, 1); assert.equal(await row("detail").count(), 0, "suggestions replace the list until reviewed");
   await page.getByLabel("Suggested name detail").fill("Highlight"); await button("Apply Names").click(); await ready();
@@ -156,7 +157,9 @@ try {
 
   // Cancel is a transaction boundary, including deletion and Escape.
   await open(); await row("accent").click(); await button("Delete selected layers").click(); await ready();
-  await button("Cancel").click(); await modal.waitFor({ state: "detached" });
+  await button("Cancel").click();
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard layer changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
+  await modal.waitFor({ state: "detached" });
   assert.deepEqual((await state()).vectorLayerDrafts, []);
   await open(); assert.equal(await row("accent").count(), 1); await page.keyboard.press("Escape"); await modal.waitFor({ state: "detached" });
   // Earlier persisted edits remain recoverable from the compact node.
@@ -173,7 +176,9 @@ try {
   await page.getByRole("checkbox", { name: "Fail layer save", exact: true }).check();
   await open(); await row("accent").click(); await button("Show accent").click(); await ready(); await modal.getByRole("button", { name: "Save Version", exact: true }).click();
   await page.getByRole("alert").last().waitFor(); assert.ok((await state()).vectorLayerDrafts.length);
-  await button("Cancel").click(); await modal.waitFor({ state: "detached" });
+  await button("Cancel").click();
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard layer changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
+  await modal.waitFor({ state: "detached" });
   await page.getByRole("checkbox", { name: "Fail layer save", exact: true }).uncheck();
   await page.getByRole("checkbox", { name: "Slow layer save", exact: true }).check();
   await open(); await button("Save Version").click();

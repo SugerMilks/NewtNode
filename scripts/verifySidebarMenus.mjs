@@ -58,11 +58,13 @@ try {
   await action('Reload presets').click(); await page.getByRole('alert').waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape'); await closed(); await focused('Preset Workflows');
   await page.getByLabel('Fail preset load').uncheck();
-  await page.getByLabel('Confirm deletion').uncheck(); await open('Preset Workflows');
+  const confirmDelete = page.getByRole('alertdialog', { name: 'Delete Newt Preset?' });
+  await open('Preset Workflows');
   await action('Delete A very long user workflow name for a product campaign').click(); await closed();
+  await confirmDelete.getByRole('button', { name: 'Cancel' }).click();
   await open('Preset Workflows'); assert.equal(await action('Insert A very long user workflow name for a product campaign (User)').count(), 1);
-  await page.getByLabel('Confirm deletion').check(); await open('Preset Workflows');
   await action('Delete A very long user workflow name for a product campaign').click(); await closed();
+  await confirmDelete.getByRole('button', { name: 'Delete Preset' }).click();
   await open('Preset Workflows'); assert.equal(await menu('Preset Workflows').getByRole('menuitem', { name: /^Delete/ }).count(), 0);
   assert.equal(await page.getByLabel('Insertions').textContent(), '3');
   await page.getByTitle('Hide node palette', { exact: true }).click(); await sidebar.waitFor({ state: 'hidden' });

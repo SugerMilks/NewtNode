@@ -75,7 +75,7 @@ function normalizedFilmDirectorReferenceTag(value = "") {
   return String(value || "").replace(/^@+/, "").trim().toLowerCase();
 }
 
-export function filmDirectorSetupManifestChanges(previous = [], current = [], referencedTags = []) {
+export function filmDirectorSetupManifestChanges(previous = [], current = [], referencedTags = [], mutedInputs = []) {
   const activeTags = new Set(
     [...(referencedTags instanceof Set ? referencedTags : Array.isArray(referencedTags) ? referencedTags : [])]
       .map(normalizedFilmDirectorReferenceTag)
@@ -85,6 +85,7 @@ export function filmDirectorSetupManifestChanges(previous = [], current = [], re
   const currentItems = Array.isArray(current) ? current.filter(Boolean) : [];
   const categories = [...new Set([...previousItems, ...currentItems].map((item) => String(item.category || "element")))];
   const changedCategories = new Set();
+  const wardrobeTags = new Set();
   const replacements = [];
   const disconnectedTags = [];
 
@@ -95,8 +96,13 @@ export function filmDirectorSetupManifestChanges(previous = [], current = [], re
     const afterById = new Map(after.map((item) => [String(item.sourceId || ""), item]));
     const changedInPlace = before.filter((item) => {
       const next = afterById.get(String(item.sourceId || ""));
-      if (!next || String(item.signature || "") === String(next.signature || "")) return false;
-      return activeTags.has(normalizedFilmDirectorReferenceTag(item.tag)) || activeTags.has(normalizedFilmDirectorReferenceTag(next.tag));
+      if (!next || !(activeTags.has(normalizedFilmDirectorReferenceTag(item.tag)) || activeTags.has(normalizedFilmDirectorReferenceTag(next.tag)))) return false;
+      if (category === "character" && item.tag === next.tag && item.wardrobe && next.wardrobe && item.wardrobe !== next.wardrobe) {
+        wardrobeTags.add(next.tag);
+        // An outfit change affects continuity, not the camera or the cuts.
+        if (item.identity && item.identity === next.identity) return false;
+      }
+      return String(item.signature || "") !== String(next.signature || "");
     });
     const unchanged = (item, list) => item.signature && list.some(other =>
       other.signature === item.signature && normalizedFilmDirectorReferenceTag(other.tag) === normalizedFilmDirectorReferenceTag(item.tag));
@@ -116,7 +122,10 @@ export function filmDirectorSetupManifestChanges(previous = [], current = [], re
       }
     });
 
-    const unmatched = usedRemoved.filter(item => !after.some(next =>
+    // A muted reference changes the effective inputs, but its tag is still wired.
+    const port = { character: "characterIn", location: "locationIn", element: "imageIn", prop: "imageIn" }[category];
+    const unmatched = usedRemoved.filter(item =>
+      !mutedInputs.some(({ source, edge }) => source.id === item.sourceId && edge.to.port === port) && !after.some(next =>
       normalizedFilmDirectorReferenceTag(next.tag) === normalizedFilmDirectorReferenceTag(item.tag)));
     if (unmatched.length === 1 && removed.length === 1 && added.length === 1) {
       replacements.push({ from: usedRemoved[0].tag, to: added[0].tag });
@@ -128,6 +137,7 @@ export function filmDirectorSetupManifestChanges(previous = [], current = [], re
 
   return {
     characterChanged: changedCategories.has("character"),
+    wardrobeTags: [...wardrobeTags],
     locationChanged: changedCategories.has("location"),
     propsChanged: changedCategories.has("element") || changedCategories.has("prop"),
     replacements,

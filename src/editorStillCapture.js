@@ -1,6 +1,6 @@
 import { appendResultItems } from "./mediaResults.js";
 import { fileNameFromLocalUrl } from "./mediaAssets.js";
-import { estimatedNodeRect, nonOverlappingPosition } from "./nodeGeometry.js";
+import { estimatedNodeRect, nearbyNodePosition } from "./nodeGeometry.js";
 import { createNodeId } from "./workflowState.js";
 
 export function completeEditorStillCapture(nodes, editorId, jobId, result, options = {}) {
@@ -19,7 +19,7 @@ export function completeEditorStillCapture(nodes, editorId, jobId, result, optio
 
   const rect = options.editorRect || estimatedNodeRect(editor);
   const occupied = options.occupied || nodes.filter(node => node.canvasId === editor.canvasId).map(node => estimatedNodeRect(node));
-  const position = nonOverlappingPosition({ width: 380, height: 400 }, { x: rect.right + 80, y: editor.y }, occupied);
+  const position = nearbyNodePosition({ width: 380, height: 400 }, { x: rect.right + 80, y: editor.y }, occupied);
   const imageNode = { id: createNodeId("image"), type: "image", canvasId: editor.canvasId, ...position, data: {
     ...options.imageData, title: `${editor.data.title || "Video Editor"} - ${still.label || "Still"}`,
     fileName: still.fileName, storedFileName: "", mimeType: still.mimeType, mediaType: "image", resultType: "image",

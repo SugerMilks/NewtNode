@@ -2,6 +2,7 @@ import { normalizeNodePreferences } from "./nodePreferences.js";
 
 export const nodeTypeDefinitions = [
   { type: "myNewt", label: "Newt" },
+  { type: "batch", label: "Batch" },
   { type: "plainText", label: "Text" },
   { type: "text", label: "Chat Model" },
   { type: "imageModel", label: "Image Model" },
@@ -29,7 +30,7 @@ const nodeTypeMap = new Map(nodeTypeDefinitions.map((definition) => [definition.
 
 export function nodeMenuEntries(catalog, preferences) {
   const { myNewt } = normalizeNodePreferences(preferences);
-  return catalog.filter((entry) => entry.type !== "myNewt" || myNewt);
+  return catalog.filter((entry) => entry.type !== "batch" && (entry.type !== "myNewt" || myNewt));
 }
 
 export function nodeTypeDefinition(type) {

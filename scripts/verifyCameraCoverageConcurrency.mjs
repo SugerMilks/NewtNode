@@ -112,8 +112,9 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
   await button("Finish latest refinement").click();
   await page.waitForFunction(() => JSON.parse(document.querySelector('output[aria-label="State"]').textContent).coverageShotJobs.length === 1);
   assert.equal(await page.getByRole("alert").filter({ hasText: "Simulated provider failure" }).isVisible(), true);
-  page.on("dialog", dialog => dialog.accept());
+
   await button("Release this job from the node. Does not cancel the provider request.").click();
+  await page.getByRole("alertdialog", { name: "Release this job?" }).getByRole("button", { name: "Release", exact: true }).click();
 
   // Reopening may resume an upscale receipt, but must not replay a refinement.
   await page.getByRole("checkbox", { name: "Hold jobs", exact: true }).check();
@@ -133,6 +134,7 @@ export async function verifyCameraCoverageConcurrency(page, screenshots) {
   assert.equal((await calls()).start, counts.start, "recovering receipts never resubmits");
   await button("Select Version choice preserved").click(); assert.equal(await refine.isDisabled(), true);
   await button("Release this job from the node. Does not cancel the provider request.").click();
+  await page.getByRole("alertdialog", { name: "Release this job?" }).getByRole("button", { name: "Release", exact: true }).click();
   assert.equal(await refine.isEnabled(), true);
 
   // A delayed capture preserves navigation and the Auto Refine preference at click time.

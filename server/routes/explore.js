@@ -45,20 +45,25 @@ export function registerExploreRoutes(app, { models = exploreLlmModels(), runTex
       if (!result) return;
       await recordHistory({ id: randomUUID(), createdAt: new Date().toISOString(), mediaType: "text",
         provider: result.provider, modelName: result.model, endpoint: result.endpoint, mode: variations ? "Explore variations" : "Explore art direction",
-        prompt: body.prompt, text: error ? "" : result.text, error,
+        prompt: body.prompt || body.batchDirection, text: error ? "" : result.text, error,
         project: { id: body.projectId || "node-workspace", name: body.projectName || body.workflowName || "Node workspace" },
         node: { id: body.nodeId, title: body.nodeTitle || "Explore" },
         settings: { creativeTask: body.creativeTask, action: body.action, directions: body.count,
+          ...(body.action === "explore" && body.batchDirection ? { batchDirection: body.batchDirection } : {}),
           ...(variations ? { variationStrength: body.variationStrength } : {}),
+          creativeRange: body.creativeRange, casting: body.casting === true,
           styleFamily: body.styleFamily, gradePreset: body.gradePreset, exploreMode: body.exploreMode, directionLooks: body.directionLooks, directionBriefs: body.directionBriefs },
         cost: estimateCost({ provider: result.provider, usage: result.usage, helperUsages: result.usages,
           hasMainRequest: Object.hasOwn(result, "usage") }) });
     };
     try {
       if (!Array.isArray(body.references) || !Array.isArray(body.parents)) throw new Error("Explore references must be lists.");
+      if (body.batchDirection != null && (typeof body.batchDirection !== "string" || body.action !== "explore")) throw new Error("Explore Direction requires text for a new batch.");
       if (!Number.isInteger(body.count) || body.count < 1 || body.count > exploreMaxDirections) throw new Error(`Explore requires between 1 and ${exploreMaxDirections} directions.`);
       const request = exploreRequest({ data: { ...body, directionCount: body.count, variations: 1, exploreDirections: body.previousDirections },
         prompt: body.prompt, references: body.references, parents: body.parents, style: body.connectedStyle ?? body.style,
+        // Older open tabs still send ordinary camera assignments for Auto portraits.
+        allowCasting: Object.hasOwn(body, "casting") || body.directionBriefs == null,
         camera: body.camera, action: body.action, note: body.note, directionLooks: body.directionLooks, directionBriefs: body.directionBriefs });
       if (!variations && !["explore", "push", "refine", "combine"].includes(request.action)) throw new Error("This action does not require a new plan.");
       const inputs = [...request.references, ...request.parents.map(item => ({ ...item, role: "direction" }))];

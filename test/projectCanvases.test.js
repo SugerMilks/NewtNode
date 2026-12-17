@@ -131,7 +131,8 @@ test("project assets include uploads on request and canvas history matches node 
   assert.equal(buildProjectOutputItems(args).length, 1);
   assert.equal(buildProjectOutputItems({ ...args, includeInputs: true }).length, 2);
   const editor = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
-  assert.match(editor, /node\.id === item\.node\?\.id/);
+  assert.match(editor, /new Set\(visibleNodes\.map\(node => node\.id\)\)/);
+  assert.match(editor, /canvasIds\.has\(item\.node\?\.id\)/);
   assert.match(editor, /hidden=\{node\.canvasId !== activeCanvasId \|\| groupView\.owner\.has\(node\.id\)\}/);
   assert.match(editor, /getGraph: \(\) => \(\{ \.\.\.newtCanvasGraph\(\)/);
 });

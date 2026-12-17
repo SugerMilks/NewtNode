@@ -14,7 +14,7 @@ const module = { exports: {} };
 const react = { ...React, useRef: () => ({ current: hooks.refs.shift() }), useState: initial => [
   initial && typeof initial === "object" && "maximum" in initial ? hooks.scroll : initial,
   next => { if (typeof next === "function") hooks.scroll = next(hooks.scroll); }
-], useCallback: callback => callback, useEffect: callback => hooks.effects.push(callback) };
+], useCallback: callback => callback, useEffect: callback => hooks.effects.push(callback), useLayoutEffect: () => {} };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(name => name === "react" ? react : require(name), module, module.exports);
 const { ExploreNodeBody, handleExploreGalleryWheel } = module.exports;
 
@@ -69,8 +69,14 @@ test("Explore controls show Flare medium with nine directions and an enabled run
   const fixture = render(undefined, 0, false, { ...exploreDefaults(), settingsOpen: true });
   assert.equal(fixture.label("Explore image model").props.value, "OpenAI Image 2.6 Flare");
   assert.equal(fixture.label("Quality").props.value, "medium");
-  assert.equal(fixture.label("Directions").props.value, 9);
-  assert.equal(fixture.label("Directions").props.max, 25);
+  assert.equal(fixture.label("Batch size").props.value, 9);
+  assert.equal(fixture.label("Batch size").props.max, 25);
+  const field = fixture.label("Direction").props;
+  assert.equal(field.value, "");
+  assert.equal(field.maxLength, 4000);
+  field.onChange({ target: { value: "One character, nine shots" } });
+  assert.deepEqual(fixture.updates, [["explore", { batchDirection: "One character, nine shots" }]]);
+  assert.equal(render(undefined, 0, true).label("Direction").props.disabled, true);
   assert.equal(fixture.find(item => item.props?.className === "primary-button explore-run").props.disabled, false);
 });
 
@@ -111,7 +117,7 @@ test("Creative Range explains its effect on hover and to assistive technology wi
 
 test("Explore accepts a saved 25-direction selection and enables its run button", () => {
   const fixture = render(undefined, 0, false, { ...exploreDefaults(), directionCount: 25, settingsOpen: true });
-  assert.equal(fixture.label("Directions").props.value, 25);
+  assert.equal(fixture.label("Batch size").props.value, 25);
   assert.equal(fixture.find(item => item.props?.className === "primary-button explore-run").props.disabled, false);
 });
 

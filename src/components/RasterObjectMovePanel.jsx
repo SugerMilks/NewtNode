@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { createPortal } from "react-dom";
 import { MoveRight, ScanSearch, RefreshCw, RotateCcw, LoaderCircle, Check, X } from "lucide-react";
 import useObjectSelection from "./useObjectSelection.js";
@@ -17,7 +18,8 @@ const canvas = (width, height) => { const c = document.createElement("canvas"); 
 const Icon = ({ label, children, ...props }) => <button type="button" title={label} aria-label={label} {...props}>{children}</button>;
 
 export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, previewRef, overlayRef, artboardRef, scale, handActive, onReady, onApply, onDiscard, onPainting, onGeneratingChange }) {
-  const objects = useObjectSelection({ layer, nodeId, workflowContext, enabled: true }), moveJob = useObjectMove({ layer, nodeId, workflowContext });
+  const [ask, confirmation] = useConfirmation(layer.id);
+  const objects = useObjectSelection({ ask, layer, nodeId, workflowContext, enabled: true }), moveJob = useObjectMove({ layer, nodeId, workflowContext });
   const [value, setValue] = React.useState(empty), [ready, setReady] = React.useState(false), [overlay, setOverlay] = React.useState(null), [hover, setHover] = React.useState(0), [error, setError] = React.useState("");
   const [dragging, setDragging] = React.useState(false), [resultReady, setResultReady] = React.useState(false);
   const root = React.useRef(null), preview = React.useRef(null), outline = React.useRef(null), assets = React.useRef(null), drag = React.useRef(null), frame = React.useRef(null), events = React.useRef(null), live = React.useRef(false);
@@ -157,9 +159,9 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
     if (entry) { to.push(entry); setValue(redo ? entry.after : entry.before); setError(""); }
   }
   useEditorToolHistory(undo, history.current.past.length || dragging, history.current.future.length, busy);
-  function close() {
+  async function close() {
     finish(true);
-    if (moveJob.busy && !window.confirm("Close Move Object? Generation will continue. Reopen this tool to check the same request without generating again.")) return;
+    if (moveJob.busy && !await ask({ title: "Close Move Object?", message: "Generation will continue. Reopen this tool to check the same request without generating again.", action: "Close", kind: "warning" })) return;
     onDiscard();
   }
   events.current = { render, finish, close };
@@ -177,6 +179,7 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
   function apply() { try { onApply(value.result); moveJob.clear(); } catch (failure) { setError(failure.message); } }
   function discardResult() { try { moveJob.clear(); commit({ ...value, result: null, before: false }); } catch (failure) { setError(failure.message); } }
   return <div ref={root} className="raster-layer-edit raster-object-move-panel" aria-label="Move Object" aria-busy={busy}>
+    {confirmation}
     <div className="raster-edit-heading"><strong>Move Object</strong><Icon label="Close Move Object" onClick={close}><X size={17} /></Icon></div>
     <span className="raster-edit-name">{layer.name}</span>
     {!value.result ? <>

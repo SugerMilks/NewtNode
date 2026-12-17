@@ -28,6 +28,7 @@ test("collapse is only a projection: keep external wiring, one handle per endpoi
   const data = graph(), original = structuredClone(data);
   const view = canvasGroupView(data, port), card = view.cards.get("main");
   assert.deepEqual(view.edges.map(e => e.id), ["srcfirst", "seconddest", "secondother"]);
+  assert.deepEqual(card.internalEdges, [data.edges[1]]);
   assert.deepEqual(card.input.map(i => i.key), ["first:imageIn"]);
   assert.deepEqual(card.output.map(i => i.key), ["first:imageOut", "second:imageOut"]);
   assert.deepEqual(card.output.map(i => i.caption), ["Shot 1", "Shot 2"]);
@@ -36,6 +37,16 @@ test("collapse is only a projection: keep external wiring, one handle per endpoi
   assert.deepEqual(data, original);
   data.groups[0].collapsed = false;
   assert.strictEqual(canvasGroupView(data, port).edges, data.edges);
+});
+
+test("expanded groups retain valid return positions on reload but copies never move the original neighbors", () => {
+  const data = graph(), main = data.groups[0];
+  const move = { kind: "node", id: "src", x: 0, y: 50, toX: 1120, toY: 50 };
+  main.collapsed = false;
+  main.expansionMoves = [move, null, { ...move, x: NaN }, { ...move, kind: "edge" }];
+  assert.deepEqual(groupOptions(main, main.nodeIds).expansionMoves, [move]);
+  assert.equal(groupOptions({ ...main, collapsed: true }, main.nodeIds).expansionMoves, undefined);
+  assert.equal(copyCanvasGraph(data, "canvas", "copy").groups[0].expansionMoves, undefined);
 });
 
 test("the selection toolbar counts a collapsed group as one visible item, even when locked", () => {

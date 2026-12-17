@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useNewtLearning } from "../../src/myNewt/useNewtLearning.js";
+import { useConfirmation } from "../../src/components/ConfirmationDialog.jsx";
 import { NewtLearningControls } from "../../src/components/NewtLearningControls.jsx";
 import NewtLearningDialog from "../../src/components/NewtLearningDialog.jsx";
 import { learningRecap, learningAnalysisRetryToken } from "../../src/myNewt/learning.js";
@@ -48,9 +49,11 @@ async function api(action, body = {}, id) {
 function Harness() {
   const [projectId, setProjectId] = useState("qa-project"), [prompt, setPrompt] = useState("A cinematic location"), [agentBusy, setAgentBusy] = useState(false), [canvasId, setCanvasId] = useState("main");
   const nodes = [{ id: "image", type: "imageModel", canvasId, data: { title: "Location plate", prompt, resultUrl: "/outputs/qa-plate.png", model: "Nano Banana Pro", apiKey: "never-record-me" } }];
-  const learning = useNewtLearning({ projectId, projectName: "Creative Session", nodes, edges: [], canvases: [{ id: "main", name: "Look development" }, { id: "coverage", name: "Coverage" }], activeCanvasId: canvasId,
+  const [ask, confirmation] = useConfirmation(projectId);
+  const learning = useNewtLearning({ ask, projectId, projectName: "Creative Session", nodes, edges: [], canvases: [{ id: "main", name: "Look development" }, { id: "coverage", name: "Coverage" }], activeCanvasId: canvasId,
     selectedNodeIds: ["image"], agentBusy, api });
   return <div style={{ padding: 24, height: "100dvh", overflow: "auto", boxSizing: "border-box" }}>
+    {confirmation}
     <h1 style={{ fontSize: 18 }}>Watch Me QA</h1>
     <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
       <button onClick={() => setProjectId(value => value === "qa-project" ? "other-project" : "qa-project")}>Switch project</button>

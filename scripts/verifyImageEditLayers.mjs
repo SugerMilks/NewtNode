@@ -256,7 +256,7 @@ try {
   await page.screenshot({ path: path.join(screenshots, "multi-selection-desktop.png") });
   const groupBeforeRotation = await positions();
   await rotateDrag(90, true);
-  assert.equal(await angleOf(), 90); assert.equal(await detailObject.evaluate(el => el.style.transform), "rotate(90deg)");
+  assert.equal(await angleOf(), 90); assert.equal(await detailObject.evaluate(el => el.style.transform), "rotate(90deg) scale(1, 1)");
   assert.notDeepEqual(await positions(), groupBeforeRotation);
   await page.keyboard.press("Control+z"); assert.deepEqual(await positions(), groupBeforeRotation);
   const beforeMove = await positions(), groupBox = await subjectObject.boundingBox();
@@ -268,7 +268,7 @@ try {
   const afterResize = await positions(); assert.ok(afterResize.Subject.width > afterMove.Subject.width && afterResize.Detail.width > afterMove.Detail.width);
   await page.keyboard.press("Control+z"); await page.keyboard.press("Control+z"); assert.deepEqual(await positions(), beforeMove);
   await page.getByRole("button", { name: "Lock Detail", exact: true }).click();
-  await rotateDrag(30, true); assert.equal(await angleOf(), 30); assert.equal(await detailObject.evaluate(el => el.style.transform), "rotate(0deg)");
+  await rotateDrag(30, true); assert.equal(await angleOf(), 30); assert.equal(await detailObject.evaluate(el => el.style.transform), "rotate(0deg) scale(1, 1)");
   await page.keyboard.press("Control+z"); assert.equal(await angleOf(), 0);
   await workspace.focus(); await page.keyboard.press("Shift+ArrowRight");
   const lockedMove = await positions(); assert.equal(lockedMove.Detail.x, beforeMove.Detail.x); assert.ok(lockedMove.Subject.x > beforeMove.Subject.x);
@@ -344,7 +344,7 @@ try {
   assert.equal(accepted.result.imageLayersDocument.originalSeparation.layers.length, 2);
   await open(true); await method().selectOption("layers"); await page.getByRole("button", { name: "Move tool (V)", exact: true }).waitFor();
   assert.equal(await adjustments.getAttribute("aria-expanded"), "false", "reopening starts with sliders collapsed");
-  assert.equal(await page.locator('.layers-object[aria-label="Detail"]').evaluate(el => el.style.transform), "rotate(15deg)");
+  assert.equal(await page.locator('.layers-object[aria-label="Detail"]').evaluate(el => el.style.transform), "rotate(15deg) scale(1, 1)");
   assert.equal(generations.length, 1); assert.equal(await page.getByRole("button", { name: "Separate Layers", exact: true }).count(), 0);
   await page.getByRole("button", { name: "Reset to original layers", exact: true }).click();
   assert.equal(await geometry("x"), 300); assert.equal(await page.getByRole("listitem").count(), 2);
@@ -386,7 +386,7 @@ try {
   assert.equal(await method().inputValue(), "edit");
   assert.equal(await page.locator('.ies-workspace:not([hidden]) img[alt="Original image"]').getAttribute("src"), accepted.result.url);
   await page.getByRole("button", { name: "Close image editor", exact: true }).click();
-  await page.getByRole("button", { name: "Close preview", exact: true }).click();
+  await page.locator(".image-edit-studio").waitFor({ state: "detached" });
   await page.getByRole("button", { name: "Other project", exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 1000 }); await open(); await method().selectOption("layers");
   await page.evaluate(() => {
@@ -467,8 +467,8 @@ try {
   await moveSubject(500); await page.getByRole("button", { name: "Reset to original layers", exact: true }).click();
   assert.equal(await geometry("x"), 330, "reset uses this generation's baseline, not the older separation");
   await workspace.focus(); await page.keyboard.press("Control+z"); assert.equal(await geometry("x"), 500);
-  page.once("dialog", dialog => dialog.accept());
   await page.getByLabel("Layer version", { exact: true }).selectOption(`saved-${saves.length}`);
+  await page.getByRole("alertdialog").getByRole("button", { name: "Switch Version" }).click();
   assert.equal(await geometry("x"), 450, "the autosaved previous edits remain available");
   await page.getByLabel("Layer version", { exact: true }).selectOption("separated-2"); assert.equal(await geometry("x"), 320);
   await newSeparation.click(); loseResponse = true;

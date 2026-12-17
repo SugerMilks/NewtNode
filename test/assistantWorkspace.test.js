@@ -113,7 +113,7 @@ test("topic selection follows the question, a short follow-up or the actual dest
   const followup = await assistantKnowledge({ ...question, message: "What about the next step?", conversation: [{ role: "user", content: "Explore private topic" }] });
   assert.match(followup, /Separate invariants from creative freedom/);
   assert.doesNotMatch(followup, /private topic/);
-  assert.match(await assistantKnowledge({ ...question, message: "Write a brief", workspace: { destinations: [{ type: "explore" }] } }), /Mix Models splits Directions/);
+  assert.match(await assistantKnowledge({ ...question, message: "Write a brief", workspace: { destinations: [{ type: "explore" }] } }), /Optional Direction.*Mix Models splits Batch Size/);
   assert.match(await assistantKnowledge({ ...question, message: "Where is the Director input?" }), /Write concise observable Scene Overview beats/);
   assert.equal(await assistantKnowledge({ message: "Describe" }), "");
 });

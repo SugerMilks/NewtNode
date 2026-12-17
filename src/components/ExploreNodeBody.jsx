@@ -1,9 +1,11 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { Compass, Pencil, Pause, Play, Star, Trash2, ChevronDown, ChevronLeft, ChevronRight, Info, LoaderCircle, SlidersHorizontal, ListChecks } from "lucide-react";
 import { ExplorePromptReview, ExploreDirectionDetails } from "./ExplorePrompts.jsx";
+import { CanvasThumbnail } from "./MediaViews.jsx";
 import { NodeRow, OutputPortRow, CollapsedInputPorts } from "./NodePorts.jsx";
-import { exploreTasks, exploreInfluences, exploreModels, exploreGrades, exploreStyleFamilies, exploreMaxDirections, normalizeExploreData, exploreModelPlan, exploreSourcePrompt, exploreSelectionPatch, exploreReferenceDescription, exploreResumeItems, exploreVariationLevel } from "../explore.js";
-import { characterDesignTask } from "../exploreArtDirection.js";
+import { exploreTasks, exploreInfluences, exploreModels, exploreGrades, exploreStylesForTask, exploreMaxDirections, exploreDirectionLimit, normalizeExploreData, exploreModelPlan, exploreSourcePrompt, exploreSelectionPatch, exploreReferenceDescription, exploreResumeItems, exploreVariationLevel } from "../explore.js";
+import { characterDesignTask, realisticCharacterTask, isOpenCasting } from "../exploreArtDirection.js";
 import { estimateImageRunCost, formatPricedRunLabel } from "../generationPricing.js";
 import "../explore.css";
 
@@ -33,9 +35,7 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
   onConnectStart, onDisconnectInput, connectedPortKeys, imageModels, modelOptions, modelPatch,
   provider, showApiCosts = false }) {
   const data = normalizeExploreData(node.data);
-  const creativeRangeHelp = data.creativeTask === characterDesignTask
-    ? "Lower: closely related designs. Higher: bolder differences in silhouettes, faces, wardrobe and posture. Character references keep identity and wardrobe. Image / Product references also keep the pose and composition."
-    : defaultRangeHelp;
+  const casting = data.creativeTask === realisticCharacterTask || isOpenCasting(data.creativeTask, prompt);
   const [revise, setRevise] = React.useState(false);
   const [revisionAction, setRevisionAction] = React.useState("more");
   const [drafts, setDrafts] = React.useState({});
@@ -88,6 +88,14 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
   const { models, assignments } = exploreModelPlan(data);
   const reviewing = data.exploreQueue.some(item => item.status === "draft");
   const revising = revise && Boolean(selected) && !reviewing;
+  const directed = !revising && Boolean(data.batchDirection.trim());
+  const creativeRangeHelp = directed
+    ? "Lower: follow your Direction closely. Higher: take more creative chances within the changes you asked for. Fixed details stay consistent."
+    : casting
+    ? "Lower: closely matched candidates. 55: different people for the same role. Higher: stronger differences in faces, hair, skin tones and builds. Your brief and Character or Image references keep specified traits fixed."
+    : data.creativeTask === characterDesignTask
+    ? "Lower: closely related designs. Higher: bolder differences in silhouettes, faces, wardrobe and posture. Character references keep identity and wardrobe. Image / Product references also keep the pose and composition."
+    : defaultRangeHelp;
   const action = !revising ? "explore" : revisionAction === "more" && !selected.direction?.prompt ? "refine" : revisionAction;
   const sourcePrompt = exploreSourcePrompt(selected);
   const draftKey = selected?.url;
@@ -150,7 +158,7 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
     : showApiCosts ? `${imageCost == null ? "Image cost varies." : `Estimated images: $${imageCost.toFixed(2)}.`} Planning is billed separately; total cost varies.`
     : revising ? `One revision using ${branchModel}` : imageLabel;
   const missingNote = ["refine", "combine"].includes(action) && !note.trim();
-  const hasPrompt = (action === "edit" ? editedPrompt : brief)?.trim();
+  const hasPrompt = (action === "edit" ? editedPrompt : brief)?.trim() || directed;
   const blocked = busy || !hasPrompt || !settingsValid || tooFew || tooMany || missingNote
     || (action === "combine" && second < 0) || (action === "more" && !selected?.direction?.prompt);
   const uncertain = data.exploreQueue.filter(item => item.status === "uncertain");
@@ -165,10 +173,12 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
     ...settings, provider, referenceCount: (request?.references?.length || 0) + (request?.parents?.length || 0)
   })) : [];
   const unsentCost = unsentCosts.some(cost => cost == null) ? null : unsentCosts.reduce((sum, cost) => sum + cost, 0);
-  const run = operation => {
+  const [ask, confirmation] = useConfirmation(node.data.exploreQueue);
+  const run = async operation => {
     if (busy) return;
     const newBatch = uncertain.length > 0 && operation === action;
-    if (newBatch && !window.confirm("A previous request may still be running. Starting a new batch replaces the old queue and may duplicate charges. Start a new batch anyway?")) return;
+    if (newBatch && !await ask({ kind: "warning", title: "Start a new batch?", action: "Start Batch",
+      message: "A previous request may still be running. Starting a new batch replaces the old queue and may duplicate charges." })) return;
     const branch = revising && operation === action;
     onRun({ ...node, data: { ...node.data,
       ...(branch ? { model: branchModel, exploreExtraModels: [] } : {}),
@@ -183,12 +193,13 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
   const referencePorts = config.input.filter(port => port.id !== "promptIn");
   const imageOutput = config.output.find(port => port.id === "imageOut");
   return <div className="node-body explore-body">
+    {confirmation}
     {data.resultItems.length > 0 && <section ref={galleryBrowserRef} className="explore-gallery-browser" aria-label="Creative directions" onPointerDown={event => event.stopPropagation()}>
       <div ref={galleryRef} className="explore-gallery" onScroll={syncGalleryScroll}>
       {data.resultItems.map((item, index) => <article key={`${item.url}:${index}`} className={`explore-result ${index === data.selectedResultIndex ? "selected" : ""}`}>
         <button className="explore-image" aria-label={`Select ${item.label}`} aria-pressed={index === data.selectedResultIndex} disabled={busy}
           onClick={() => update(exploreSelectionPatch(data, index))} onDoubleClick={() => onPreviewOpen?.(item)}>
-          <img data-result-url={item.url} src={item.url} alt={item.label} draggable={false} loading="lazy" />
+          <CanvasThumbnail data-result-url={item.url} item={item} alt={item.label} />
         </button>
         <div className="explore-result-label"><span title={item.label}>{item.label}</span>
           {item.exploreSettings?.model && <small title={item.exploreSettings.model}>{item.exploreSettings.model}</small>}
@@ -231,7 +242,7 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
 
     <div className={revising || reviewing ? "explore-source" : "explore-brief"}>
       <NodeRow {...ports} label="Brief" inputPort={config.input[0]}>
-        {reviewing ? <span title={data.exploreQueue[0].request.prompt}>{data.exploreQueue[0].request.prompt}</span>
+        {reviewing ? <span title={data.exploreQueue[0].request.prompt}>{data.exploreQueue[0].request.prompt || "From Direction"}</span>
           : revising ? <div className="explore-source-choice">
             {sourcePrompt && prompt?.trim() && sourcePrompt !== prompt.trim() && !direct &&
               <select aria-label="Revision context" disabled={busy} value={useCurrent ? "current" : "source"} onChange={event => changeDraft({ useCurrent: event.target.value === "current" })}>
@@ -243,6 +254,15 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
             placeholder={incoming.promptIn?.length ? "Waiting for connected text" : "What are we exploring?"} onChange={event => update({ prompt: event.target.value })} />}
       </NodeRow>
     </div>
+    {!revising && (!reviewing || data.exploreQueue[0].request.batchDirection) && <div className={reviewing ? "explore-source" : "explore-brief"}>
+      <NodeRow label="Direction">
+        {reviewing ? <span title={data.exploreQueue[0].request.batchDirection}>{data.exploreQueue[0].request.batchDirection}</span>
+          : <textarea aria-label="Direction" value={data.batchDirection} disabled={busy} maxLength={exploreDirectionLimit}
+            placeholder="Optional: Same character, different locations and actions, like a film montage."
+            title="What should change across the batch, and what should stay the same?"
+            onChange={event => update({ batchDirection: event.target.value })} />}
+      </NodeRow>
+    </div>}
     {reviewing ? <ExplorePromptReview queue={data.exploreQueue} update={update} busy={busy} renderImages={() => run("render")} provider={provider} showApiCosts={showApiCosts} />
       : <>
       {revising ? <fieldset className="explore-settings" disabled={busy}>
@@ -305,7 +325,7 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
             {choices.map(model => <option key={model} disabled={!enabledModels.includes(model)}>{model}</option>)}
           </select>}
         </div>
-        {row("Directions", <input aria-label="Directions" type="number" min="1" max={exploreMaxDirections} value={data.directionCount} onChange={event => update({ directionCount: Number(event.target.value) })} />)}
+        {row("Batch Size", <input aria-label="Batch size" type="number" min="1" max={exploreMaxDirections} value={data.directionCount} onChange={event => update({ directionCount: Number(event.target.value) })} />)}
       </fieldset>}
       <div className="explore-run-row">
         <button className="primary-button explore-run" disabled={blocked} title={runTitle} onClick={() => run(action)}>
@@ -336,12 +356,12 @@ export function ExploreNodeBody({ node, config, incoming, prompt, onUpdate, onRu
       {data.settingsOpen && <fieldset className="explore-settings explore-advanced" disabled={busy}>
         <div className="explore-group">
           <strong><SlidersHorizontal size={14} />Art Direction</strong>
-          <label className="explore-mode" title="On: contrasting camera, framing, palette, lighting and art direction within the chosen style. Off: restrained variations. Image / Product content and composition stay fixed unless the brief explicitly changes them.">
+          <label className="explore-mode" title={directed ? "On: bolder interpretations of your Direction. Off: restrained changes. Both follow the batch instructions." : casting ? "On: broader casting within the brief. Off: closer matches to the role. Character and Image references preserve identity." : "On: contrasting camera, framing, palette, lighting and art direction within the chosen style. Off: restrained variations. Image / Product content and composition stay fixed unless the brief explicitly changes them."}>
             <input aria-label="Explore Mode" type="checkbox" checked={data.exploreMode} disabled={busy} onChange={event => update({ exploreMode: event.target.checked })} />Explore Mode
           </label>
         </div>
-        {row("Creative Task", select("creativeTask", exploreTasks))}
-        {row("Style Family", select("styleFamily", exploreStyleFamilies))}
+        {row("Creative Task", select("creativeTask", exploreTasks), "Realistic Character casts different people for one photographic role. Character Design explores silhouettes and costumes. Attach a Character to keep the same person.")}
+        {row("Style Family", select("styleFamily", exploreStylesForTask(data.creativeTask)))}
         {row("Grade", select("gradePreset", exploreGrades))}
         {row("Reference Influence", select("referenceInfluence", exploreInfluences))}
         {row("Creative Range", <div className="explore-range"><input aria-label="Creative range" aria-description={creativeRangeHelp} type="range" min="0" max="100" step="5" value={data.creativeRange} onChange={event => update({ creativeRange: Number(event.target.value) })} /><output>{data.creativeRange}</output></div>, creativeRangeHelp)}

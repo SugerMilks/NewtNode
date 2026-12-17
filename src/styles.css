@@ -1,3 +1,5 @@
+@import "./components/confirmationDialog.css";
+
 :root {
   color-scheme: dark;
   font-family:
@@ -128,8 +130,13 @@ button {
   text-transform: uppercase;
 }
 
-.topbar-status.workflow-unsaved .topbar-status-state {
+.topbar-status.workflow-unsaved .topbar-status-state,
+.topbar-status.workflow-saving .topbar-status-state {
   color: rgba(240, 200, 59, 0.94);
+}
+
+.topbar-status.workflow-failed .topbar-status-state {
+  color: #ff9c83;
 }
 
 .topbar-status-path {

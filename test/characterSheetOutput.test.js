@@ -9,11 +9,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { characterSheetChoices, characterOutputReference, characterOutputState, assertCharacterOutputReferences, generatedCharacterSheetId, characterDefaultWardrobeId } from "../src/characterSheetLibrary.js";
 import { preferredCharacterReferenceForVideo } from "../src/characterVideoSheets.js";
 import { runSkillDirectorNode } from "../src/nodeRunners/skillDirector.js";
+import { syncDirectorWardrobes } from "../src/filmDirectorPlan.js";
+import { runImageModelGeneration } from "../src/nodeRunners/mediaModels.js";
 import { nodeApi } from "../src/api/newtApi.js";
 import { cloneNode } from "../src/workflowState.js";
 
 const source = await readFile(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
-const compiled = buildSync({ stdin: { contents: `${source}\nexport { NodeBody, normalizeCurrentNode, connectedOutputItem, connectedImagePromptItems, connectedCharacterReferences, directorPackageForVideo, storyboardCharacterReferenceItems };`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "jsx" }, bundle: true, write: false, platform: "node", format: "cjs", packages: "external", jsx: "automatic", define: { "import.meta.env": "{}" }, external: ["/newt-mark.png"], loader: { ".css": "empty" } });
+const compiled = buildSync({ stdin: { contents: `${source}\nexport { NodeBody, normalizeCurrentNode, connectedOutputItem, connectedImagePromptItems, imageReferenceConnectionsForModel, imageInstructionSourcesForModel, buildEffectiveImagePrompt, connectedCharacterReferences, directorPackageForVideo, storyboardCharacterReferenceItems };`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "jsx" }, bundle: true, write: false, platform: "node", format: "cjs", packages: "external", jsx: "automatic", define: { "import.meta.env": "{}" }, external: ["/newt-mark.png"], loader: { ".css": "empty" } });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
 const editor = module.exports;
@@ -166,6 +168,52 @@ test("actual image, video, Director package and Storyboard connections all exclu
   assert.deepEqual(editor.directorPackageForVideo(director, { director: { characterIn: items } }).references.map((item) => item.url), ["/blue-cu.png"]);
 });
 
+test("Image Model casts the named lead from the selected sheet before the Mood Board, including after sheet changes", async t => {
+  const generate = t.mock.method(nodeApi, "generateImage", async () => ({
+    response: { ok: true }, data: { image: { localUrl: "/outputs/result.png" } }
+  }));
+  const source = character({ characterName: "Woman" });
+  const incoming = {
+    transferIn: [{ source: { id: "board", type: "transfer", data: { activated: true, resultUrl: "/board.png" } } }],
+    characterIn: [{ source, edge }]
+  };
+  for (const [model, promptText, selected, url] of [
+    ["Nano Banana Pro", "A @Woman laughing with friends", generatedCharacterSheetId("red"), "/red.png"],
+    ["Seedream 5.5", "The @WOMAN laughing with friends", "custom:client", "/client.png"]
+  ]) {
+    source.data.activeCharacterSheetId = selected;
+    const node = { id: "target", type: "imageModel", data: { model, aspectRatio: "16:9" } };
+    const references = editor.imageReferenceConnectionsForModel(model, incoming);
+    const items = editor.connectedImagePromptItems(references, {}, { prompt: promptText });
+    const instructions = editor.imageInstructionSourcesForModel(model, incoming);
+    const prompt = editor.buildEffectiveImagePrompt(promptText, instructions, "16:9", {}, items);
+    await runImageModelGeneration({ node, prompt, imagePromptItems: items, index: 0, recipeContext: { incoming, originalPrompt: promptText } });
+    const payload = generate.mock.calls.at(-1).arguments[0];
+    assert.deepEqual(payload.imagePromptUrls, [url, "/board.png"]);
+    assert.deepEqual(payload.imagePromptLabels, ["Woman Character Sheet", "MOOD_BOARD.png"]);
+    assert.ok(payload.prompt.startsWith('The character from Image 1 ("Woman Character Sheet") laughing with friends'));
+    assert.match(payload.prompt, /one character across all views.*lead performing.*Image 2 \(MOOD_BOARD.png\).*Ignore its cast/s);
+    assert.doesNotMatch(payload.prompt, /@woman|A the character|the the character/i);
+  }
+  assert.equal(generate.mock.callCount(), 2);
+});
+
+test("Image Model preserves an edit source and binds an untagged lead even if a voice edge is present", () => {
+  const source = character();
+  const incoming = {
+    imagePromptIn: [{ source: { id: "background", type: "image", data: { title: "Scene", resultUrl: "/scene.png" } },
+      edge: { from: { port: "imageOut" }, to: { port: "imagePromptIn" } } }],
+    characterIn: [{ source, edge }, { source, edge: { ...edge, from: { ...edge.from, port: "voiceOut" } } }]
+  };
+  const refs = editor.connectedImagePromptItems(editor.imageReferenceConnectionsForModel("Nano Banana 3", incoming));
+  const instructions = editor.imageInstructionSourcesForModel("Nano Banana 3", incoming);
+  const prompt = editor.buildEffectiveImagePrompt("Laughing in @Scene with @EmmaLee.", instructions, "16:9", {}, refs);
+  assert.deepEqual(refs.map(ref => ref.url), ["/scene.png", "/blue.png"]);
+  assert.match(prompt, /reference labeled "@Scene" with @EmmaLee/);
+  assert.match(prompt, /Image 2 \("Emma Character Sheet"\)/);
+  assert.equal(prompt.match(/CHARACTER REFERENCE:/g).length, 1);
+});
+
 test("Director LLM receives the usable sheet, never the selected base", async (t) => {
   const call = t.mock.method(nodeApi, "runSkillDirector", async () => ({ response: { ok: true }, data: { text: "@Emma walks home" } }));
   await runSkillDirectorNode({ node: { id: "director", data: { sceneOverview: "@Emma walks home", skillDirectorAction: "build" } }, incoming: { characterIn: [{ source: character(), edge }] }, sourceLabel: () => "Emma" });
@@ -174,11 +222,15 @@ test("Director LLM receives the usable sheet, never the selected base", async (t
 
 test("actual Character tabs are Base, Sheet 1 onward and clicking Base preserves safe output", () => {
   let node = character();
+  let director = { id: "target", type: "skillDirector", data: {
+    skillDirectorBuilt: true, resultText: "@Emma smiles.", skillDirectorLocks: { shotList: true },
+    shotList: "CUT 1: @Emma smiles.", shotListNotes: "Continuity ledger: @Emma wears a blue jacket."
+  } };
   const updateSource = source.slice(source.indexOf("  function updateNode("), source.indexOf("  async function uploadMediaAsset("));
   const nodesRef = { current: [node] };
   const deps = {
-    nodesRef, edgesRef: { current: [edge] }, characterOutputState,
-    setNodes: (update) => { node = update([node])[0]; },
+    nodesRef, edgesRef: { current: [edge] }, characterOutputState, syncDirectorWardrobes,
+    setNodes: (update) => { [node, director] = update([node, director]); },
     syncConnectedPreviewNodes: (nodes) => nodes
   };
   const updateNode = new Function(...Object.keys(deps), `${updateSource}\nreturn updateNode;`)(...Object.values(deps));
@@ -202,6 +254,9 @@ test("actual Character tabs are Base, Sheet 1 onward and clicking Base preserves
   const tabs = buttons(renderTree());
   tabs.find((button) => button.props.children === "Sheet 2").props.onClick();
   assert.equal(node.data.resultUrl, "/red.png");
+  assert.equal(director.data.skillDirectorOutputStale, true);
+  assert.equal(director.data.shotListNotes, "Continuity ledger: @Emma wears the outfit from the selected character sheet.");
+  assert.equal(director.data.skillDirectorLocks.shotList, true);
   buttons(renderTree()).find((button) => button.props.children === "Base").props.onClick();
   assert.equal(node.data.activeCharacterSheetId, generatedCharacterSheetId(characterDefaultWardrobeId));
   assert.equal(node.data.resultUrl, "/blue.png");

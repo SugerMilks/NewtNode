@@ -4,7 +4,7 @@ import { LearningRecorder } from "./learningRecorder.js";
 import { learningText } from "./learning.js";
 
 const keyFor = id => `newt-learning-outbox-v1:${id}`;
-export function useNewtLearning({ projectId, projectName, nodes, edges, canvases, activeCanvasId, selectedNodeIds, agentBusy, available = true, localOnly = false, api = newtLearningApi }) {
+export function useNewtLearning({ ask, projectId, projectName, nodes, edges, canvases, activeCanvasId, selectedNodeIds, agentBusy, available = true, localOnly = false, api = newtLearningApi }) {
   const [, redraw] = useState(0), [error, setError] = useState(""), [busy, setBusy] = useState(false), [dialog, setDialog] = useState(false), [reviewId, setReviewId] = useState("");
   const recorder = useRef(null), live = useRef(null), operation = useRef(false), mounted = useRef(true);
   live.current = { projectId, projectName, nodes, edges, canvases, activeCanvasId, selectedNodeIds, agentBusy, available };
@@ -74,7 +74,9 @@ export function useNewtLearning({ projectId, projectName, nodes, edges, canvases
       if (live.current.projectId === owner && !live.current.agentBusy && live.current.available && !document.hidden) existing.start(live.current);
       return;
     }
-    if (!window.confirm("Watch Me records creative settings, prompt changes, connections, result references and your notes inside this project. No screen, microphone, other apps or credentials are recorded. It stays local unless you request AI suggestions. Nothing is learned permanently without your approval. Start recording?")) return;
+    if (!await ask({ title: "Start Watch Me?", action: "Start Recording",
+      message: "Watch Me records creative settings, prompt changes, connections, result references and your notes inside this project. No screen, microphone, other apps or credentials are recorded. It stays local unless you request AI suggestions. Nothing is learned permanently without your approval." })) return;
+    if (live.current.projectId !== owner || !mounted.current || live.current.agentBusy || !live.current.available || document.hidden) return;
     const session = { id: crypto.randomUUID(), projectId: owner, projectName: learningText(projectName, 100), title: `${learningText(projectName, 65) || "Project"} - ${new Date().toLocaleDateString()}` };
     await api("create", session);
     if (live.current.projectId !== owner || !mounted.current || live.current.agentBusy || !live.current.available || document.hidden) return;

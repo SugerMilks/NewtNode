@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation, releasePsd, releaseSeparation } from "./ConfirmationDialog.jsx";
 import { LoaderCircle, Play, Plus, Check, Pencil, RefreshCw, X, Layers } from "lucide-react";
 import ImageLayersWorkspace from "./ImageLayersDialog.jsx";
 import { RasterEditorHistory } from "../rasterEditorHistory.js";
@@ -10,6 +11,7 @@ import { imageLayersInitialState, imageLayersResult, imageLayersSessionKey, read
 
 export default function ImageEditLayers({ item, workflowContext, onAccept, onContinue, onClose, canApply, onActivityChange, showApiCosts, provider, acceptLabel = "Add Image to Canvas" }) {
   const key = imageLayersSessionKey(item, workflowContext);
+  const [ask, confirmation] = useConfirmation(key);
   const [data, setData] = React.useState(() => imageLayersInitialState(item, readImageLayersSession(key, globalThis.localStorage)));
   const [error, setError] = React.useState(""), [persistenceError, setPersistenceError] = React.useState(""), [accepting, setAccepting] = React.useState(false);
   const [separationOpen, setSeparationOpen] = React.useState(false), [preparing, setPreparing] = React.useState(false);
@@ -66,13 +68,15 @@ export default function ImageEditLayers({ item, workflowContext, onAccept, onCon
     finally { if (mounted.current) setAccepting(false); }
   }
   const status = <div className="ies-layers-status">
-    {data.layersJob && <div className="layers-job" role="status"><span>{controller.working ? "Separating layers..." : data.layersJob.error || "Check the existing separation before starting another."}</span>{controller.working ? <LoaderCircle className="layers-export-spinner" size={18} /> : <><button type="button" title="Check existing separation without generating" aria-label="Check separation" onClick={controller.check}><RefreshCw size={16} /></button><button type="button" title="Release separation request" aria-label="Release separation request" onClick={() => { if (window.confirm("Check provider history first. The provider may still finish and charge this request. Release it without generating again?")) controller.release(); }}><X size={16} /></button></>}</div>}
-    {data.layersPsdJob && !psd.busy && <div className="layers-job"><span>Check the existing PSD export before exporting again.</span><button type="button" title="Check PSD export" onClick={psd.check}><RefreshCw size={16} /></button><button type="button" title="Release PSD export" onClick={() => { if (window.confirm("Check your chosen destination first. Release this PSD export?")) psd.release(); }}><X size={16} /></button></div>}
+    {confirmation}
+    {data.layersJob && <div className="layers-job" role="status"><span>{controller.working ? "Separating layers..." : data.layersJob.error || "Check the existing separation before starting another."}</span>{controller.working ? <LoaderCircle className="layers-export-spinner" size={18} /> : <><button type="button" title="Check existing separation without generating" aria-label="Check separation" onClick={controller.check}><RefreshCw size={16} /></button><button type="button" title="Release separation request" aria-label="Release separation request" onClick={async () => { if (await ask(releaseSeparation)) controller.release(); }}><X size={16} /></button></>}</div>}
+    {data.layersPsdJob && !psd.busy && <div className="layers-job"><span>Check the existing PSD export before exporting again.</span><button type="button" title="Check PSD export" onClick={psd.check}><RefreshCw size={16} /></button><button type="button" title="Release PSD export" onClick={async () => { if (await ask(releasePsd)) psd.release(); }}><X size={16} /></button></div>}
     {persistenceError && <p role="alert" className="layers-error">{persistenceError}</p>}
   </div>;
-  const version = <div className="ies-layers-version"><label>Version<select aria-label="Layer version" value={document?.id || ""} disabled={busy} onChange={event => {
-    if (draft && !window.confirm("Discard unsaved layer changes and switch versions? Saved versions are preserved.")) return;
-    update(node.id, { ...layersOutputPatch(data.layersDocuments, event.target.value), layersDraft: null });
+  const version = <div className="ies-layers-version"><label>Version<select aria-label="Layer version" value={document?.id || ""} disabled={busy} onChange={async event => {
+    const versionId = event.target.value;
+    if (draft && !await ask({ kind: "restore", title: "Switch versions?", action: "Switch Version", message: "Unsaved layer changes will be discarded. Saved versions will be kept." })) return;
+    update(node.id, { ...layersOutputPatch(data.layersDocuments, versionId), layersDraft: null });
   }}>{data.layersDocuments.map((doc, index) => <option key={doc.id} value={doc.id}>{doc.name || "Layers"} {index + 1}</option>)}</select></label></div>;
   const separationControls = <>
     <LayerSeparationSettings data={data} disabled={busy || Boolean(data.layersJob)} onChange={patch => update(node.id, patch)} />

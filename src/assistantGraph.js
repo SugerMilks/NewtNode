@@ -1,5 +1,6 @@
 import { existingResultItemsForNode } from "./mediaResults.js";
 import { assistantLimits } from "./assistantConversation.js";
+import { enabledEdges } from "./nodeAvailability.js";
 
 export function assistantTitle(title) {
   const value = String(title || "").trim();
@@ -8,9 +9,10 @@ export function assistantTitle(title) {
 }
 
 export function assistantImageTargets(id, nodes = [], edges = []) {
+  if (nodes.find(node => node.id === id)?.data?.nodeDisabled) return [];
   const ids = new Set(edges.filter(edge => edge.from?.nodeId === id && edge.from.port === "promptOut"
     && edge.to?.port === "promptIn").map(edge => edge.to.nodeId));
-  return nodes.filter(node => node.type === "imageModel" && ids.has(node.id));
+  return nodes.filter(node => node.type === "imageModel" && ids.has(node.id) && !node.data?.nodeDisabled);
 }
 
 export function assistantTarget(node, targets = []) {
@@ -131,6 +133,7 @@ export function assistantCanCreateSet(submitted, live, processed) {
 
 // Only the target's output/status changes during our own run are excluded; upstream edits invalidate the next submission.
 export function assistantGenerationSignature(assistant, target, nodes, edges) {
+  edges = enabledEdges(nodes, edges);
   const visited = new Set([assistant.id]), upstream = [];
   const visit = id => {
     if (visited.has(id)) return;

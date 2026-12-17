@@ -29,7 +29,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors = [], unexpected = [], saves = [], edits = [], uploads = [], uploadForms = [];
   page.setDefaultTimeout(15000);
   page.on("pageerror", error => { errors.push(error.message); console.error(error.stack); });
-  page.on("dialog", dialog => dialog.accept());
+
   await page.route("**/editor-*.png", async route => route.fulfill({ contentType: "image/png", body: await readFile(path.join(directory, path.basename(new URL(route.request().url()).pathname))) }));
   let failSave = false, failUpload = false, holdUpload = false, heldUpload;
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
@@ -247,6 +247,7 @@ try {
   assert.notEqual(latestOutput, published);
   const oldVersion = (await state()).imageEditorVersions[0];
   await page.getByLabel("Saved editor versions", { exact: true }).selectOption(oldVersion.id);
+  await page.getByRole("alertdialog", { name: "Load saved version?" }).getByRole("button", { name: "Load Version", exact: true }).click();
   assert.deepEqual((await state()).imageEditorDocument.layers, oldVersion.layers);
   assert.equal((await state()).resultUrl, latestOutput, "restoring a version does not publish it");
   await undo();

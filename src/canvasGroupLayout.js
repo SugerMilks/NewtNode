@@ -89,7 +89,12 @@ export function groupExpansionPositions(graph, view, opening, {
     displaced.push({ unit, rects, left, top });
   }
 
-  const nodes = new Map(), groups = new Map();
+  const nodes = new Map(), groups = new Map(), moves = [];
+  function displace(kind, { id, x, y }, dx, dy) {
+    const toX = x + dx, toY = y + dy;
+    (kind === "node" ? nodes : groups).set(id, { x: toX, y: toY });
+    moves.push({ kind, id, x, y, toX, toY });
+  }
   const step = snap ? canvasGridSize : 1;
   // Work outwards from the compact card's anchor, keeping each neighbor on its side.
   displaced.sort((a, b) => a.left + a.top - b.left - b.top);
@@ -98,9 +103,59 @@ export function groupExpansionPositions(graph, view, opening, {
     let dy = clearDistance(rects, occupied, false, top < opening.y ? -1 : 1, step);
     if (Math.abs(dx) <= Math.abs(dy)) dy = 0;
     else dx = 0;
-    for (const node of unit.nodes) nodes.set(node.id, { x: node.x + dx, y: node.y + dy });
-    for (const group of unit.groups) groups.set(group.id, { x: group.x + dx, y: group.y + dy });
+    for (const node of unit.nodes) displace("node", node, dx, dy);
+    for (const group of unit.groups) displace("group", group, dx, dy);
     for (const rect of rects) occupied.push(padded(rect, dx, dy));
+  }
+  return { nodes, groups, moves };
+}
+
+// Restore only whole workflows still parked where this expansion put them.
+// A drag, new connection or group membership change must not tear a workflow apart.
+export function groupCollapsePositions(graph, view, closing, {
+  nodeRect = estimatedNodeRect, groupRect = groupToRect
+} = {}) {
+  const nodes = new Map(), groups = new Map();
+  if (!closing.expansionMoves?.length) return { nodes, groups };
+  const saved = new Map(closing.expansionMoves.map(move => [move.kind + ":" + move.id, move]));
+  const fixed = new Set(wholeGroupSelection(view, closing.nodeIds));
+  const occupied = [], candidates = new Set();
+  const visibleRects = unit => [
+    ...unit.nodes.filter(node => !view.owner.has(node.id)).map(node => nodeRect(node)),
+    ...unit.groups.filter(group => !view.hiddenGroups.has(group.id)).map(group => groupRect(group))
+  ];
+  occupied.push(...visibleRects({
+    nodes: graph.nodes.filter(node => fixed.has(node.id)),
+    groups: graph.groups.filter(group => group.nodeIds.some(id => fixed.has(id)))
+  }));
+  for (const unit of neighboringUnits(graph, fixed)) {
+    const rects = visibleRects(unit);
+    const moves = [...unit.nodes.map(node => saved.get("node:" + node.id)),
+      ...unit.groups.map(group => saved.get("group:" + group.id))];
+    const [first] = moves;
+    const dx = first && first.x - first.toX, dy = first && first.y - first.toY;
+    const parked = [...unit.nodes, ...unit.groups].every(({ x, y }, i) => {
+      const move = moves[i];
+      return move && x === move.toX && y === move.toY &&
+        Math.abs(move.x - x - dx) < 0.01 && Math.abs(move.y - y - dy) < 0.01;
+    });
+    if (!parked) { occupied.push(...rects); continue; }
+    const targets = rects.map(rect => ({ left: rect.left + dx, right: rect.right + dx,
+      top: rect.top + dy, bottom: rect.bottom + dy }));
+    candidates.add({ rects, targets, moves });
+  }
+
+  // Consider returns together. If a spot is taken, its workflow stays parked
+  // and can in turn block another return.
+  for (const obstacle of occupied) {
+    for (const candidate of candidates) {
+      if (!candidate.targets.some(target => rectsOverlap(obstacle, target))) continue;
+      candidates.delete(candidate);
+      occupied.push(...candidate.rects);
+    }
+  }
+  for (const { moves } of candidates) {
+    for (const { kind, id, x, y } of moves) (kind === "node" ? nodes : groups).set(id, { x, y });
   }
   return { nodes, groups };
 }

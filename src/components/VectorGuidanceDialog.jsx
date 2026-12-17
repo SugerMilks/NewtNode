@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Check, Circle, Eraser, LoaderCircle, Minus, Pencil, Redo2, Square, Trash2, Type, Undo2, Upload, X, ZoomIn, ZoomOut, Maximize } from "lucide-react";
 import { canvasToBlob } from "../canvasMedia.js";
@@ -12,6 +13,7 @@ const Button = ({ title, children, ...props }) => <button type="button" aria-lab
 const drawingTools = [["pen", Pencil, "Pen"], ["eraser", Eraser, "Eraser"], ["line", Minus, "Line"], ["rectangle", Square, "Rectangle"], ["ellipse", Circle, "Ellipse"], ["arrow", ArrowUpRight, "Arrow"], ["text", Type, "Text label"]];
 
 export default function VectorGuidanceDialog({ kind, value, lettering, aspectRatio, images, workflowContext, upload, onApply, onClose }) {
+  const [ask, confirmation] = useConfirmation(kind);
   const modal = React.useRef(null), alive = React.useRef(false), sequence = React.useRef(0), saveLock = React.useRef(false);
   const [busy, setBusy] = React.useState(false), [error, setError] = React.useState(""), [dirty, setDirty] = React.useState(false);
   const prepare = React.useRef(null);
@@ -21,8 +23,8 @@ export default function VectorGuidanceDialog({ kind, value, lettering, aspectRat
     modal.current.showModal();
     return () => { alive.current = false; sequence.current += 1; previous?.focus?.(); };
   }, []);
-  function close() {
-    if (dirty && !window.confirm("Discard changes to this reference?")) return;
+  async function close() {
+    if (dirty && !await ask({ title: "Discard reference changes?", message: "Your previous reference will be kept.", action: "Discard" })) return;
     onClose();
   }
   async function apply() {
@@ -41,6 +43,7 @@ export default function VectorGuidanceDialog({ kind, value, lettering, aspectRat
   return createPortal(<dialog ref={modal} className="vector-guide-dialog nodrag nowheel" aria-label={kind === "font" ? "Font Reference" : "Draw Layout"}
     onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}
     onCancel={e => { e.preventDefault(); close(); }}>
+    {confirmation}
     <header><h2>{kind === "font" ? "Font Reference" : "Draw Layout"}</h2><Button title="Close reference editor" onClick={close}><X size={18} /></Button></header>
     {kind === "font" ? <FontReference value={value} lettering={lettering} prepare={prepare} busy={busy} onDirty={() => setDirty(true)} onError={setError} />
       : <LayoutReference value={value} aspectRatio={aspectRatio} images={images} prepare={prepare} busy={busy} onDirty={() => setDirty(true)} onError={setError} />}

@@ -25,10 +25,63 @@ export const exploreMediumGuidance = Object.freeze({
 });
 
 export const characterDesignTask = "Character Design";
+export const realisticCharacterTask = "Realistic Character";
 
-// Each axis has nine deliberately contrasting strategies. These are starting points
-// for the planner, not fixed scenes or a substitute for the user's explicit constraints.
+// Auto only switches its contrast axes for a clear portrait/casting brief.
+// The planner resolves ambiguous roles and any explicit identity constraints.
+export function isOpenCasting(task, prompt) {
+  if (task !== realisticCharacterTask && task !== "Auto" && task !== characterDesignTask) return false;
+  if (/\b(?:same|specific|existing|identical|recurring|consistent)\s+(?:\w+\s+){0,2}(?:person|subject|model|character|actor|identity|face|individual|man|woman)\b|\b(?:preserve|keep|match|maintain)\b[^.!\n]{0,35}\b(?:identity|likeness|same face)\b/i.test(prompt)) return false;
+  if (task === realisticCharacterTask) return true;
+  if (/\b(?:group portrait|family portrait|couple|duo|crowd|group of|(?:two|three|four|several|\d+)\s+(?:people|men|women|friends|characters))\b/i.test(prompt)) return false;
+  const human = /\b(?:person|people|man|men|woman|women|boy|girl|human|adult|teenager|male|female|individual|actor|actress)\b/i.test(prompt);
+  const portrait = /\b(?:portraits?|head[ -]?shots?|casting|close[ -]?ups?|face|hair|skin|facial|complexion)\b/i.test(prompt);
+  return human && (portrait || task === characterDesignTask);
+}
+
+// Detect copied descriptions, not shared studio setup or the user's own constraints.
+// This is a review signal, not a claim to recognize identity from generated pixels.
+export function repeatedCastingDescription(brief, directions) {
+  const words = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const constraints = words(brief).join(" ");
+  const traits = new Set(["face", "complexion", "freckles", "forehead", "brows", "eyebrows", "eyes", "cheeks", "cheekbones",
+    "nose", "mouth", "lips", "teeth", "jawline", "chin", "jaw", "dimples", "mole", "beard", "curls", "coils", "braids"]);
+  const windowSize = 20;
+  const seen = new Map();
+  for (const [index, direction] of directions.entries()) {
+    const tokens = words(direction.prompt);
+    for (let i = 0; i + windowSize <= tokens.length; i++) {
+      const span = tokens.slice(i, i + windowSize);
+      if (new Set(span.filter(word => traits.has(word))).size < 3) continue;
+      const first = span.findIndex(word => traits.has(word));
+      const last = span.findLastIndex(word => traits.has(word));
+      if (constraints.includes(span.slice(first, last + 1).join(" "))) continue;
+      const phrase = span.join(" ");
+      if (seen.has(phrase) && seen.get(phrase) !== index) return [seen.get(phrase) + 1, index + 1];
+      seen.set(phrase, index);
+    }
+  }
+  return null;
+}
+
+// Starting points for the planner, never a substitute for the user's explicit constraints.
 const axes = {
+  sex: ["Female", "Male"],
+  complexion: [
+    "Very fair, cool undertone", "Fair with freckles", "Light with golden undertones",
+    "Light-medium olive", "Medium with neutral undertones", "Warm tan",
+    "Rich medium brown", "Deep warm brown", "Very deep brown with cool undertones"
+  ],
+  hair: [
+    "Short, dense dark curls", "Long, straight jet-black hair", "Cropped copper waves",
+    "Soft loose light-brown curls", "Very close dark buzz cut", "Thick shoulder-length black coils",
+    "Straight sandy blond fringe", "Long dark auburn waves", "Short natural twists with a high crown"
+  ],
+  build: [
+    "Petite and slight", "Broad and muscular", "Tall with a lean frame",
+    "Full-figured with rounded shoulders", "Short and stocky", "Lanky with narrow shoulders",
+    "Medium build with a long neck", "Heavyset with a broad frame", "Compact and athletic"
+  ],
   silhouette: [
     "An upright column of long, clean shapes with a narrow footprint.",
     "A low, compact silhouette built from interlocking rounded masses.",
@@ -148,12 +201,14 @@ function shuffle(values, random) {
   return result;
 }
 
-export function exploreContrastBriefs({ count, exploreMode, action, preserveImageContent, hasCharacter, creativeTask, supplied, random = Math.random }) {
+export function exploreContrastBriefs({ count, exploreMode, action, preserveImageContent, hasCharacter, creativeTask, casting, supplied, random = Math.random }) {
   const enabled = exploreMode !== false && ["explore", "push"].includes(action);
   let keys = [];
   if (enabled && preserveImageContent) keys = ["lighting", "palette", "texture", "tonalDesign"];
-  else if (enabled && creativeTask === characterDesignTask) {
-    keys = hasCharacter || action === "push"
+  else if (enabled && casting && !hasCharacter && action === "explore") {
+    keys = ["sex", "complexion", "hair", "features", "build"];
+  } else if (enabled && (creativeTask === characterDesignTask || creativeTask === realisticCharacterTask)) {
+    keys = hasCharacter || action === "push" || creativeTask === realisticCharacterTask
       ? ["gesture", "lighting", "texture", "tonalDesign"]
       : ["silhouette", "features", "wardrobe", "gesture", "texture", "palette"];
   } else if (enabled) {
@@ -168,10 +223,19 @@ export function exploreContrastBriefs({ count, exploreMode, action, preserveImag
     return supplied.map(brief => Object.fromEntries(keys.map(key => [key, brief[key]])));
   }
   if (!enabled) return [];
-  const pools = keys.map(key => shuffle(axes[key].map((_, index) => index), random));
+  const pools = keys.map(key => {
+    const indices = axes[key].map((_, index) => index);
+    // Stratify short casts too: two randomly adjacent swatches can look nearly identical.
+    if (key === "complexion" && count < indices.length) {
+      const step = indices.length / count;
+      const start = random() * step;
+      return shuffle(Array.from({ length: count }, (_, i) => Math.floor(start + i * step)), random);
+    }
+    return shuffle(indices, random);
+  });
   // Rotate independently after nine to keep all 25 combinations distinct even with a fixed RNG.
   return Array.from({ length: count }, (_, i) => Object.fromEntries(keys.map((key, axis) =>
-    [key, pools[axis][(i + Math.floor(i / 9) * axis) % 9]])));
+    [key, pools[axis][(i + Math.floor(i / 9) * axis) % pools[axis].length]])));
 }
 
 export function describeExploreContrast(brief) {

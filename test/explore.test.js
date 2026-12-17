@@ -154,6 +154,80 @@ function runnerFixture(patch = {}, options = {}) {
   return { run, data: () => data, plans: () => plans, generations, planningRequests, patch: patch => { data = { ...data, ...patch }; } };
 }
 
+test("Direction plans a montage once, renders only approved shots and keeps the character across Resume", async () => {
+  const batchDirection = "Take this character and place them in different scenes doing different actions. A montage using the exact character.";
+  const references = [{ role: "character", label: "Lead", url: "/outputs/lead.png" }];
+  const beats = ["Catching a train", "Painting a mural", "Crossing a bridge", "Cooking dinner", "Reading on a roof",
+    "Buying flowers", "Fixing a bike", "Hiking a trail", "Dancing at a party"];
+  let stop = false;
+  const fixture = runnerFixture({ prompt: "", batchDirection, directionCount: 9, reviewPrompts: true,
+    exploreExtraModels: ["Nano Banana 3"] }, { references, shouldStop: () => stop,
+    plan: request => ({ directions: request.action === "refine" ? [direction("Night crossing")] : beats.map(name => direction(name)) }),
+    generate: (_, i) => { stop = i === 1; return [item("Frame " + i)]; } });
+  await fixture.run();
+  assert.equal(fixture.generations.length, 0);
+  const request = fixture.planningRequests[0];
+  assert.equal(request.batchDirection, batchDirection);
+  assert.equal(request.casting, false);
+  assert.deepEqual(request.directionBriefs, []);
+  const saved = normalizeExploreData(JSON.parse(JSON.stringify(fixture.data())));
+  assert.equal(saved.exploreQueue.length, 9);
+  saved.exploreQueue[0].excluded = true;
+  saved.exploreQueue[1].editedPrompt = "Lead restoring a fresco.";
+  fixture.patch({ ...saved, exploreAction: "render", batchDirection: "Another unrelated instruction." });
+  await fixture.run();
+  assert.equal(fixture.generations.length, 1);
+  assert.match(fixture.generations[0].prompt, /restoring a fresco/);
+  assert.equal(fixture.generations[0].node.data.model, "Nano Banana 3");
+  stop = false;
+  fixture.patch({ exploreAction: "retry" });
+  await fixture.run();
+  assert.equal(fixture.plans(), 1);
+  assert.equal(fixture.generations.length, 8);
+  fixture.generations.forEach(({ prompt, imagePromptItems }, index) => {
+    assert.equal(imagePromptItems[0].url, references[0].url);
+    assert.match(prompt, /exact character reference/);
+    assert.doesNotMatch(prompt, /Take this character|Another unrelated|Catching a train|Painting a mural|User brief/);
+    if (index) assert.ok(prompt.includes(beats[index + 1]));
+    assert.equal(fixture.data().resultItems[index].exploreBatchDirection, batchDirection);
+  });
+  fixture.patch({ exploreAction: "refine", exploreParentIndexes: [1], exploreNote: "Later at night." });
+  await fixture.run();
+  assert.equal(fixture.planningRequests[1].batchDirection, undefined);
+  assert.equal(fixture.planningRequests[1].prompt, direction(beats[2]).prompt);
+  assert.equal(fixture.planningRequests[1].count, 1);
+});
+
+test("blank Direction keeps casting, while a directed portrait series takes precedence over recasting", () => {
+  const prompt = "A portrait of a young person with natural hair";
+  const baseline = exploreRequest(input({ prompt }));
+  const blank = exploreRequest(input({ prompt, data: { batchDirection: "  " } }));
+  assert.equal(blank.casting, true);
+  assert.equal(blank.batchDirection, undefined);
+  assert.equal(blank.directionBriefs.length, baseline.directionBriefs.length);
+  const directed = exploreRequest(input({ prompt, data: { creativeTask: "Realistic Character", batchDirection: " Same person in nine places. " } }));
+  assert.equal(directed.casting, false);
+  assert.equal(directed.batchDirection, "Same person in nine places.");
+  assert.doesNotMatch(exploreImagePrompt(exploreDirectionRequest(directed, 0), direction()), /casting portrait|nine places|User brief/);
+  for (const styleFamily of ["Auto", "Cinematic Standard", "Photography Color"]) {
+    const film = exploreRequest(input({ prompt, data: { batchDirection: directed.batchDirection, styleFamily } }));
+    const shot = exploreImagePrompt(exploreDirectionRequest(film, 0), direction());
+    assert.doesNotMatch(explorePlanningPrompt(film) + shot, /distinct art-directed worlds|different visual grammar|Deliberately vary photographic language/);
+    if (styleFamily !== "Auto") assert.ok(shot.includes(stylePresetPrompts[styleFamily]));
+  }
+  assert.throws(() => exploreRequest(input({ data: { batchDirection: "x".repeat(4001) } })), /4,000/);
+});
+
+test("More Like This uses the chosen shot, not the batch's instructions or list of other scenes", async () => {
+  const parent = { ...item("Train station"), exploreBrief: "First the train, then a sailing trip.", exploreBatchDirection: "One film montage." };
+  const fixture = runnerFixture({ resultItems: [parent], batchDirection: "A new batch", exploreAction: "more", exploreParentIndexes: [0] });
+  await fixture.run();
+  assert.equal(fixture.planningRequests[0].batchDirection, undefined);
+  assert.equal(fixture.planningRequests[0].variationBrief, "");
+  assert.equal(fixture.planningRequests[0].parents[0].url, parent.url);
+  assert.doesNotMatch(fixture.generations[0].prompt, /sailing trip|film montage|A new batch/);
+});
+
 test("Explore Mode defaults on and explicit off plus Random controls survive reopening", () => {
   assert.equal(exploreDefaults().exploreMode, true);
   assert.equal(normalizeExploreData({}).exploreMode, true);
@@ -271,9 +345,9 @@ test("random batches save actual looks per result, resume the same choices and r
 });
 
 test("new look requests require updated backend support before paid planning", async t => {
-  let supported = false, artDirection = false, characterDesign = false, posts = 0;
+  let supported = false, artDirection = false, characterDesign = false, castingReady = false, posts = 0;
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    if (String(url).endsWith("/api/health")) return Response.json({ routes: { exploreLookVariation: supported, exploreArtDirection: artDirection, exploreCharacterDesign: characterDesign } });
+    if (String(url).endsWith("/api/health")) return Response.json({ routes: { exploreLookVariation: supported, exploreArtDirection: artDirection, exploreCharacterDesign: characterDesign, exploreCasting: castingReady } });
     assert.equal(options.method, "POST"); posts++;
     return Response.json({ directions: [direction()] });
   });
@@ -292,6 +366,41 @@ test("new look requests require updated backend support before paid planning", a
   await nodeApi.planExplore(casting);
   await assert.rejects(nodeApi.planExplore({ ...request, action: "more" }), /image-aware variations/);
   assert.equal(posts, 2);
+  const portrait = exploreRequest(input({ prompt: "A portrait of a person" }));
+  await assert.rejects(nodeApi.planExplore(portrait), /Realistic Character/);
+  await assert.rejects(nodeApi.planExplore(exploreRequest(input({ data: { creativeTask: "Realistic Character" } }))), /Realistic Character/);
+  assert.equal(posts, 2);
+  castingReady = true;
+  await nodeApi.planExplore(portrait);
+  await assert.rejects(nodeApi.planExplore({ ...request, batchDirection: "A different season per image" }), /activate Explore Direction/);
+  assert.equal(posts, 3);
+});
+
+test("copied facial descriptions hold the batch for editable review without paying for images or replanning", async () => {
+  const face = "A long triangular face with high cheekbones, dark green eyes, thin brows, a dimple in the chin and a narrow nose.";
+  const studio = "Keep all hair visible and a plain gray background evenly lit by a large diffused source above the camera with soft fill.";
+  const plan = () => ({ directions: ["Side", "Front"].map(name => ({ ...direction(name), prompt: name + " portrait. " + face + " " + studio })) });
+  const fixture = runnerFixture({ prompt: "An editorial portrait of a person." }, { plan });
+  await fixture.run();
+  assert.equal(fixture.generations.length, 0);
+  assert.match(fixture.data().error, /Directions 1 and 2 repeat/);
+  assert.ok(fixture.data().exploreQueue.every(item => item.status === "draft"));
+  const queue = structuredClone(fixture.data().exploreQueue);
+  queue[1].editedPrompt = "A different candidate with a round face and long wavy hair.";
+  fixture.patch({ exploreQueue: queue, exploreAction: "render" });
+  await fixture.run();
+  assert.equal(fixture.plans(), 1);
+  assert.equal(fixture.generations.length, 2);
+  assert.ok(fixture.generations[1].prompt.includes(queue[1].editedPrompt));
+  assert.ok(!fixture.generations[1].prompt.includes(face));
+  const specified = runnerFixture({ prompt: "A person with these features: " + face }, { plan });
+  await specified.run();
+  assert.equal(specified.generations.length, 2);
+  const different = runnerFixture({ prompt: "A portrait of a person" }, { plan: () => ({
+    directions: [plan().directions[0], { ...direction("Second"), prompt: "A woman with red hair. " + studio }]
+  }) });
+  await different.run();
+  assert.equal(different.generations.length, 2);
 });
 
 test("full exploration preserves old outputs and appends each image with its reusable direction", async () => {
@@ -847,6 +956,36 @@ test("Explore chimes once after the full batch, not incremental results or a pau
   assert.equal(shouldNotifyNodeGenerationComplete(previous, { ...previous, data: { status: "running", resultItems: [item()] } }), false);
   assert.equal(shouldNotifyNodeGenerationComplete(previous, { ...previous, data: { status: "complete" } }), true);
   assert.equal(shouldNotifyNodeGenerationComplete(previous, { ...previous, data: { status: "paused" } }), false);
+});
+
+test("batch Direction reaches both planner adapters and History but not individual image prompts", async () => {
+  const calls = [], records = [];
+  let handler;
+  const llm = async options => {
+    calls.push(options);
+    return { text: JSON.stringify({ directions: [direction("Train"), direction("Boat")] }), provider: "mock", model: "mock" };
+  };
+  registerExploreRoutes({ post: (_, fn) => { handler = fn; } }, { runMediaDescriptionLlm: llm, runTextLlm: llm,
+    recordHistory: async entry => records.push(entry), estimateCost: () => null });
+  const batchDirection = "Make a train scene and a boat scene with the same person.";
+  for (const references of [[], [{ role: "product", url: "/outputs/portrait.png" }]]) {
+    const request = exploreRequest(input({ data: { batchDirection, directionCount: 2, exploreMode: false },
+      references, prompt: references.length ? "" : "A young person with red hair" }));
+    await handler({ body: request }, { json: value => assert.equal(value.directions.length, 2), status: code => assert.fail(code) });
+    const { prompt, systemPrompt } = calls.at(-1);
+    assert.equal(JSON.parse(prompt).batchDirection, batchDirection);
+    assert.equal(JSON.parse(prompt).prompt, request.prompt);
+    assert.match(systemPrompt, /distinct location and a specific visible action/);
+    assert.match(systemPrompt, /do not recast/i);
+    assert.doesNotMatch(systemPrompt + prompt, /CONTENT LOCK|not sequential shots|open casting session/);
+    assert.equal(records.at(-1).settings.batchDirection, batchDirection);
+    const shot = exploreImagePrompt(exploreDirectionRequest(request, 0), direction("Train"));
+    assert.match(shot, /Train/);
+    assert.doesNotMatch(shot, /boat scene|CONTENT LOCK|keep the supplied image content and composition fixed/);
+    if (references.length) assert.match(shot, /requested action, pose, environment/);
+  }
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].inputs[0].url, "/outputs/portrait.png");
 });
 
 test("planning route records successful and rejected paid usage, sends labeled images in one request", async () => {

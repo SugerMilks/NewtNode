@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as nano3 from "../src/nanoBanana3.js";
+import { historyImageRecipe } from "../src/generationRecipes.js";
 import { createNanoBanana3Generator } from "../server/nano-banana-3.js";
 import { isRetiredNanoBanana2Model } from "../src/retiredImageModels.js";
 import { imageModelNames, imageModelOptions, coverageModelOptions, storyboardImageModelOptions, normalizeModelPreferences } from "../src/modelOptions.js";
@@ -109,7 +110,7 @@ function routeHarness(provider, fail = false) {
   let handler, json, status = 200;
   const requests = [], history = [], uploads = [];
   const env = provider === "fal" ? { FAL_KEY: "fixture-key" } : provider === "krea" ? { KREA_API_KEY: "fixture-key" } : { ATLAS_API_KEY: "fixture-key" };
-  const deps = { ...nano3, createNanoBanana3Generator, ...krea, ...seedream, ...image25, isRetiredNanoBanana2Model, imageModelNames, normalizeCharacterWardrobeRequest,
+  const deps = { ...nano3, createNanoBanana3Generator, ...krea, ...seedream, ...image25, isRetiredNanoBanana2Model, imageModelNames, normalizeCharacterWardrobeRequest, historyImageRecipe,
     createSeedream55Generator, process: { env }, app: { post: (_path, _limiter, callback) => { handler = callback; } }, imageGenerationRequestLimiter: null,
     atlasMediaEnabled: () => provider === "atlas", supportsAtlasImageModel,
     httpError: (status, message) => Object.assign(new Error(message), { status }), sendApiError: (_res, error) => { status = error.status || 500; json = { error: error.message }; },
@@ -156,6 +157,20 @@ test("Seedream 5.5 route saves reference outputs under the new model and rejects
     assert.match(blocked.data.error, /requires Fal or Atlas/);
     assert.equal(kreaOnly.uploads.length, 0);
     assert.equal(kreaOnly.requests.length, 0);
+  }
+});
+
+test("image recipe metadata is retained locally but not sent to image providers", async () => {
+  const generationRecipe = { version: 2, type: "imageModel", title: "Private workflow title", compiled: false,
+    prompt: "The editable prompt", submitted: prompt, settings: { model: nano3.nanoBanana3ModelName },
+    inputs: references.map(url => ({ port: "imagePromptIn", url })) };
+  for (const provider of ["fal", "krea"]) {
+    const h = routeHarness(provider);
+    const result = await h.run({ model: nano3.nanoBanana3ModelName, generationRecipe });
+    assert.equal(result.status, 200, result.data?.error);
+    assert.equal(h.history[0].generationRecipe.title, generationRecipe.title);
+    assert.equal(h.history[0].generationRecipe.prompt, generationRecipe.prompt);
+    assert.doesNotMatch(JSON.stringify(h.requests), /Private workflow title|The editable prompt|generationRecipe/);
   }
 });
 

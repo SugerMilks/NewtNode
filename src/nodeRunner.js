@@ -60,6 +60,7 @@ export function ensureRunSuccesses(successes, failures, fallbackMessage) {
 }
 
 export function isRunnableNode(node) {
+  if (node?.data?.nodeDisabled) return false;
   if (isReframeNode(node)) return false;
   if (isLayersNode(node)) return false;
   if (

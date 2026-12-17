@@ -7,6 +7,7 @@ import { estimateImageRunCost, estimateVideoRunCost } from "../src/generationPri
 import { isCoverageNode } from "../src/coveragePresets.js";
 import { videoModelSupportsFilmDirector } from "../src/filmDirectorVideoModels.js";
 import { runRunnableNodesByDependencyOrder } from "../src/nodeRunner.js";
+import { batchDependencyEdges, hasBatchInputs } from "../src/batchNode.js";
 
 const traverse = traverseModule.default;
 const editor = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
@@ -43,7 +44,7 @@ test("Run All cannot rebuild a stale Director implicitly and start the selected 
   const edge = { from: { nodeId: "d", port: "directorOut" }, to: { nodeId: "v", port: "directorIn" } };
   const runAll = evaluate(editor, find(trees[0], "FunctionDeclaration", node => node.id.name === "runNodesByDependencyOrder"), {
     nodesRef: { current: nodes }, edgesRef: { current: [edge] }, videoModelSupportsFilmDirector, directorPromptIssue,
-    runRunnableNodesByDependencyOrder, buildIncomingByNode: () => ({}), updateNode() {}, setSaveStatus() {},
+    runRunnableNodesByDependencyOrder, batchDependencyEdges, buildIncomingByNode: () => ({}), updateNode() {}, setSaveStatus() {},
     runNode: () => assert.fail("Neither the old plan nor the fallback prompt should run")
   });
   assert.deepEqual(await runAll(nodes), { completed: 0, failed: 1, skipped: 1 });
@@ -55,7 +56,7 @@ test("Newt can review connected image and video prompts without a runtime error"
   const incoming = { promptIn: [{ source: { type: "plainText", data: { text: "Keep the connected scene." } } }] };
   const describeRun = evaluate(editor, description, {
     nodesRef: { current: [] }, edgesRef: { current: [] }, generationProvider: "fal", isCoverageNode,
-    buildIncomingByNode: () => ({ test: incoming }), connectedText,
+    buildIncomingByNode: () => ({ test: incoming }), connectedText, hasBatchInputs,
     connectedImagePromptItems: () => [], imageReferenceConnectionsForModel: () => [],
     imageInstructionSourcesForModel: () => [], buildEffectiveImagePrompt: (prompt) => prompt,
     isOpenAiImage26Model: () => false, isSeedance25Model: (model) => model === "Seedance 2.5", estimateImageRunCost, estimateVideoRunCost,

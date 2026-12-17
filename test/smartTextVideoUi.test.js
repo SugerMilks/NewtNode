@@ -11,6 +11,7 @@ import { resetCopiedNodeRuntime, remapImportedGraph } from "../src/workflowState
 import { copyCanvasGraph } from "../src/projectCanvases.js";
 import { nodeApi } from "../src/api/newtApi.js";
 import { runImageModelGeneration } from "../src/nodeRunners/mediaModels.js";
+import { hasBatchInputs } from "../src/batchNode.js";
 
 const source = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
 const helpers = ["assistantWorkspace", "assistantRevisionSource", "normalizeEditorGraph", "buildIncomingByNode", "connectedAssetItems", "outputPortIdsForNode", "inputPortIdsForNode", "isVideoModelUnsupportedInput", "getPortCompatibilityError", "isReframeNode", "isCoverageNode", "isModel3DNode", "utilityOutputType", "connectedOutputItem",
@@ -22,6 +23,31 @@ const compiled = buildSync({ stdin: { contents: `${source}\n${previewSyncSource}
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
 const { default: _NodeEditor, ...editor } = module.exports;
+
+test("muting one scene or the whole image node filters published references without changing saved wires or pins", () => {
+  const source = { id: "img", type: "image", data: { resultUrl: "/uploads/a.png", pinnedOutput: { type: "image", url: "/uploads/b.png" } } };
+  const model = { id: "imgmodel", type: "imageModel", data: { model: "Nano Banana 3" } };
+  const director = { id: "dir", type: "skillDirector", data: {} };
+  const edges = [ [model, "imagePromptIn"], [director, "imageIn"] ].map(([target, port]) => ({
+    from: { nodeId: source.id, port: "imageOut" }, to: { nodeId: target.id, port }
+  }));
+  const graph = () => editor.buildIncomingByNode([source, model, director], edges);
+  const images = () => editor.connectedImagePromptItems(editor.imageReferenceConnectionsForModel(model.data.model, graph().imgmodel), graph()).map(item => item.url);
+  assert.deepEqual(images(), ["/uploads/b.png"]);
+  director.data.skillDirectorDisabledInputs = [{ nodeId: source.id, port: "imageOut", input: "imageIn" }];
+  assert.equal(graph().dir.imageIn, undefined);
+  assert.deepEqual(images(), ["/uploads/b.png"]);
+  source.data.nodeDisabled = true;
+  director.data.skillDirectorDisabledInputs = [];
+  assert.deepEqual(images(), []);
+  assert.equal(graph().dir.imageIn, undefined);
+  assert.equal(graph().dir.mutedInputs.length, 1);
+  source.data.nodeDisabled = false;
+  assert.equal(graph().dir.imageIn[0].source.data.resultUrl, "/uploads/b.png");
+  assert.deepEqual(images(), ["/uploads/b.png"]);
+  assert.equal(source.data.resultUrl, "/uploads/a.png");
+  assert.equal(edges.length, 2);
+});
 const validatorSource = source.slice(source.indexOf("  function getConnectionError("), source.indexOf("  function getPortPoint("));
 const validate = new Function(...Object.keys(editor), `${validatorSource};return getConnectionError;`)(...Object.values(editor));
 const smart = { id: "smart", type: "text", data: { text: "Describe the staging", resultText: "Saved good output" } };
@@ -173,7 +199,10 @@ test("compact Chat Model keeps Context on the node and settings inside chat", ()
   assert.doesNotMatch(html, /assistant-settings-panel|Show settings|lucide-settings|role="switch"/);
   assert.match(renderToStaticMarkup(React.createElement(editor.getNodeConfig("text").icon)), /lucide-message-square-text/);
   assert.doesNotMatch(html, /styleIn|Apply Revision/);
-  assert.equal((html.match(/disabled=""/g) || []).length, 1, "Saved Prompt output enables Improve Prompt without attachments");
+  assert.match(html, /aria-expanded="false"[^>]*title="Expand revisions"/);
+  assert.match(html, /aria-label="Revise Prompt"[^>]*disabled=""/, "Revision requires a note");
+  assert.match(html, /title="Connect an image or video to describe\."[^>]*disabled=""/);
+  assert.doesNotMatch(html, /title="Improve and replace[^>]*disabled=""/, "Saved Prompt output enables Improve Prompt without attachments");
   assert.deepEqual(updates, []);
   assert.deepEqual(runs, []);
 });
@@ -201,7 +230,7 @@ function coordinator(nodes, edges = [], overrides = {}) {
   const pendingUpdates = [];
   const flushUpdates = () => { for (const apply of pendingUpdates.splice(0)) apply(); };
   let historyLoads = 0;
-  const deps = { ...editor, nodesRef, edgesRef, assistantScopeRef: scope, assistantRunsRef: runs,
+  const deps = { ...editor, hasBatchInputs, nodesRef, edgesRef, assistantScopeRef: scope, assistantRunsRef: runs,
     crypto: { randomUUID: () => "request-1" }, workflowRequestContext: () => context,
     updateNode(id, patch) {
       patches.push({ id, patch });
@@ -603,10 +632,11 @@ test("Camera, Mood Board and named Character changes reach chat and the real ima
     const controls = chats.at(-1).generationContext.controls, payload = payloads.at(-1);
     assert.match(controls.camera, run === 1 ? /close up.*85mm.*profile/is : /wide shot.*18mm.*low angle/is);
     assert.deepEqual(controls.references.map(ref => [ref.role, ref.tag, ref.url]), [
-      ["moodboard", "", `/uploads/board-${run === 1 ? "first" : "second"}.png`],
       ["character", "@Alex", `/uploads/alex-${run === 1 ? "first" : "second"}.png`],
-      ["character", "@Jo", "/uploads/jo-first.png"]
+      ["character", "@Jo", "/uploads/jo-first.png"],
+      ["moodboard", "", `/uploads/board-${run === 1 ? "first" : "second"}.png`]
     ]);
+    assert.match(payload.prompt, /Image 2 \("Alex Character Sheet"\).*Image 3 \("Jo Character Sheet"\).*Image 4 \(MOOD_BOARD.png\)/s);
     assert.deepEqual(payload.imagePromptUrls.slice(1), controls.references.map(ref => ref.url));
     assert.deepEqual(payload.imagePromptLabels.slice(1), controls.references.map(ref => ref.label));
     assert.equal(payload.imagePromptUrls[0], run === 1 ? assistantNode().data.assistantImages[0].url : "/outputs/controls-1.png");
@@ -626,7 +656,7 @@ test("Camera, Mood Board and named Character changes reach chat and the real ima
 test("control context handles all-off Camera, unique character names, unready boards and base-only sheets", () => {
   const nodes = [revisionTarget, cameraNode(), boardNode(), characterNode()];
   const read = () => editor.assistantModelContext(revisionTarget, editor.buildIncomingByNode(nodes, controlWires));
-  assert.match(read().controls.references[1].instructions, /freckles/);
+  assert.match(read().controls.references.find(ref => ref.role === "character").instructions, /freckles/);
   nodes[1].data = { shotPreset: "None", lensPreset: "None", typePreset: "None" };
   assert.equal(read().controls.camera, "");
   nodes[2].data.activated = false;
@@ -696,8 +726,10 @@ test("shared pixels retain both selected-result and named character roles", asyn
   assert.notEqual(rendered.imagePromptItems[0].label, rendered.imagePromptItems[1].label);
 });
 
-for (const action of ["assistant-describe", "assistant-improve-prompt"]) test(`${action} publishes text without image generation even if the response requests a revision`, async () => {
-  const original = assistantNode({ resultText: "", assistantAutoPublish: false, assistantProposePrompt: false });
+for (const action of ["assistant-describe", "assistant-improve-prompt", "assistant-revise-prompt"]) test(`${action} publishes text without image generation even if the response requests a revision`, async () => {
+  const revising = action === "assistant-revise-prompt";
+  const original = assistantNode({ resultText: revising ? "A sunrise" : "", assistantRevisionNote: "Add fog.",
+    assistantAutoPublish: false, assistantProposePrompt: false });
   const brief = { id: "brief", type: "plainText", data: { text: "Attached prompt" } };
   const reference = { id: "reference", type: "image", data: { resultUrl: "/uploads/reference.png" } };
   let calls = 0;
@@ -712,8 +744,9 @@ for (const action of ["assistant-describe", "assistant-improve-prompt"]) test(`$
       assert.equal(request.node.data.assistantProposePrompt, true);
       assert.deepEqual(request.node.data.assistantImages, []);
       assert.equal(request.imageInputs[0].url, reference.data.resultUrl);
-      assert.equal(request.quickAction, action);
-      assert.equal(request.incoming.textIn?.length || 0, action === "assistant-describe" ? 0 : 1);
+      assert.equal(request.quickAction, revising ? "assistant-improve-prompt" : action);
+      assert.equal(request.incoming.textIn?.length || 0, action === "assistant-improve-prompt" ? 1 : 0);
+      if (revising) assert.match(request.node.data.assistantMessage, /Add fog\.$/);
       return revisionReply;
     }
   });
@@ -722,6 +755,7 @@ for (const action of ["assistant-describe", "assistant-improve-prompt"]) test(`$
   assert.equal(outcome.status, "complete", outcome.error?.stack);
   assert.equal(calls, 1);
   const data = h.get("smart").data;
+  assert.equal(data.assistantRevisionNote, revising ? "" : "Add fog.");
   assert.equal(data.resultText, revisionReply.prompt);
   assert.equal(data.assistantConversation.length, original.data.assistantConversation.length + 2);
   assert.equal(data.assistantAutoPublish, false);

@@ -7,7 +7,7 @@ import { objectSelectVersion, objectMapPixelLimit } from "../rasterObjectSelecti
 
 const running = status => ["preparing", "submitting", "running", "saving"].includes(status);
 
-export default function useObjectSelection({ layer, nodeId, workflowContext, enabled }) {
+export default function useObjectSelection({ ask, layer, nodeId, workflowContext, enabled }) {
   const scope = JSON.stringify([objectSelectVersion, nodeId, workflowContext?.projectId, workflowContext?.workflowPackageId, workflowContext?.workflowPackagePath, layer.url]);
   const key = `newtnode-object-selection:${scope}`;
   const [job, setJob] = React.useState(null), [map, setMap] = React.useState(null), [busy, setBusy] = React.useState(false), [error, setError] = React.useState("");
@@ -71,7 +71,8 @@ export default function useObjectSelection({ layer, nodeId, workflowContext, ena
   }, [enabled, scope]);
   async function start() {
     if (locked.current || job && !["completed", "failed"].includes(job.status)) return;
-    if (map && !window.confirm("Find objects again? This starts a new paid Fal analysis. The current map is already cached.")) return;
+    if (map && !await ask({ kind: "warning", title: "Find objects again?", action: "Analyze Again",
+      message: "This starts a new paid Fal analysis. The current map is already cached." })) return;
     const token = ++serial.current, pending = { requestId: crypto.randomUUID(), status: "preparing" };
     // Save intent before any network call; reopening never silently resubmits a paid operation.
     try { remember(pending); } catch { setError("Could not save the analysis receipt. No paid analysis was submitted."); return; }

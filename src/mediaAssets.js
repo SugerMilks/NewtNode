@@ -96,6 +96,64 @@ export function fullResolutionImageProps(itemOrUrl, fileName = "") {
   };
 }
 
+export function imageDownload(item) {
+  const url = fullResolutionImageUrl(item);
+  if (!url || url.startsWith("/api/media-thumbnail?")) return null;
+  const inlineType = /^data:image\/(png|webp|jpeg|gif)[;,]/i.exec(url)?.[1];
+  if (inlineType) return { url, fileName: "image." + inlineType };
+  const query = new URLSearchParams(url.split("?")[1]);
+  const sourceName = fileNameFromLocalUrl(query.get("file") || url);
+  const extension = /\.(png|jpe?g|webp|gif|avif|bmp|tiff?|svg)$/i;
+  const suffix = sourceName.match(extension)?.[0] || "";
+  const name = String(item?.fileName || sourceName).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim();
+  const base = (name.replace(extension, "").replace(/^[. ]+|[. ]+$/g, "") || "image").slice(0, 160);
+  return { url, fileName: base + (suffix || name.match(extension)?.[0] || "") };
+}
+
+export function thumbnailImageForTarget(target) {
+  if (target.closest(".image-editor-preview, .editor-clip, .brand-lockup")) return null;
+  const img = target.closest("img") || target.closest("button, [data-result-url], .preview-layout-item, .style-collage-cell, .vle-thumbnail")?.querySelector("img:only-of-type");
+  if (!img || img.classList.contains("newtnode-logo-fallback")) return null;
+  const url = img.dataset.fullResolutionUrl || img.getAttribute("src");
+  if (url?.startsWith("blob:") && img.closest(".layers-list-row, .vle-thumbnail")) {
+    return { url, fileName: img.closest(".vle-thumbnail") ? "Layer.svg" : "Layer.png" };
+  }
+  if (!img.dataset.fullResolutionUrl && !isLocalDraggableMediaUrl(url) && !url?.startsWith("/storyboard/")) return null;
+  return imageDownload({ url, fileName: img.dataset.fullResolutionFileName });
+}
+
+export async function saveThumbnailImage(image, saveAs) {
+  // The picker needs the original click's user activation, even for a slow composite.
+  let handle;
+  if (saveAs) {
+    if (!window.showSaveFilePicker) throw new Error('Enable "Ask where to save" in your browser settings, then use Download.');
+    try {
+      handle = await window.showSaveFilePicker({ suggestedName: image.fileName });
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      throw error;
+    }
+  }
+  const url = image.render ? await image.render() : image.url;
+  if (!url) throw new Error("Could not export the full-resolution image.");
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Unable to load the original image.");
+  const blob = await response.blob();
+  if (!blob.size || (blob.type && !blob.type.startsWith("image/") && blob.type !== "application/octet-stream")) {
+    throw new Error("The original image is unavailable.");
+  }
+  if (handle) {
+    const writable = await handle.createWritable();
+    await blob.stream().pipeTo(writable);
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = image.fileName;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+}
+
 export function prepareFullResolutionImageForNativeSave(image) {
   const fullResolutionUrl = String(
     image?.dataset?.fullResolutionUrl

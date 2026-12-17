@@ -4,7 +4,7 @@ import { ArrowUp, Check, ChevronDown, Download, LoaderCircle, Maximize2, Message
 import { fullResolutionImageProps } from "../mediaAssets.js";
 import { assistantLimits } from "../assistantConversation.js";
 import { assistantTitle, assistantTarget, assistantLinkedImages, assistantLinkedImagePatch } from "../assistantGraph.js";
-import { assistantQuickActions } from "../assistantQuickActions.js";
+import { assistantQuickActions, revisionNoteLimit } from "../assistantQuickActions.js";
 import { useMyNewtVoice } from "../myNewt/useMyNewtVoice.js";
 import { appendDictation } from "../myNewt/voiceConfig.js";
 import { MyNewtVoiceButton } from "./MyNewtVoiceButton.jsx";
@@ -99,6 +99,31 @@ export function Composer({ data, busy, update, send, canGeneratePrompt, inspect 
           : inspect ? "Send question to Chat Model" : "Send to Chat Model. Visual prompts and explicit image requests can generate paid images with the connected model; questions and prompt-only requests stay in chat."}
         disabled={!canSend}><ArrowUp size={17} aria-hidden="true" /></button>}
   </form>;
+}
+
+function PromptRevisions({ data, update, busy, revise }) {
+  const note = textValue(data.assistantRevisionNote);
+  const canSubmit = !busy && Boolean(note.trim()) && note.length <= revisionNoteLimit;
+  return <Disclosure label="Revisions" className="assistant-node-revisions">
+    <form className="assistant-composer" onSubmit={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (canSubmit) revise();
+    }}>
+      <textarea aria-label="Revision note" placeholder="What should change in the prompt?" rows={2}
+        maxLength={revisionNoteLimit} value={note} onChange={event => update({ assistantRevisionNote: event.target.value })}
+        onKeyDown={event => {
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            if (canSubmit) event.currentTarget.form.requestSubmit();
+          }
+        }} />
+      <button type="submit" className="assistant-icon-button assistant-primary" aria-label="Revise Prompt"
+        title="Apply this note to the current prompt. Text-analysis charges apply, but no image is generated." disabled={!canSubmit}>
+        <ArrowUp size={17} aria-hidden="true" />
+      </button>
+    </form>
+  </Disclosure>;
 }
 
 function PromptProposal({ data, update, busy }) {
@@ -377,6 +402,8 @@ function AssistantBody({ node, config, outputPort, incoming = {}, onUpdate, onRu
       <textarea className="assistant-output-text" aria-label="Prompt" rows={3} maxLength={assistantLimits.prompt}
         value={textValue(data.resultText)} onChange={event => update({ resultText: event.target.value })} />
     </section>
+    {textValue(data.resultText).trim() && <PromptRevisions data={data} update={update} busy={busy}
+      revise={() => onRun(node, "assistant-revise-prompt")} />}
     {data.error && <p className="assistant-error" role="alert">{data.error}</p>}
     {conversationOpen && !hidden && <ConversationDialog data={data} messages={messages} images={images} selectedImage={selectedImage}
       voiceContext={{ projectId: workflowContext?.projectId, projectName: workflowContext?.projectName, nodeId: node.id, source: "chat" }}

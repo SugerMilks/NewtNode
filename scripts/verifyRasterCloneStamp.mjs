@@ -20,7 +20,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors = [], unexpected = [], uploads = [], saved = [];
   let fail = false, hold = false, release, uploaded = subject;
   page.on("pageerror", error => { errors.push(error.message); console.error(error.stack); });
-  page.on("dialog", dialog => dialog.accept());
+
   await page.route("**/raster-edit-*.png", route => route.fulfill({ contentType: "image/png", body: route.request().url().includes("subject") ? subject : background }));
   await page.route("**/stamp-result.png", route => route.fulfill({ contentType: "image/png", body: uploaded }));
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
@@ -129,7 +129,9 @@ try {
   await page.getByLabel("Lock Transparency", { exact: true }).check();
   await click({ x: 100.5, y: 100.5 }, true, true); await click({ x: 3.5, y: 140.5 }); assert.equal((await pixel(3, 140))[3], 0);
   await page.getByLabel("Lock Transparency", { exact: true }).uncheck(); await click({ x: 100.5, y: 100.5 }, true, true); await click({ x: 3.5, y: 140.5 }); assert.equal((await pixel(3, 140))[3], 255);
-  await button("Close Clone Stamp").click(); assert.equal(await page.locator('.layers-object[data-layer-id="subject"] img').getAttribute("src"), "/outputs/raster-edit-subject.png");
+  await button("Close Clone Stamp").click();
+  await page.getByRole("alertdialog", { name: "Discard stamp strokes?" }).getByRole("button", { name: "Discard", exact: true }).click();
+  assert.equal(await page.locator('.layers-object[data-layer-id="subject"] img').getAttribute("src"), "/outputs/raster-edit-subject.png");
   await button("Lock Subject").click(); assert.ok(await button("Clone Stamp").isDisabled()); await button("Unlock Subject").click();
   await page.locator('.layers-list-row[data-layer-id="bg"]').click({ modifiers: ["Shift"] }); assert.ok(await button("Clone Stamp").isDisabled());
   // Advanced Edit shares the tool and freezes method changes until Apply/Discard.

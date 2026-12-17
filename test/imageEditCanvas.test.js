@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { normalizedResultItems } from "../src/mediaResults.js";
-import { nonOverlappingPosition } from "../src/nodeGeometry.js";
+import { nearbyNodePosition } from "../src/nodeGeometry.js";
 import { storyboardPanelEditingLocked } from "../src/storyboardWorkflow.js";
 import { nodeApi } from "../src/api/newtApi.js";
 
@@ -10,11 +10,12 @@ const source = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "
 const body = source.slice(source.indexOf("  async function acceptAiImageEdit("), source.indexOf("  async function applyPreviewLayoutImageEdit("));
 function editor(nodes) {
   const nodesRef = { current: nodes }, applied = [], snapshots = [];
-  const dependencies = { nodesRef, normalizedResultItems, nonOverlappingPosition, storyboardPanelEditingLocked, activeCanvasRef: { current: "canvas-1" },
+  const placementRect = node => ({ left: node.x, top: node.y, right: node.x + (node.width ?? 380), bottom: node.y + 400 });
+  const dependencies = { nodesRef, normalizedResultItems, placementRect, nearbyNodePosition, storyboardPanelEditingLocked, activeCanvasRef: { current: "canvas-1" },
     pushUndoSnapshot: () => snapshots.push(structuredClone(nodesRef.current)),
     restorePreviewLayoutImageEdit: async (item) => applied.push(item),
     createNodeId: () => "new-image", createNodeData: () => ({}), defaultNodePosition: () => ({ x: 0, y: 0 }),
-    occupiedPlacementRects: () => nodesRef.current.map((node) => ({ left: node.x, top: node.y, right: node.x + 380, bottom: node.y + 400 })),
+    occupiedPlacementRects: () => nodesRef.current.map(placementRect),
     setNodes: (value) => { nodesRef.current = value; }, setSelectedNodeIds: () => {}, settleNewNodePlacement: async () => {}, setPreviewLightboxItem: () => {}
   };
   const accept = new Function(...Object.keys(dependencies), `${body}; return acceptAiImageEdit;`)(...Object.values(dependencies));
@@ -35,6 +36,14 @@ test("adding an edit creates a separate non-overlapping image with the full-reso
   assert.equal(added.data.resultItems[0].before, undefined);
   assert.equal(state.snapshots[0].length, 2);
   for (const node of existing) assert.ok(added.x >= node.x + 380 || added.x + 380 <= node.x || added.y >= node.y + 400 || added.y + 400 <= node.y);
+});
+
+test("a Prompt Edit copy is anchored to the displayed edge of a wide source", async () => {
+  const state = editor([{ ...original, x: -900, y: 40, width: 1250 }]);
+  await state.accept(image, result, "copy");
+  const added = state.nodesRef.current[1];
+  assert.equal(added.x, 450);
+  assert.equal(added.y, 40);
 });
 
 test("applying an edit retains its node context and is undoable", async () => {

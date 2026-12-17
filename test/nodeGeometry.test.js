@@ -5,6 +5,7 @@ import {
   clampContextMenuPosition,
   graphBoundsForNodes,
   localPortPointFromRects,
+  nearbyNodePosition,
   normalizePlainTextNodeSize,
   nonOverlappingPosition,
   positiveModulo,
@@ -81,6 +82,33 @@ test("scroll-clipped Storyboard ports stay on the visible scroll boundary at any
 
 test("clipped port coordinates stay finite when a scroll surface is smaller than its handle", () => {
   assert.deepEqual(localPortPointFromRects({ left: 20, top: -50, width: 16, height: 16 }, { left: 0, top: 0 }, 1, { left: 10, right: 14, top: 10, bottom: 12 }), { x: 12, y: 11 });
+});
+
+test("automatic placement stays beside the source and uses a local gap instead of skipping a row of cards", () => {
+  const size = { width: 310, height: 294 }, anchor = { x: 100, y: 0 };
+  const source = { left: -450, right: 0, top: -250, bottom: 550 };
+  assert.deepEqual(nearbyNodePosition(size, anchor, [source]), anchor);
+  const neighbors = Array.from({ length: 12 }, (_, i) => ({
+    left: 190 + 400 * i, right: 546 + 400 * i, top: -130, bottom: 220
+  }));
+  const occupied = [source, ...neighbors];
+  assert.deepEqual(nearbyNodePosition(size, anchor, occupied), { x: 100, y: 300 });
+  const below = { left: 20, right: 500, top: 480, bottom: 1000 };
+  assert.deepEqual(nearbyNodePosition(size, anchor, [below, ...occupied]), { x: 100, y: -504 });
+});
+
+test("nearby placement fits an exact corner gap in either obstacle order and preserves the old layout", () => {
+  const occupied = [
+    { left: -600, right: 600, top: -700, bottom: -100 },
+    { left: -500, right: -180, top: -200, bottom: 300 },
+    { left: 0, right: 800, top: -200, bottom: 300 }
+  ];
+  const original = structuredClone(occupied);
+  for (const obstacles of [occupied, [...occupied].reverse()]) {
+    assert.deepEqual(nearbyNodePosition({ width: 100, height: 100 }, { x: -180, y: -110 }, obstacles, 40),
+      { x: -140, y: -60 });
+  }
+  assert.deepEqual(occupied, original);
 });
 
 test("agent placement skips every measured obstacle without moving existing nodes", () => {

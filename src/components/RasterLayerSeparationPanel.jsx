@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { Layers, LoaderCircle, RefreshCw, X } from "lucide-react";
 import { useImageLayers } from "./useImageLayers.js";
 import { imageLayersApi } from "../api/newtApi.js";
@@ -9,6 +10,7 @@ import { rasterSourceAppearance } from "../rasterLayerAdjustments.js";
 import RasterLayerImage from "./RasterLayerImage.jsx";
 
 export default function RasterLayerSeparationPanel({ target, baseline, journalKey, workflowContext, nodeId, onApply, onClose, onGeneratingChange, showApiCosts }) {
+  const [ask, confirmation] = useConfirmation(journalKey);
   const restored = React.useMemo(() => readLayerSeparation(journalKey, globalThis.localStorage), [journalKey]);
   const maximum = layerSeparationCapacity(baseline, target);
   const [data, setData] = React.useState(() => restored?.data ? normalizeLayersData(restored.data, true) : { ...layersDefaults, layersLimit: Math.min(layersDefaults.layersLimit, maximum) });
@@ -37,12 +39,13 @@ export default function RasterLayerSeparationPanel({ target, baseline, journalKe
   React.useEffect(() => {
     if (result && applied.current !== result.id) { applied.current = result.id; apply(); }
   }, [result?.id]);
-  function close() {
+  async function close() {
     if (controller.working) return;
-    if ((data.layersJob || result) && !window.confirm("Discard this separation from the editor? The provider may still finish and charge a pending request. No new generation will be submitted.")) return;
+    if ((data.layersJob || result) && !await ask({ title: "Discard this separation?", message: "The provider may still finish and charge a pending request. No new generation will be submitted.", action: "Discard", kind: "warning" })) return;
     release();
   }
   return <div className="raster-layer-separation" aria-busy={controller.working}>
+    {confirmation}
     <div className="ies-layers-separation-heading"><strong>Separate Layer</strong><button type="button" title="Close layer separation" aria-label="Close layer separation" disabled={controller.working} onClick={close}><X size={16} /></button></div>
     <div className="raster-separation-target"><RasterLayerImage layer={target} src={target.url} alt="Selected layer to separate" /><span>{target.name}</span></div>
     <LayerSeparationSettings data={data} maximum={maximum} disabled={controller.working || Boolean(data.layersJob || result)} onChange={patch => update(null, patch)} />

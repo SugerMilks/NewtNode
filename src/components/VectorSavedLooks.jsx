@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { Save, Trash2, Check, X } from "lucide-react";
 import { vectorDesignLook } from "../vectorDesignLooks.js";
 import { ideogramVectorApi } from "../api/newtApi.js";
@@ -20,13 +21,15 @@ export default function VectorSavedLooks({ data, moodBoards, update, api = ideog
       if (alive.current) { setLooks(current => [...current, look].sort((a, b) => a.name.localeCompare(b.name))); setSelected(look.id); setNaming(false); setName(""); }
     } catch (e) { if (alive.current) setError(e.message); } finally { if (alive.current) setBusy(false); }
   }
+  const [ask, confirmation] = useConfirmation(selected);
   async function remove() {
-    if (!selected || busy || !api.removeLook || !window.confirm("Remove this saved look? Existing artwork and applied references are kept.")) return;
+    if (!selected || busy || !api.removeLook || !await ask({ title: "Remove saved look?", message: "Existing artwork and applied references will be kept.", action: "Remove", kind: "remove" })) return;
     setBusy(true); setError("");
     try { await api.removeLook(selected); if (alive.current) { setLooks(current => current.filter(item => item.id !== selected)); setSelected(""); } }
     catch (e) { if (alive.current) setError(e.message); } finally { if (alive.current) setBusy(false); }
   }
   return <div className="vector-saved-looks">
+    {confirmation}
     <div className="vector-look-row"><select aria-label="Saved design look" value={selected} onFocus={() => void load()} disabled={busy} onChange={event => {
       const look = looks.find(item => item.id === event.target.value); setSelected(event.target.value); if (look) update(vectorDesignLook(look.settings));
     }}><option value="">Saved looks</option>{looks.map(look => <option key={look.id} value={look.id}>{look.name}</option>)}</select>

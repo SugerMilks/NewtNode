@@ -1,6 +1,7 @@
 import React from "react";
 import { ImageOff } from "lucide-react";
 import { looksApi } from "../api/newtApi.js";
+import { fileNameFromLocalUrl, fullResolutionImageProps } from "../mediaAssets.js";
 
 export default function LookImage({ image, thumbnail, ...props }) {
   const url = image?.localUrl || image?.url || "";
@@ -11,6 +12,7 @@ export default function LookImage({ image, thumbnail, ...props }) {
   const src = catalog || shared || film || managed ? looksApi.imageUrl(`${url}${catalog && thumbnail ? "&thumbnail=1" : ""}`) : "";
   const [failed, setFailed] = React.useState(false);
   React.useEffect(() => setFailed(false), [src]);
-  return src && !failed ? <img {...props} src={src} onError={() => setFailed(true)} loading="lazy" decoding="async" />
+  const fileName = image?.fileName || (catalog && fileNameFromLocalUrl(new URLSearchParams(url.split("?")[1]).get("file")));
+  return src && !failed ? <img {...props} {...fullResolutionImageProps(looksApi.imageUrl(url), fileName)} src={src} onError={() => setFailed(true)} loading="lazy" decoding="async" />
     : <span className="look-image-missing" title="Local image unavailable"><ImageOff size={24} /></span>;
 }

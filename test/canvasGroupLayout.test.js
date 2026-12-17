@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { canvasGroupView } from "../src/canvasGroups.js";
-import { applyCanvasPositions, groupExpansionPositions } from "../src/canvasGroupLayout.js";
+import { applyCanvasPositions, groupCollapsePositions, groupExpansionPositions } from "../src/canvasGroupLayout.js";
 import { groupToRect, rectsOverlap } from "../src/nodeGeometry.js";
 
 const node = (id, x, y, width = 100, height = 100) => ({ id, x, y, width, height, data: { title: id } });
@@ -17,6 +17,44 @@ function expand(graph, options = {}) {
 function moved(graph, positions) {
   return { ...graph, nodes: applyCanvasPositions(graph.nodes, positions.nodes), groups: applyCanvasPositions(graph.groups, positions.groups) };
 }
+function collapse(graph, moves) {
+  const [main, ...others] = graph.groups;
+  const closing = { ...main, collapsed: true, expansionMoves: moves };
+  const next = { ...graph, groups: [closing, ...others] };
+  return groupCollapsePositions(next, canvasGroupView(next, (_, id) => ({ id })), closing, {
+    nodeRect: groupToRect, groupRect: group => groupToRect(group === closing ? { ...group, width: 356, height: 80 } : group)
+  });
+}
+
+test("collapse restores parked neighbors together, preserving current results and locked group members", () => {
+  const other = { id: "other", x: 460, y: 100, width: 250, height: 200, nodeIds: ["c"], locked: true, collapsed: true };
+  const graph = scene([node("c", 500, 130), node("d", 640, 410), node("e", 950, 410), node("stay", 1800, 20)], [other], [edge("d", "e")]);
+  const changes = expand(graph), parked = moved(graph, changes);
+  assert.equal(changes.nodes.size, 3);
+  const live = { status: "complete", resultUrl: "/outputs/new.png" };
+  parked.nodes[3].data = live;
+  const restored = moved(parked, collapse(parked, changes.moves));
+  assert.deepEqual(restored.nodes, graph.nodes.map(item => item.id === "d" ? { ...item, data: live } : item));
+  assert.deepEqual(restored.groups, graph.groups);
+  assert.strictEqual(restored.nodes[3].data, live);
+});
+
+test("manual moves, newly joined workflows and blocked destinations are not overwritten on collapse", () => {
+  const graph = scene([node("c", 640, 200), node("d", 1010, 200), node("e", 210, 520)], [], [edge("c", "d")]);
+  const changes = expand(graph);
+  for (const reason of ["drag", "new wire", "new node", "moved compact card"]) {
+    const parked = structuredClone(moved(graph, changes));
+    if (reason === "drag") parked.nodes[3].x += 120;
+    if (reason === "new wire") {
+      parked.nodes.push(node("new", 1400, 200));
+      parked.edges.push(edge("d", "new"));
+    }
+    if (reason === "new node") parked.nodes.push(node("new", 630, 210));
+    if (reason === "moved compact card") Object.assign(parked.groups[0], { x: 500, y: 200 });
+    const restore = collapse(parked, changes.moves);
+    assert.deepEqual([...restore.nodes.keys()], ["e"], reason);
+  }
+});
 
 test("expansion clears all four edges without shifting the anchor, changing membership or drifting on reopen", () => {
   const graph = scene([node("left", -90, 120), node("right", 804, 220), node("top", 220, -60),

@@ -31,6 +31,7 @@ const filmDirectorRevisionSnapshotKeys = [
   "skillSeedanceDraft",
   "skillAspectRatio",
   "skillDirectorVisualStyle",
+  "skillDirectorDisabledInputs",
   "skillDirectorFreedom",
   "skillDirectorContinue",
   "skillDirectorLockedEnding",

@@ -5,6 +5,7 @@ import { PresetWorkflowPicker } from "../../src/components/PresetWorkflowPicker.
 import { SidebarMenu } from "../../src/components/SidebarMenu.jsx";
 import { CanvasSnapToggle } from "../../src/components/CanvasChrome.jsx";
 import { useNewtPresets } from "../../src/myNewt/useNewtPresets.js";
+import { useConfirmation } from "../../src/components/ConfirmationDialog.jsx";
 import { newtPresetsApi } from "../../src/api/newtApi.js";
 import { bindNewtPresetInputs, instantiateNewtPreset, newtPresetOffset } from "../../src/myNewt/presets.js";
 import "../../src/styles.css";
@@ -21,7 +22,7 @@ const presets = [
     nodes: [{ id: "character", type: "character", x: 0, y: 0, data: { title: "Lead" } }], edges: [], groups: [],
     slots: [{ nodeId: "character", label: "Lead", role: "Character", type: "character" }] } }
 ];
-let failInsert = false, confirmDelete = true;
+let failInsert = false;
 newtPresetsApi.list = async () => presets.map(({ graph, ...item }) => ({ ...item, nodeCount: graph.nodes.length, slots: graph.slots }));
 newtPresetsApi.get = async id => {
   await new Promise(resolve => setTimeout(resolve, 300));
@@ -37,18 +38,13 @@ function Harness() {
   const [nodes, setNodes] = React.useState([{ id: "emma", type: "character", x: 0, y: 0, data: { title: "Emma", characterName: "Emma" } }]);
   const [status, setStatus] = React.useState("Ready"), [blocked, setBlocked] = React.useState(false);
   const [insertions, setInsertions] = React.useState(0);
-  const [confirmation, setConfirmation] = React.useState("");
+  const [ask, confirmation] = useConfirmation();
   const [fileOpen, setFileOpen] = React.useState(false), [recentOpen, setRecentOpen] = React.useState(false), [collapsed, setCollapsed] = React.useState(false);
   const [fileAction, setFileAction] = React.useState("");
   const [snap, setSnap] = React.useState(false);
   const [projects, setProjects] = React.useState([{ id: "one", name: "Vector Example" }, { id: "two", name: "A very long recent project name that should fit the sidebar" }]);
-  React.useEffect(() => {
-    const previous = window.confirm;
-    window.confirm = message => { setConfirmation(message); return confirmDelete; };
-    return () => { window.confirm = previous; };
-  }, []);
   const ref = React.useRef(nodes); ref.current = nodes;
-  const controller = useNewtPresets({ projectId: "qa", getNodes: () => nodes, onStatus: setStatus,
+  const controller = useNewtPresets({ ask, projectId: "qa", getNodes: () => nodes, onStatus: setStatus,
     insert: (source, bindings) => {
       const occupied = ref.current.map(node => ({ left: node.x, top: node.y, right: node.x + 400, bottom: node.y + 500 }));
       const inserted = bindNewtPresetInputs(instantiateNewtPreset(source, newtPresetOffset(source, occupied)), bindings, ref.current);
@@ -59,9 +55,8 @@ function Harness() {
     <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginBottom: 10 }}>
       <label><input type="checkbox" checked={blocked} onChange={event => setBlocked(event.target.checked)} />Newt running</label>
       <label><input type="checkbox" onChange={event => { failInsert = event.target.checked; }} />Fail preset load</label>
-      <label><input type="checkbox" defaultChecked onChange={event => { confirmDelete = event.target.checked; }} />Confirm deletion</label>
       <output aria-label="Insertions">{insertions}</output><output aria-label="Status">{status}</output>
-      <output aria-label="Confirmation">{confirmation}</output>
+      {confirmation}
       <output aria-label="File action">{fileAction}</output>
     </div>
     <section className={`node-workspace${collapsed ? " toolbar-collapsed" : ""}`} style={{ height: "calc(100dvh - 110px)", minHeight: 0 }}>

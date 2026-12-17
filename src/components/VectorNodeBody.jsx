@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { Pencil, Play, RefreshCw, Square, Spline, Type, X, Columns2, LoaderCircle } from "lucide-react";
 import { NodeRow, OutputPortRow } from "./NodePorts.jsx";
 import { useVectorGeneration } from "./useVectorGeneration.js";
@@ -75,7 +76,8 @@ export function VectorNodeBody({ node, config, prompt = "", promptConnected = fa
   const missingInput = references.some(image => !image?.url);
   const canRun = !data.vectorJob && !working && !missingInput && !unsupportedReferences && (vectorize ? !openAi && imageInputs.length === 1 : currentPrompt.trim().length > 0 && references.length <= 5);
   const select = index => { setShowSource(false); update({ selectedResultIndex: index, resultUrl: data.resultItems[index]?.url || "" }); };
-  const deleteVariation = event => {
+  const [ask, confirmation] = useConfirmation(item?.url);
+  const deleteVariation = async event => {
     if (event.key !== "Delete" && event.key !== "Backspace") return;
     // Consume deletion even in the empty strip, so it cannot delete the canvas node.
     event.preventDefault(); event.stopPropagation();
@@ -83,7 +85,7 @@ export function VectorNodeBody({ node, config, prompt = "", promptConnected = fa
     if (layerEditor === layerScope || guideEditor || compare || event.currentTarget.ownerDocument.querySelector("dialog[open], [aria-modal='true']")) return;
     const url = event.target.closest("button[data-vector-result-url]")?.dataset.vectorResultUrl;
     if (!url || url !== item?.url) return;
-    if (layers.dirty && !window.confirm("Remove this image from the node and discard its unsaved artwork edits? The saved files will remain in History.")) return;
+    if (layers.dirty && !await ask({ title: "Remove image?", message: "Removing this image also discards unsaved artwork edits. Saved files will remain in History.", action: "Remove", kind: "remove" })) return;
     update(current => {
       if (current.resultItems[current.selectedResultIndex]?.url !== url) return null;
       const patch = removeVectorResult(current, url);
@@ -114,6 +116,7 @@ export function VectorNodeBody({ node, config, prompt = "", promptConnected = fa
   React.useEffect(() => { if (!source?.url) setShowSource(false); }, [source?.url]);
 
   return <div className="node-body vector-node-body">
+    {confirmation}
     <div className="vector-monitor vector-background-checker" aria-busy={working} onWheel={event => event.stopPropagation()}>
       {displayed?.url ? <div className="vector-image-stage">
         <img src={!showSource && layers.previewUrl ? layers.previewUrl : !showSource && displayed.svgUrl ? displayed.svgUrl : displayed.url} alt={showSource ? source.label || "Source image" : item?.label || "Vector artwork"}

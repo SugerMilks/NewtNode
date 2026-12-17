@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { AlignLeft, AlignCenter, AlignRight, Bold, Italic, Underline, Check, LoaderCircle, RefreshCw, X } from "lucide-react";
 import RasterColorControl from "./RasterColorControl.jsx";
 import { appleMobileFontNames, rasterTextDefaults, sameRasterText, validRasterFontName } from "../rasterText.js";
@@ -10,6 +11,7 @@ import { uploadRasterCanvas } from "../rasterPaintCanvas.js";
 import { useEditorToolHistory } from "./useEditorUndo.js";
 
 export default function RasterTextPanel({ layer, document: doc, workflowContext, onPreview, onApply, onDiscard }) {
+  const [ask, confirmation] = useConfirmation(layer?.id);
   const [settings, setSettings] = React.useState(() => ({ ...(layer?.text || rasterTextDefaults) }));
   const [search, setSearch] = React.useState("");
   const [fonts, setFonts] = React.useState(() => appleMobileFontNames.map(name => ({ name, label: name, family: name })));
@@ -32,7 +34,7 @@ export default function RasterTextPanel({ layer, document: doc, workflowContext,
   }
   useEditorToolHistory(undo, history.current.past.length, history.current.future.length, saving);
   const changed = layer?.text ? JSON.stringify(settings) !== JSON.stringify(layer.text) : Boolean(settings.content.trim());
-  function discard() { if (!submitting.current && (!changed || window.confirm("Discard these text changes?"))) onDiscard(); }
+  async function discard() { if (!submitting.current && (!changed || await ask({ title: "Discard text changes?", message: "Changes you made to this text will be lost.", action: "Discard" }))) onDiscard(); }
   events.current = { discard };
   React.useEffect(() => {
     let cancelled = false;
@@ -82,6 +84,7 @@ export default function RasterTextPanel({ layer, document: doc, workflowContext,
   const query = search.trim().toLowerCase();
   const options = [selectedFont, ...fonts.filter(font => font.name !== settings.font && font.label !== settings.font && [font.name, font.label, font.family].some(value => value.toLowerCase().includes(query)))];
   return <div className="raster-text-panel" ref={root}>
+    {confirmation}
     <div className="layers-panel-header"><strong>{layer ? "Edit Text" : "Text"}</strong><button type="button" title="Close text tool" aria-label="Close text tool" disabled={saving} onClick={discard}><X size={18} /></button></div>
     <fieldset className="raster-tool-settings" disabled={saving}>
       <textarea aria-label="Text content" placeholder="Text" value={settings.content} maxLength={2000} rows={4} onChange={e => change({ content: e.target.value })} autoFocus />

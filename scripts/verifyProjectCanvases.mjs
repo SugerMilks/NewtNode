@@ -9,7 +9,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright")
 const directory = await mkdtemp(path.join(tmpdir(), "newtnode-canvases-qa-"));
 const browser = await chromium.launch({ headless: true, channel: "chrome" });
 const errors = [], unexpected = [], saves = [];
-let generation, submitted = 0, page;
+let generation, submitted = 0, page, failNextSave = false, pausedSave;
 const legacy = { nodes: [
   { id: "brief", type: "plainText", x: 40, y: 70, data: { title: "Creative Brief", text: "A cinematic forest" } },
   { id: "model", type: "imageModel", x: 500, y: 70, data: { title: "Image Model", model: "Nano Banana Pro", prompt: "A cinematic forest", aspectRatio: "16:9", resolution: "1K", quality: "medium", status: "ready", batchCount: "1", settingsOpen: false } }
@@ -25,13 +25,19 @@ try {
     if (pathname === "/api/media-thumbnail") return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#397557"/></svg>' });
     if (pathname === "/api/node/generate-image" && request.method() === "POST") { submitted++; generation = route; return; }
     if (pathname === "/api/saved-workflows" && request.method() === "POST") {
+      if (failNextSave) {
+        failNextSave = false;
+        await page.locator(".topbar-status.workflow-saving").waitFor();
+        return route.fulfill({ status: 500, json: { error: "Test drive offline" } });
+      }
       const body = request.postDataJSON();
       const saved = { id: body.id || "qa", name: body.name, fileName: "qa.json", version: 2, graph: projectGraphForStorage(body) };
+      if (pausedSave) await pausedSave;
       saves.push(saved); return route.fulfill({ json: saved });
     }
     if (pathname === "/api/system/open-workflow-file" && request.method() === "POST") return route.fulfill({ json: { id: "import", name: "Existing task", graph: { nodes: [{ ...legacy.nodes[0], id: "imported-brief" }], edges: [], groups: [], viewport: { x: 0, y: 0, scale: 0.8 } } } });
     const responses = {
-      "/api/health": { ok: true, routes: { systemNewtPresets: true, newtPresets: true, projectCanvases: true, nanoBanana3: true } },
+      "/api/health": { ok: true, routes: { systemNewtPresets: true, newtPresets: true, projectCanvases: true, nanoBanana3: true, nanoBanana3Krea: true } },
       "/api/settings": { apiKeysFound: false, modelPreferences: {}, nodePreferences: {}, generationProvider: "fal" },
       "/api/pricing": { enabled: false, sources: {}, catalog: null }, "/api/pricing/quote": { amountUsd: null },
       "/api/saved-workflows": saves.at(-1) ? [saves.at(-1)] : [], "/api/newt-presets": [], "/api/history": [],
@@ -196,11 +202,44 @@ try {
   await page.locator(".project-output-scope").getByRole("button", { name: "Canvas", exact: true }).click();
   assert.equal(await page.locator(".project-output-list img").count(), 0);
   await button("Hide project outputs").click();
+  failNextSave = true;
   await button("File").click(); await action("Save").click();
+  const failure = page.locator(".topbar-status.workflow-failed");
+  await failure.waitFor();
+  assert.equal(await failure.textContent(), "Save failed");
+  assert.match(await failure.getAttribute("title"), /Test drive offline/);
+  assert.equal(saves.length, 0);
+  let finishSave;
+  pausedSave = new Promise(resolve => { finishSave = resolve; });
+  await button("File").click(); await action("Save").click();
+  await page.locator(".topbar-status.workflow-saving").waitFor();
+  await rename("Animation", "Changed during save");
+  finishSave();
+  pausedSave = null;
+  const dirty = page.locator(".topbar-status.workflow-unsaved");
+  await dirty.waitFor();
+  assert.match(await dirty.getAttribute("title"), /changes since the last save/);
+  await rename("Changed during save", "Animation");
   await page.locator('.topbar-status.workflow-saved').waitFor();
   assert.equal(saves.length, 1); assert.equal(saves[0].graph.canvases.length, 3); assert.equal(saves[0].graph.nodes.length, 6);
   assert.deepEqual(saves[0].graph.canvases.map(canvas => canvas.name), reorderedNames);
+  await page.locator(".node-canvas").dispatchEvent("wheel", { deltaX: 97, deltaY: -63 });
+  await page.waitForFunction(() => !document.querySelector(".node-canvas").classList.contains("is-navigating"));
+  assert.ok(await page.locator(".topbar-status.workflow-saved").isVisible(), "Panning is not a graph edit");
+  const panSaved = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/saved-workflows" && response.request().method() === "POST");
+  await button("File").click(); await action("Save").click();
+  await panSaved;
+  const original = saves[0].graph.viewport;
+  const panned = { x: original.x - 97, y: original.y + 63, scale: original.scale };
+  assert.deepEqual(saves[1].graph.viewport, panned);
+  assert.deepEqual(saves[1].graph.canvases.find(c => c.id === saves[1].graph.activeCanvasId).viewport, panned);
   await draft(); await page.reload(); await tab("Animation").waitFor();
+  const position = await page.locator(".node-scene").evaluate(el => {
+    const matrix = new DOMMatrix(getComputedStyle(el).transform);
+    return { x: matrix.e, y: matrix.f, scale: matrix.a };
+  });
+  for (const key of ["x", "y", "scale"]) assert.ok(Math.abs(position[key] - panned[key]) < .01);
   assert.equal(await tab("Animation").getAttribute("aria-selected"), "true"); assert.equal(await visible.count(), 2);
   assert.deepEqual(await tabs.getByRole('tab').allTextContents(), reorderedNames);
   await page.getByTitle("Show node palette", { exact: true }).click();
@@ -208,7 +247,8 @@ try {
   await button("File").click(); await action("Import as Canvases").click(); await tab("Existing task").waitFor(); assert.equal(await visible.count(), 1);
   await button("Find canvas").click(); await page.getByLabel("Search canvases").fill("animation");
   assert.equal(await page.locator(".canvas-search-results button").count(), 1); await page.locator(".canvas-search-results button").click();
-  await menu("Look Development Copy"); page.once("dialog", dialog => dialog.accept()); await action("Delete canvas").click();
+  await menu("Look Development Copy"); await action("Delete canvas").click();
+  await page.getByRole("alertdialog", { name: "Delete canvas?" }).getByRole("button", { name: "Delete Canvas" }).click();
   assert.equal(await tab("Look Development Copy").count(), 0);
   await page.getByTitle("Hide node palette", { exact: true }).click();
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {

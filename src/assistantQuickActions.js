@@ -1,7 +1,9 @@
-import { assistantCompletionPatch } from "./assistantConversation.js";
-export { isAssistantQuickAction } from "./assistantConversation.js";
+import { assistantCompletionPatch, assistantLimits, isAssistantQuickAction as isWireShortcut } from "./assistantConversation.js";
 
 const text = value => typeof value === "string" ? value.trim() : "";
+const revisionInstruction = "Revise the currentPrompt text only. The newest note below takes priority over conflicting earlier directions. Keep all unaffected details, prior revisions, exact lettering, @tags and constraints. Use the brief, conversation and visuals only as context. Return the complete revised prompt in prompt, with a brief reply. Do not generate or edit images; imageAction must be none.\n\nRevision note:\n";
+export const revisionNoteLimit = assistantLimits.message - revisionInstruction.length;
+export const isAssistantQuickAction = action => action === "assistant-revise-prompt" || isWireShortcut(action);
 
 export function assistantQuickActions(incoming = {}, data = {}) {
   const hasVisual = Boolean(incoming.imageIn?.length || incoming.videoIn?.length);
@@ -26,18 +28,31 @@ function promptActionData(data) {
 }
 
 export function prepareAssistantQuickAction(node, action, incoming = {}) {
-  const shortcut = assistantQuickActions(incoming, node.data).find(item => item.action === action);
+  // A targeted revision is a prompt-only improvement on the existing Sol route.
+  const revising = action === "assistant-revise-prompt";
+  const requestAction = revising ? "assistant-improve-prompt" : action;
+  const data = node.data;
+  const note = revising ? text(data.assistantRevisionNote) : "";
+  if (revising && !text(data.resultText)) throw new Error("Add a prompt before revising.");
+  if (revising && !note) throw new Error("Add a revision note first.");
+  if (note.length > revisionNoteLimit) throw new Error("Shorten your revision note before sending.");
+  const shortcut = assistantQuickActions(incoming, data).find(item => item.action === requestAction);
   if (!shortcut) throw new Error("Unknown Assistant shortcut.");
   if (shortcut.disabled) throw new Error(shortcut.title);
-  const data = node.data;
   const requestData = promptActionData(data);
   // Node shortcuts never substitute a saved image result or an unsent chat draft.
   requestData.assistantImages = [];
   requestData.assistantSelectedImageId = "";
   requestData.assistantUseReferences = true;
   let content, instruction, requestIncoming;
-  if (action === "assistant-describe") {
-    requestIncoming = { imageIn: incoming.imageIn, videoIn: incoming.videoIn };
+  const visuals = { imageIn: incoming.imageIn, videoIn: incoming.videoIn };
+  const context = data.assistantUseReferences !== false ? visuals : {};
+  if (revising) {
+    requestIncoming = context;
+    content = "Revise prompt: " + note;
+    instruction = revisionInstruction + note;
+  } else if (action === "assistant-describe") {
+    requestIncoming = visuals;
     content = "Describe the connected visuals.";
     instruction = `${content} Write an accurate, useful visual description of the subject, composition, lighting, color, style and visible details. Describe the current attachments, not earlier results. Put the complete description in prompt as a standalone, generation-ready still-image prompt, starting directly with the subject or scene. Do not include source labels, attachment numbers, filenames, headings, or phrases such as "Original reference (attachment 1):", "the image shows", or "based on the reference" in prompt. Reference labels and analysis belong only in reply. Keep unrelated references distinct in reply; do not merge unrelated images or make an inventory in prompt. If the intended scene is ambiguous, ask which reference to describe in reply and leave prompt empty. For video, describe only the supplied sampled frames and choose a coherent still moment for an image prompt; do not invent audio or unseen motion. Give a brief reply. Do not generate or revise an image; imageAction must be none.`;
     requestData.assistantReviewResult = true;
@@ -45,11 +60,11 @@ export function prepareAssistantQuickAction(node, action, incoming = {}) {
   } else {
     const useOutput = Boolean(text(data.resultText));
     const source = useOutput ? "Prompt output (currentPrompt)" : "connected Text";
-    requestIncoming = { ...(useOutput ? {} : { textIn: incoming.textIn }), ...(data.assistantUseReferences !== false ? { imageIn: incoming.imageIn, videoIn: incoming.videoIn } : {}) };
+    requestIncoming = useOutput ? context : { textIn: incoming.textIn, ...context };
     content = useOutput ? "Improve the text in Prompt output." : "Improve the connected text into an image prompt.";
     instruction = `${content} Treat ${source} as the authoritative source to improve, not as a request to execute an image edit. Preserve its core idea, exact lettering, @tags, requested style and constraints. Add useful clarity about composition, lighting and detail without changing the concept or imposing a cinematic style. Use available visual references as context. The original brief and earlier conversation are background only; do not replace the source with an earlier idea or unsent draft. Return the complete improved still-image prompt in prompt, with a brief reply. Do not generate or revise an image; imageAction must be none.`;
   }
-  return { action, node: { ...node, data: { ...requestData, assistantMessage: instruction } },
+  return { action: requestAction, revising, node: { ...node, data: { ...requestData, assistantMessage: instruction } },
     incoming: requestIncoming, content };
 }
 
@@ -60,7 +75,10 @@ export function assistantQuickActionCompletionPatch(prepared, live, processed) {
     : processed;
   const patch = assistantCompletionPatch(prepared.node, { ...live, data: promptActionData(live.data) }, result);
   patch.assistantConversation.at(-2).content = prepared.content;
-  // Neither node shortcut consumes the conversation draft.
+  // Clear only the submitted note, and only when the new prompt was published.
+  if (prepared.revising && patch.resultText && live.data.assistantRevisionNote === prepared.node.data.assistantRevisionNote) {
+    patch.assistantRevisionNote = "";
+  }
   delete patch.assistantMessage;
   return patch;
 }

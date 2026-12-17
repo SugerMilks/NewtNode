@@ -79,9 +79,13 @@ try {
 
   await page.getByRole("button", { name: "Restore layer draft", exact: true }).click();
   await thumbnails.first().click();
-  page.once("dialog", dialog => dialog.dismiss()); await page.keyboard.press("Delete");
+  const remove = page.getByRole("alertdialog", { name: "Remove image?" });
+  await page.keyboard.press("Delete");
+  await remove.getByRole("button", { name: "Cancel" }).click();
   assert.equal((await state()).resultItems.length, 2); assert.equal((await state()).vectorLayerDrafts.length, 1);
-  page.once("dialog", dialog => dialog.accept()); await page.keyboard.press("Delete"); await count(1);
+  await page.keyboard.press("Delete");
+  await remove.getByRole("button", { name: "Remove" }).click();
+  await count(1);
   assert.deepEqual((await state()).vectorLayerDrafts, []);
   assert.equal(await page.evaluate(() => window.vectorDeletionLeaks), 0, "no thumbnail delete reaches canvas node or wire deletion");
   assert.deepEqual(errors, []); assert.deepEqual(apiCalls, []);

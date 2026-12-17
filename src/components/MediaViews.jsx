@@ -2,7 +2,7 @@ import React from "react";
 import { applyCurveToImageData, applyImageAdjustmentsToCanvas, clampCurveNumber, defaultCurvePoints, defaultToneAdjustments, normalizedToneAdjustments, sortedCurvePoints } from "../imageAdjustments.js";
 import { ToneCurveGraph } from "./ToneCurveGraph.jsx";
 import { ArrowLeftRight, Box, Check, ChevronLeft, ChevronRight, Crop, Download, FileAudio, FileImage, Film, FlipHorizontal, FlipVertical, ImagePlus, PanelRightClose, Pencil, Plus, RotateCw, Sun, Type, Video, X } from "lucide-react";
-import { capitalizeMediaType, displayMediaUrl, finishOutputItemDragData, fullResolutionImageProps, outputDragMime as defaultOutputDragMime, previewImageUrl, setOutputItemDragData } from "../mediaAssets.js";
+import { capitalizeMediaType, displayMediaUrl, finishOutputItemDragData, fullResolutionImageProps, fullResolutionImageUrl, outputDragMime as defaultOutputDragMime, previewImageUrl, setOutputItemDragData } from "../mediaAssets.js";
 import { clampCropRect, containedMediaSize, moveCropRect, previewComparison, resizeCropRect } from "../mediaPreviewLayout.js";
 import { normalizedResultItems, resultDownloadFileName } from "../mediaResults.js";
 import { ComparisonDivider, useComparisonWipe } from "./ComparisonDivider.jsx";
@@ -84,7 +84,20 @@ export function MediaPreview({ node, onPreviewOpen }) {
   );
 }
 
-export function PreviewCompare({ active, sources, layoutItems, currentItem, children }) {
+export function PreviewImageDownload({ item, label, className = "" }) {
+  const url = fullResolutionImageUrl(item);
+  if (!url) return null;
+  return (
+    <a className={`preview-download ${className}`} href={url} download={resultDownloadFileName({ url, type: "image" })}
+      title={label} aria-label={label} draggable={false} target="_blank" rel="noopener noreferrer"
+      onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
+      onClick={event => { event.stopPropagation(); if (event.detail > 1) event.preventDefault(); }}>
+      <Download size={14} />
+    </a>
+  );
+}
+
+export function PreviewCompare({ active, sources, layoutItems, currentItem, handleScale, children }) {
   const [pair, setPair] = React.useState([]);
   const wipe = useComparisonWipe();
   const comparison = React.useMemo(() => active ? previewComparison(sources, layoutItems, currentItem, pair) : null,
@@ -119,11 +132,13 @@ export function PreviewCompare({ active, sources, layoutItems, currentItem, chil
     <>
       <div className="preview-compare-controls" onPointerDown={event => event.stopPropagation()}>
         {children}
+        <PreviewImageDownload item={left} label="Download left image" />
         {picker("Left", left, right)}
         <button type="button" aria-label="Swap images" title="Swap images" onClick={swap}><ArrowLeftRight size={15} /></button>
         {picker("Right", right, left)}
+        <PreviewImageDownload item={right} label="Download right image" />
       </div>
-      <div className="preview-compare-stage">
+      <div className="preview-compare-stage" style={{ "--comparison-scale": handleScale }}>
         {[left, right].map((item, index) => (
           <img key={item.url} {...fullResolutionImageProps(item)} src={item.url} alt={item.label} draggable={false}
             onError={useNewtNodeImageFallback}
@@ -214,6 +229,84 @@ const ProjectOutputThumb = React.memo(function ProjectOutputThumb({ item, onDrag
   );
 });
 
+// Keep the original URL on the element for native Save Image and drag handlers.
+// A clipped gallery can contain hundreds of results even at overview zoom.
+export function CanvasThumbnail({ item, alt, ...props }) {
+  const ref = React.useRef(null);
+  const original = fullResolutionImageUrl(item) || item.url;
+  const src = useLazyRailMediaSrc(ref, previewImageUrl(original));
+  return <img {...props} {...fullResolutionImageProps(item)} ref={ref} src={src || undefined}
+    alt={alt} draggable={false} decoding="async" style={src ? undefined : { visibility: "hidden" }}
+    onError={event => {
+      const image = event.currentTarget;
+      if (original && image.getAttribute("src") === src && src !== original) image.src = original;
+      else useNewtNodeImageFallback(event);
+    }} />;
+}
+
+// Keyed by original URL: zoom may change resolution, but edits must never show a stale image.
+export function PreviewLayoutImage({ item, alt, framePixelWidth, onDimensions }) {
+  const ref = React.useRef(null);
+  const [nearby, setNearby] = React.useState(false);
+  const [src, setSrc] = React.useState("");
+  const original = fullResolutionImageUrl(item);
+  const measured = Boolean(item.width && item.height);
+  const thumbnail = measured && Math.max(item.width, item.height) > 640 ? previewImageUrl(original) : original;
+  // Keep the current resolution near the threshold to avoid toggling on tiny zoom changes.
+  const edge = measured ? framePixelWidth * Math.max(1, item.height / item.width) : 0;
+  const target = nearby && edge > (src === original ? 512 : 640) ? original : thumbnail;
+
+  React.useEffect(() => {
+    if (!window.IntersectionObserver) {
+      setNearby(true);
+      return;
+    }
+    const observer = new IntersectionObserver(entries => setNearby(entries.at(-1).isIntersecting), { rootMargin: "180px" });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+
+  React.useEffect(() => {
+    if (src === target || (!nearby && !src)) return;
+    // During zoom-out, newly visible frames still have the previous committed zoom.
+    // Show their thumbnails now and wait until the gesture settles before upgrading.
+    let cancelled = false;
+    let timer;
+    function load() {
+      if (target === original && thumbnail !== original && ref.current?.closest(".node-canvas.is-navigating")) {
+        if (!src) setSrc(thumbnail);
+        else timer = window.setTimeout(load, 150);
+        return;
+      }
+      if (!src) {
+        setSrc(target);
+        return;
+      }
+      const next = new Image();
+      next.src = target;
+      next.decode().then(() => {
+        if (!cancelled) setSrc(target);
+      }, () => { /* Keep the displayed resolution if the replacement is unavailable. */ });
+    }
+    load();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [nearby, original, src, target, thumbnail]);
+
+  return <img ref={ref} {...fullResolutionImageProps(item)} src={src || undefined} alt={alt}
+    draggable={false} decoding="async" style={src ? undefined : { visibility: "hidden" }}
+    onLoad={event => {
+      const image = event.currentTarget;
+      if (!measured && image.getAttribute("src") === original) onDimensions(item.id, image);
+    }}
+    onError={event => {
+      if (src !== original) setSrc(original);
+      else useNewtNodeImageFallback(event);
+    }} />;
+}
+
 function useLazyRailMediaSrc(ref, url) {
   const [loadedUrl, setLoadedUrl] = React.useState("");
 
@@ -235,7 +328,7 @@ function useLazyRailMediaSrc(ref, url) {
         setLoadedUrl(url);
         observer.disconnect();
       },
-      { rootMargin: "180px" }
+      { rootMargin: "180px", scrollMargin: "0px 240px" }
     );
     observer.observe(element);
     return () => observer.disconnect();

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { directorRevisionConfirmation, filmDirectorApproachPatch, filmDirectorDraftPatch, filmDirectorPlan } from "../src/filmDirectorPlan.js";
+import { directorRevisionSections, filmDirectorApproachPatch, filmDirectorDraftPatch, filmDirectorPlan } from "../src/filmDirectorPlan.js";
 import { filmDirectorSceneSnapshot } from "../src/filmDirectorScenes.js";
 import { createFilmDirectorRevisionSnapshot, filmDirectorRevisionStatePatch } from "../src/filmDirectorRevision.js";
 import { filmDirectorApproachOptions, filmDirectorDefaultCameraDirection } from "../src/filmDirectorApproaches.js";
@@ -117,18 +117,15 @@ test("Approach preserves manual directions after building, changing scenes and r
 test("older board-linked text requires a decision only when its edit origin is unknown", () => {
   const incoming = { styleIn: [entry("board", "Board", "/guide.png")] };
   const data = { ...built("Arrival.", incoming), skillDirectorLocks: { style: true } };
+  assert.equal(filmDirectorApproachPatch(data, "animation", incoming), null);
   for (const approve of [true, false]) {
-    let asked = 0;
-    const decide = () => { asked++; return approve; };
-    const next = { ...data, ...filmDirectorApproachPatch(data, "animation", incoming, decide) };
+    const next = { ...data, ...filmDirectorApproachPatch(data, "animation", incoming, approve) };
     assert.equal(filmDirectorPlan(next, incoming).refreshBoardStyle, approve);
     assert.equal(next.styleDirection, data.styleDirection);
-    assert.equal(asked, 1);
-    filmDirectorApproachPatch(next, "vintage", incoming, decide);
-    assert.equal(asked, 1);
+    assert.notEqual(filmDirectorApproachPatch(next, "vintage", incoming), null);
   }
   const beforeBuild = { ...data, skillDirectorStaleStages: { styleEdited: false } };
-  const known = filmDirectorApproachPatch(beforeBuild, "animation", incoming, () => assert.fail("Known generated style"));
+  const known = filmDirectorApproachPatch(beforeBuild, "animation", incoming);
   assert.equal(known.skillDirectorStaleStages.refreshBoardStyle, true);
   const waiting = filmDirectorPlan({ ...beforeBuild, ...known }, { styleIn: [entry("board", "Board", "")] });
   assert.match(waiting.conflicts[0], /Finish the Mood Board/);
@@ -269,8 +266,9 @@ test("a later upstream edit requires a choice before reusing manual shots; newer
 });
 
 test("revision confirmation names only the locked sections and is absent for unlocked plans", () => {
-  assert.equal(directorRevisionConfirmation({ style: false }), "");
-  assert.match(directorRevisionConfirmation({ style: true, motion: true, scene: false }), /this revision only.*\n\nStyle, Camera$/);
+  assert.deepEqual(directorRevisionSections({ style: false }), []);
+  assert.deepEqual(directorRevisionSections({ style: true, motion: true, scene: false }), ["Style", "Camera"]);
+  assert.deepEqual(directorRevisionSections({ scene: true, setup: true, shotList: true }), ["Scene Setup", "Scene Overview", "Shot List"]);
 });
 
 test("only a connected, enabled guide changes planning instructions and only Style receives its pixels", async t => {

@@ -23,7 +23,7 @@ export function smartTextGenerationContext(nodeId, nodes = [], edges = []) {
   for (const edge of edges) {
     if (edge.from?.nodeId !== nodeId || edge.from.port !== "promptOut") continue;
     const node = byId.get(edge.to?.nodeId);
-    if (!node) continue;
+    if (!node || node.data?.nodeDisabled) continue;
     if ((node.type === "imageModel" && edge.to.port === "promptIn")
       || (node.type === "storyboard" && edge.to.port === "sceneDescriptionIn")) models.push(node.data?.model);
     if (node.type === "utility" && node.data?.utilityMode !== "video" && edge.to.port === "promptIn") models.push(node.data?.utilityImageModel);

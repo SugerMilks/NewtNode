@@ -1,10 +1,10 @@
 import React from "react";
-import { Grid2X2, Hand, Magnet, Play, Plus, Save } from "lucide-react";
+import { Grid2X2, Hand, ListOrdered, Magnet, Play, Plus, Save } from "lucide-react";
 import { normalizeRect } from "../nodeGeometry.js";
 
-export const EdgePath = React.memo(function EdgePath({ edgeId, from, to, color, draft, selected, active, inactive, onSelect, onHover, trace }) {
-  const curve = Math.max(80, Math.abs(to.x - from.x) * 0.42);
-  const path = `M ${from.x} ${from.y} C ${from.x + curve} ${from.y}, ${to.x - curve} ${to.y}, ${to.x} ${to.y}`;
+export const EdgePath = React.memo(function EdgePath({ edgeId, x1, y1, x2, y2, color, draft, selected, active, inactive, onSelect, onHover, trace }) {
+  const curve = Math.max(80, Math.abs(x2 - x1) * 0.42);
+  const path = `M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}`;
   return (
     <g className={`edge-path ${trace || ""} ${draft ? "draft" : ""} ${selected ? "selected" : ""} ${active ? "active" : ""} ${inactive ? "inactive" : ""}`}>
       <path className="edge-visible" d={path} stroke={color} strokeWidth={draft ? 3 : 4} fill="none" opacity={draft ? 0.62 : 0.42} strokeLinecap="round" />
@@ -39,12 +39,12 @@ export const SelectionMarquee = React.memo(function SelectionMarquee({ start, cu
   );
 });
 
-export const SelectionActionBar = React.memo(function SelectionActionBar({ bounds, viewport, selectedCount, runnableCount, onRunAll, onGroup, onSavePreset, onMoveStart, onArrange }) {
+export const SelectionActionBar = React.memo(function SelectionActionBar({ bounds, viewport, selectedCount, runnableCount, onRunAll, onGroup, onBatch, onSavePreset, onMoveStart, onArrange }) {
   const x = viewport.x + (bounds.left + bounds.width / 2) * viewport.scale;
   const y = viewport.y + bounds.top * viewport.scale - 54;
 
   return (
-    <div className="selection-action-bar" style={{ left: `clamp(min(220px, 50%), ${x}px, max(calc(100% - 220px), 50%))`, top: `clamp(10px, ${y}px, calc(100% - 52px))` }} onPointerDown={(event) => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
+    <div className="selection-action-bar" style={{ left: `clamp(min(270px, 50%), ${x}px, max(calc(100% - 270px), 50%))`, top: `clamp(10px, ${y}px, calc(100% - 52px))` }} onPointerDown={(event) => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
       <button type="button" className="selection-move-handle" onPointerDown={onMoveStart} title="Move selected nodes" aria-label="Move selected nodes">
         <Hand size={19} />
       </button>
@@ -60,6 +60,7 @@ export const SelectionActionBar = React.memo(function SelectionActionBar({ bound
         <Plus size={17} />
         <span>Group</span>
       </button>
+      <button onClick={onBatch} disabled={selectedCount < 2} title="Batch selected nodes"><ListOrdered size={17} /><span>Batch</span></button>
       <button onClick={onSavePreset} title="Save selected nodes as a Newt Preset"><Save size={17} /><span>Newt Preset</span></button>
     </div>
   );

@@ -928,12 +928,18 @@
   border: 1px solid rgba(255, 255, 255, 0.07);
   border-radius: 14px;
   background-color: #090909;
-  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
-  background-position: var(--grid-x, 0) var(--grid-y, 0);
-  background-size: var(--grid-size, 28px) var(--grid-size, 28px);
   overscroll-behavior: contain;
   touch-action: none;
   cursor: grab;
+}
+
+.node-canvas-grid {
+  --grid-cell: 28px;
+  position: absolute;
+  inset: 0 calc(-1 * var(--grid-cell)) calc(-1 * var(--grid-cell)) 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+  background-size: var(--grid-cell) var(--grid-cell);
 }
 
 .node-canvas:active {
@@ -949,8 +955,9 @@
   position: absolute;
   top: 0;
   left: 0;
-  width: 0;
-  height: 0;
+  /* A non-empty transform target lets Chrome reuse the moving scene. */
+  width: 1px;
+  height: 1px;
   transform-origin: 0 0;
 }
 
@@ -959,8 +966,17 @@
 }
 
 .node-canvas.is-navigating .node-card,
+.node-canvas.is-navigating .edge-hitbox,
 .node-canvas.is-navigating .group-backdrop {
   pointer-events: none;
+}
+
+@supports (overflow-clip-margin: 256px) {
+  /* Bound repaint work during navigation only, with room for ports and shadows. */
+  .node-canvas.is-navigating .node-card {
+    overflow: clip;
+    overflow-clip-margin: 256px;
+  }
 }
 
 .node-canvas.is-navigating .edge-path.active .edge-visible {
@@ -1034,6 +1050,25 @@
   stroke-dasharray: 8 7;
   stroke-width: 2px;
 }
+
+.batch-body { display: grid; gap: 12px; }
+.batch-lane + .batch-lane { border-top: 1px solid #393939; padding-top: 8px; }
+.batch-heading, .batch-row { display: flex; align-items: center; gap: 7px; min-height: 34px; font-size: 13px; }
+.batch-heading span, .batch-index { color: #aaa; font-variant-numeric: tabular-nums; }
+.batch-heading span { margin-right: auto; }
+.batch-row { border-radius: 5px; padding-right: 2px; }
+.batch-row:hover { background: #2b2b2b; }
+.batch-row.drop-target { background: #393623; box-shadow: inset 0 0 0 1px #b39d2c; }
+.batch-row.missing .batch-name { color: #ffaf8e; }
+.batch-index { min-width: 2ch; text-align: right; font-size: 12px; }
+.batch-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.batch-row .batch-grip, .batch-row .batch-remove {
+  display: grid; place-items: center; padding: 0; border: none; width: 22px; height: 26px;
+  background: transparent; color: #aaa;
+}
+.batch-row .batch-grip:not(:disabled) { cursor: grab; }
+.batch-row .batch-grip:hover, .batch-row .batch-remove:hover { color: white; }
+.batch-grip svg { pointer-events: none; }
 
 .selection-action-bar {
   position: absolute;
@@ -1263,6 +1298,23 @@
   mask: url("/newt-mark.png") center / contain no-repeat;
   pointer-events: none;
 }
+.node-card > .node-controls {
+  display: contents;
+}
+
+.node-card[data-node-disabled] > .node-controls > *,
+.node-card[data-scene-unused] > .node-controls > * {
+  opacity: 0.42;
+}
+
+.node-state-disabled {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #ccc;
+}
+
 .node-card.myNewt > .node-title .newt-icon {
   width: calc(var(--newt-icon-size) * 313 / 195);
 }
@@ -6601,7 +6653,7 @@ video.newtnode-video-fallback {
 
 .preview-compare-controls {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 30px minmax(0, 1fr);
+  grid-template-columns: auto 26px minmax(0, 1fr) 30px minmax(0, 1fr) 26px;
   align-items: center;
   gap: 6px;
   margin-bottom: 9px;
@@ -6616,7 +6668,8 @@ video.newtnode-video-fallback {
   text-overflow: ellipsis;
 }
 
-.preview-compare-controls button:not(.inline-port) {
+.preview-compare-controls button:not(.inline-port),
+.preview-compare-controls .preview-download {
   display: grid;
   place-items: center;
   height: 30px;
@@ -6626,7 +6679,8 @@ video.newtnode-video-fallback {
   background: rgba(255, 255, 255, 0.075);
 }
 
-.preview-compare-controls button:not(.inline-port):hover {
+.preview-compare-controls button:not(.inline-port):hover,
+.preview-compare-controls .preview-download:hover {
   background: rgba(255, 255, 255, 0.14);
 }
 
@@ -6651,6 +6705,7 @@ video.newtnode-video-fallback {
 }
 
 .preview-stage {
+  position: relative;
   display: grid;
   overflow: hidden;
   min-height: 0;
@@ -6950,7 +7005,7 @@ video.newtnode-video-fallback {
   line-height: 1;
 }
 
-.preview-layout-item button {
+.preview-layout-item :is(button, .preview-download) {
   position: absolute;
   top: 4px;
   right: 4px;
@@ -6967,9 +7022,22 @@ video.newtnode-video-fallback {
   transition: opacity 140ms ease, background 140ms ease;
 }
 
-.preview-layout-item:hover button,
-.preview-layout-item:focus-within button {
+.preview-layout-item .preview-download {
+  right: 28px;
+}
+
+.preview-layout-item:is(:hover, :focus-within) :is(button, .preview-download) {
   opacity: 1;
+}
+
+@media (hover: none) {
+  .preview-layout-item :is(button, .preview-download) { opacity: 1; }
+}
+
+.preview-stage .preview-download:is(:hover, :focus-visible),
+.preview-layout-item .preview-download:is(:hover, :focus-visible) {
+  color: #e1cb34;
+  background: rgba(0, 0, 0, 0.85);
 }
 
 .preview-layout-item button:hover {

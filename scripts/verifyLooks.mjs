@@ -228,20 +228,23 @@ try {
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   const deletesBefore = lookMutations.filter(value => value === `/api/looks/collections/${collectionId}`).length;
-  page.once("dialog", native => { assert.match(native.message(), /QA collection/); assert.match(native.message(), /looks and image files will be kept/); native.dismiss(); });
+  const collectionPrompt = page.getByRole("alertdialog", { name: "Delete collection?" });
   await deleteCollection.click();
+  assert.match(await collectionPrompt.innerText(), /QA collection/);
+  assert.match(await collectionPrompt.innerText(), /looks and image files will be kept/);
+  await collectionPrompt.getByRole("button", { name: "Cancel" }).click();
   assert.equal(lookMutations.filter(value => value === `/api/looks/collections/${collectionId}`).length, deletesBefore, "Cancel never sends a deletion request");
   assert.equal(await page.getByRole("combobox", { name: "Look library" }).inputValue(), collectionId);
   assert.equal(await page.locator(".look-select input").first().isChecked(), true);
   failNextCollectionDelete = true;
-  page.once("dialog", native => native.accept());
   await deleteCollection.click();
+  await collectionPrompt.getByRole("button", { name: "Delete Collection" }).click();
   await page.getByRole("alert").filter({ hasText: "QA collection deletion unavailable" }).waitFor();
   assert.equal(await page.getByRole("combobox", { name: "Look library" }).inputValue(), collectionId);
   assert.equal(await page.locator(".look-select input").first().isChecked(), true);
   assert.deepEqual((await library.userLibrary()).collections.find(item => item.id === collectionId), collectionBeforeDelete);
-  page.once("dialog", native => native.accept());
   await deleteCollection.evaluate(button => { button.click(); button.click(); });
+  await collectionPrompt.getByRole("button", { name: "Delete Collection" }).click();
   assert.equal(await deleteCollection.isDisabled(), true);
   assert.equal(await page.getByRole("combobox", { name: "Look library" }).isDisabled(), true);
   await page.waitForFunction(() => document.querySelector('select[aria-label="Look library"]')?.value === "all");
@@ -490,8 +493,8 @@ try {
   assert.equal(analyses.length, 1, "Saved Look reuse does not silently bill another analysis");
   await nav.getByRole("button", { name: "Looks", exact: true }).click();
   await page.getByTitle("View QA created look", { exact: true }).click();
-  page.once("dialog", native => native.accept());
   await dialog.getByTitle("Delete created look", { exact: true }).click();
+  await page.getByRole("alertdialog", { name: "Delete look?" }).getByRole("button", { name: "Delete Look" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".look-tile").length === 0);
   assert.deepEqual(await options.readAsset(stored.examples[0].localUrl), blue, "Deleting a look keeps canvas references");
   await page.getByRole("button", { name: "Create Look", exact: true }).click();
@@ -570,8 +573,10 @@ try {
   await dialog.screenshot({ path: path.join(directory, "create-shared-look-desktop.png") });
   await dialog.getByRole("button", { name: "Save Look", exact: true }).click();
   await page.getByTitle("View QA shared creation", { exact: true }).click();
-  page.once("dialog", native => { assert.match(native.message(), /for everyone/); native.accept(); });
   await dialog.getByTitle("Delete created look", { exact: true }).click();
+  const sharedPrompt = page.getByRole("alertdialog", { name: "Delete shared look?" });
+  assert.match(await sharedPrompt.innerText(), /for everyone/);
+  await sharedPrompt.getByRole("button", { name: "Delete Look" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".look-tile").length === 1);
   assert.equal((await library.search({ source: "custom" })).total, 1, "Local look remains after publishing and shared deletion");
   assert.equal(analyses.length, 2);

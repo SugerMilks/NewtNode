@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { createPortal } from "react-dom";
 import { BookOpen, RotateCcw, Save, X } from "lucide-react";
 import { newtSkillsApi } from "../api/newtApi.js";
@@ -35,11 +36,12 @@ function SkillDialog({ api, onClose }) {
     void load();
     return () => { alive.current = false; if (previous?.isConnected) previous.focus(); };
   }, []);
-  const mayDiscard = () => !dirty || window.confirm("Discard your unsaved skill changes?");
-  const close = () => { if (!busy && mayDiscard()) onClose(); };
+  const [ask, confirmation] = useConfirmation(selectedId);
+  const mayDiscard = () => !dirty || ask({ title: "Discard skill changes?", message: "Your unsaved edits to this skill will be lost.", action: "Discard" });
+  const close = async () => { if (!busy && await mayDiscard()) onClose(); };
   async function persist(reset = false) {
     if (operation.current || !selected) return;
-    if (reset && !window.confirm(`Restore the current system version of ${selected.title}? Your custom version is retained in local revision history.`)) return;
+    if (reset && !await ask({ kind: "restore", title: "Restore system skill?", action: "Restore", message: `Restore the current system version of ${selected.title}? Your custom version will stay in local revision history.` })) return;
     operation.current = true; setBusy(true); setError(""); setStatus("");
     try {
       const item = reset ? await api.reset(selected.id, selected.revision) : await api.save(selected.id, { ...draft, expectedRevision: selected.revision });
@@ -58,9 +60,10 @@ function SkillDialog({ api, onClose }) {
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   }
   return <div className="workflow-prompt-backdrop newt-skills-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) close(); }}>
+    {confirmation}
     <form ref={dialog} className="workflow-prompt newt-skills-dialog" tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="newt-skills-title" onPointerDown={event => event.stopPropagation()} onKeyDown={keyDown} onSubmit={event => { event.preventDefault(); if (!busy && dirty) void persist(); }}>
       <header><h2 id="newt-skills-title">Creative Skills</h2><button type="button" className="my-newt-icon" title="Close skills" aria-label="Close skills" disabled={busy} onClick={close}><X size={18} /></button></header>
-      <div className="newt-skills-controls"><label>Skill<select aria-label="Creative skill" value={selectedId} disabled={busy} onChange={event => { if (mayDiscard()) { choose(items.find(item => item.id === event.target.value)); setError(""); setStatus(""); } }}>
+      <div className="newt-skills-controls"><label>Skill<select aria-label="Creative skill" value={selectedId} disabled={busy} onChange={async event => { const next = items.find(item => item.id === event.target.value); if (await mayDiscard()) { choose(next); setError(""); setStatus(""); } }}>
         {!items.length && <option value="">{busy ? "Loading..." : "Unavailable"}</option>}{items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></label><label className="newt-skill-enabled"><input type="checkbox" checked={draft.enabled} disabled={busy || !selected} onChange={event => setDraft(current => ({ ...current, enabled: event.target.checked }))} />Enabled</label></div>
       {selected && <div className="newt-skill-meta"><span>{selected.source} · v{selected.baseVersion}</span><span title="Customization applies to all new Newt tasks on this computer, not just this project.">This computer · New tasks</span></div>}
@@ -68,7 +71,7 @@ function SkillDialog({ api, onClose }) {
       {selected?.baseVersion !== selected?.version && <p role="status">System v{selected.version} is available. Your custom instructions are preserved.</p>}
       <label>Instructions<textarea aria-label="Skill instructions" maxLength={6000} spellCheck={false} value={draft.instructions} disabled={busy || !selected} onChange={event => setDraft(current => ({ ...current, instructions: event.target.value }))} /></label>
       <div className="newt-skill-meta"><span>{dirty ? "Unsaved changes" : ""}</span><span>{draft.instructions.length} / 6000</span></div>
-      {error && <div className="newt-skill-error"><p role="alert">{error}</p><button type="button" disabled={busy} onClick={() => { if (mayDiscard()) void load(); }}>Reload</button></div>}
+      {error && <div className="newt-skill-error"><p role="alert">{error}</p><button type="button" disabled={busy} onClick={async () => { if (await mayDiscard()) void load(); }}>Reload</button></div>}
       {status && <p role="status">{status}</p>}
       <div className="workflow-prompt-actions"><button type="button" title="Restore the latest bundled skill" disabled={busy || !selected || (selected.source === "System" && !dirty)} onClick={() => persist(true)}><RotateCcw size={15} />Reset to System</button><button className="primary" type="submit" disabled={busy || !dirty || !draft.instructions.trim()}><Save size={15} />{busy ? "Please wait..." : "Save"}</button></div>
     </form>

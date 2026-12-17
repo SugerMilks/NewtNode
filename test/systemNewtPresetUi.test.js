@@ -74,9 +74,9 @@ test("direct preset actions pass explicit IDs and do not reuse a prior selection
   assert.match(hook, /const insert = \(id = selectedId, replacements = bindings\)/);
   assert.match(hook, /newtPresetsApi\.get\(id\)/);
   assert.match(hook, /live\.current\.insert\(preset\.graph, replacements\)/);
-  assert.match(hook, /const remove = \(id = selectedId\)/);
+  assert.match(hook, /const remove = async \(id = selectedId\)/);
   assert.match(hook, /if \(selected\?\.isSystem !== false\) return/);
-  assert.match(hook, /window\.confirm/);
+  assert.match(hook, /await adapter\.ask\(\{ kind: "delete", title: "Delete Newt Preset\?"/);
 });
 
 test("Newt starts compact with one gray References control and one anchor for every typed connection", () => {

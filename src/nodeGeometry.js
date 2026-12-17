@@ -97,12 +97,14 @@ export function estimatedNodeHeight(type) {
 export function estimatedNodeRect(node, padding = 0) {
   const geometryType = isReframeNode(node) ? "cameraCoverage" : isLayersNode(node) ? "imageLayers" : node?.type;
   const plainTextSize = node?.type === "plainText" ? normalizePlainTextNodeSize(node.data) : null;
+  const slots = node?.type === "batch" ? node.data?.batchSlots : null;
+  const batchHeight = slots ? 68 + new Set(slots.map(slot => slot.kind)).size * 46 + slots.length * 36 : 0;
   const storyboardScale = node?.type === "storyboard" ? Math.max(1, Number(node.data?.storyboardScale) || 1) : 1;
   return {
     left: Number(node?.x || 0) - padding,
     top: Number(node?.y || 0) - padding,
     right: Number(node?.x || 0) + (node?.type === "editor" ? normalizeEditorNodeWidth(node.data?.editorNodeWidth) : plainTextSize?.width || estimatedNodeWidth(geometryType) * storyboardScale) + padding,
-    bottom: Number(node?.y || 0) + (plainTextSize?.height || estimatedNodeHeight(geometryType)) + padding
+    bottom: Number(node?.y || 0) + (batchHeight || plainTextSize?.height || estimatedNodeHeight(geometryType)) + padding
   };
 }
 
@@ -121,7 +123,43 @@ export function rectsOverlap(first, second) {
   return first.left < second.right && first.right > second.left && first.top < second.bottom && first.bottom > second.top;
 }
 
-// Move only the new rectangle. Each collision advances past at least one obstacle.
+// Automatically created results should stay close to their source. Expand each
+// obstacle into the rectangle of forbidden top-left positions for the new card.
+export function nearbyNodePosition(size, preferred, occupied = [], gap = 80) {
+  const width = positiveDimension(size.width, 370);
+  const height = positiveDimension(size.height, 520);
+  const { x, y } = preferred;
+  const blocked = occupied.map(rect => ({
+    left: rect.left - width - gap, right: rect.right + gap,
+    top: rect.top - height - gap, bottom: rect.bottom + gap
+  }));
+  const covers = (r, col, row) => col > r.left && col < r.right && row > r.top && row < r.bottom;
+  if (!blocked.some(r => covers(r, x, y))) return { x, y };
+
+  // The closest free point is on the preferred row or a boundary. Sweep in
+  // both directions on each row so chains of overlapping obstacles are skipped.
+  const rightward = [...blocked].sort((a, b) => a.left - b.left);
+  const leftward = [...blocked].sort((a, b) => b.right - a.right);
+  const rows = new Set([y, ...blocked.flatMap(r => [r.bottom, r.top])]);
+  let best = { x, y }, distance = Infinity;
+  for (const row of rows) {
+    // Favor aligned neighbors when the difference is at most one gutter.
+    const rowPenalty = row === y ? 0 : gap;
+    if (Math.abs(row - y) + rowPenalty >= distance) continue;
+    let right = x, left = x;
+    for (const r of rightward) if (covers(r, right, row)) right = r.right;
+    for (const r of leftward) if (covers(r, left, row)) left = r.left;
+    const col = right - x <= x - left ? right : left;
+    const score = Math.hypot(col - x, row - y) + rowPenalty;
+    if (score < distance) {
+      best = { x: col, y: row };
+      distance = score;
+    }
+  }
+  return best;
+}
+
+// Grid workflows deliberately preserve the row and advance only to the right.
 export function nonOverlappingPosition(size, preferred, occupied = [], gap = 80) {
   const width = positiveDimension(size.width, 370);
   const height = positiveDimension(size.height, 520);

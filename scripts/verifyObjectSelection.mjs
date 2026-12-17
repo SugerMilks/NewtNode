@@ -36,7 +36,7 @@ let browser;
 try {
   await server.listen(); browser = await chromium.launch({ headless: true, channel: "chrome" });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(12000);
-  page.on("pageerror", error => errors.push(error.message)); page.on("dialog", dialog => dialog.accept());
+  page.on("pageerror", error => errors.push(error.message));
   await page.route("**/editor-*.png", async route => route.fulfill({ contentType: "image/png", body: await readFile(path.join(directory, path.basename(new URL(route.request().url()).pathname))) }));
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), reply = (data, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
@@ -111,8 +111,19 @@ try {
   await page.reload(); await button("Open Editor").click(); await open(); await ready(); await zoomImageEditor(page);
   const center = await point({ x: 100, y: 140 }); await page.getByLabel("Layers image viewport", { exact: true }).focus(); await page.mouse.move(center.x, center.y); await page.keyboard.down("Space"); await page.mouse.down(); await page.mouse.move(center.x + 20, center.y + 10); await page.mouse.up(); await page.keyboard.up("Space");
   await clickObject({ x: 130, y: 100 }); await page.getByText("2 objects / 1 selected", { exact: true }).waitFor(); await button("Make Mask").click(); await tick(); assert.equal(await alpha(130, 100), 255); assert.equal(await alpha(30, 50), 0);
-  await button("Close mask tools").click(); await open(); await ready(); assert.equal(submits, 1);
-  downloadsFail = true; await button("Find Objects Again").click(); await button("Check Request").waitFor(); assert.equal(submits, 2);
+  const discard = page.getByRole("alertdialog", { name: "Discard mask changes?" });
+  await button("Close mask tools").click();
+  await discard.waitFor();
+  await page.keyboard.press("Escape");
+  await discard.waitFor({ state: "hidden" });
+  assert.equal(await alpha(130, 100), 255);
+  assert.equal(await alpha(30, 50), 0);
+  await button("Close mask tools").click();
+  await discard.getByRole("button", { name: "Discard" }).click();
+  await open(); await ready(); assert.equal(submits, 1);
+  downloadsFail = true; await button("Find Objects Again").click();
+  await page.getByRole("alertdialog", { name: "Find objects again?" }).getByRole("button", { name: "Analyze Again", exact: true }).click();
+  await button("Check Request").waitFor(); assert.equal(submits, 2);
   downloadsFail = false; await button("Check Request").click(); await ready(); assert.equal(submits, 2, "recovering local saving never repeats detection");
   await page.setViewportSize({ width: 390, height: 844 }); await tick(); await button("Object Select").scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(directory, "object-select-mobile.png") });

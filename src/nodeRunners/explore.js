@@ -1,4 +1,5 @@
 import { nodeApi } from "../api/newtApi.js";
+import { repeatedCastingDescription } from "../exploreArtDirection.js";
 import { workflowContextPayload } from "../workflowContext.js";
 import { normalizeExploreData, exploreModelPlan, exploreRequest, exploreDirectionRequest, validateExplorePlan,
   exploreImagePrompt, exploreSelectionPatch, exploreMaxDirections, exploreSourcePrompt, exploreResumeItems, approveExploreDraft, editedExploreDirection,
@@ -58,21 +59,27 @@ export async function runExploreGeneration({ node, prompt, references, style, ca
       if (!parents[0]?.direction?.prompt) throw new Error("This result has no saved direction. Start a new exploration.");
       planned = [parents[0].direction];
     } else {
-      update({ exploreProgress: "Developing art directions..." });
+      update({ exploreProgress: request.batchDirection ? "Planning batch prompts..." : "Developing art directions..." });
       const response = await submitPlan();
       planned = validateExplorePlan(response, request.count).directions;
       warning = response.warning || "";
     }
     const batchId = crypto.randomUUID();
     planned = planned.map((direction, index) => ({ ...direction, id: `${batchId}:${index}`, parentUrls: parents.map(item => item.url) }));
-    const reviewing = data.reviewPrompts && !edited && action !== "more";
+    const repeated = request.casting && repeatedCastingDescription(request.prompt, planned);
+    if (repeated) {
+      warning = ["Directions " + repeated.join(" and ") + " repeat the same facial details. Review the prompts before generating images.", warning].filter(Boolean).join(" ");
+    }
+    const reviewing = (data.reviewPrompts || repeated) && !edited && action !== "more";
     const strength = action === "more" ? exploreVariationLevel(data.exploreVariationStrength).strength : 0;
     let tweaks = [];
     if (strength) {
       const parent = parents[0];
       // The generated direction describes the old result, not a user constraint.
       // Keep the original brief through successive variations of a variation.
+      // A directed brief may list other scenes. Use the selected image, not the whole list.
       request.variationBrief = parent.direction.userEdited || data.exploreUseCurrentBrief ? request.prompt
+        : parent.exploreBatchDirection ? ""
         : parent.exploreBrief && parent.exploreBrief !== parent.direction.prompt ? parent.exploreBrief : "";
       request.variationStrength = strength;
       const previousVariations = results.filter(item => item.exploreRevision?.action === "more" && item.direction?.parentUrls?.[0] === parent.url)
@@ -121,6 +128,7 @@ export async function runExploreGeneration({ node, prompt, references, style, ca
       const hasVariations = queue.some(other => other.direction.id === item.direction.id && other.variation > 0);
       const newItems = generated.map(result => ({ ...result, label: `${item.direction.name}${hasVariations ? ` ${item.variation + 1}` : ""}`,
         direction: item.direction, exploreQueueId: item.id, prompt: imagePrompt, exploreBrief: item.request.variationBrief ?? item.request.prompt,
+        ...(item.request.batchDirection ? { exploreBatchDirection: item.request.batchDirection } : {}),
         exploreRevision: item.request.action === "explore" ? undefined : { action: item.request.action, note: item.request.slightVariation || item.request.note },
         exploreSettings: item.settings }));
       results = appendedNodeResultState(results, newItems, "image").resultItems;

@@ -21,7 +21,7 @@ const fixture = await startVectorQaServer({ svg, png, assets, service: { ...serv
 const browser = await chromium.launch({ headless: true, channel: "chrome" });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message)); page.on("dialog", dialog => dialog.accept());
+  page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message));
   await page.route(/^https?:\/\/[^/]+\/api\//, route => { forbidden.push(route.request().url()); return route.abort(); });
   await page.goto(`${fixture.url}/test/browser/vector.html`);
   const button = name => page.getByRole("button", { name, exact: true });
@@ -42,7 +42,9 @@ try {
   await button("Undo layer edit").click(); await ready(); assert.equal((await pixel(0, 0))[3], 255);
   await button("Redo layer edit").click(); await ready(); assert.equal((await pixel(0, 0))[3], 0);
   await page.getByRole("switch", { name: "Background visible" }).check(); await ready();
-  await button("Cancel").click(); await modal.waitFor({ state: "detached" });
+  await button("Cancel").click();
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard layer changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
+  await modal.waitFor({ state: "detached" });
   assert.deepEqual((await state()).vectorLayerDrafts, []);
   await button("Save / Reopen").click(); await open(); assert.equal(setups, 1); assert.equal((await pixel(0, 0))[3], 255, "reopening respects Undo/Cancel instead of hiding the backdrop again");
   await row("paper").click(); await button("Mark selected objects as background").click(); await ready();

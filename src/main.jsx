@@ -45,14 +45,17 @@ class AppErrorBoundary extends React.Component {
 }
 
 
+const workflowStatusLabels = { unsaved: "Unsaved", saved: "Saved", saving: "Saving...", failed: "Save failed" };
+
 function normalizeNodeStatus(status) {
   if (!status) return { title: "", message: "", workflowPath: "", workflowState: "" };
   if (typeof status === "string") return { title: status, message: status, workflowPath: "", workflowState: "" };
 
   const message = String(status.message || "").trim();
   const workflowPath = String(status.workflowPath || "").trim();
-  const workflowState = status.workflowState === "unsaved" ? "unsaved" : status.workflowState === "saved" ? "saved" : "";
-  const title = workflowPath ? `${workflowState === "unsaved" ? "Unsaved" : "Saved"} ${workflowPath}${message ? ` - ${message}` : ""}` : message;
+  const workflowState = Object.hasOwn(workflowStatusLabels, status.workflowState) ? status.workflowState : "";
+  const label = workflowStatusLabels[workflowState];
+  const title = workflowPath ? `${label || "Saved"} ${workflowPath}${message && message !== label ? ` - ${message}` : ""}` : message;
 
   return {
     title,
@@ -133,8 +136,8 @@ function App() {
         </nav>
         {workspaceMode === "nodes" && nodeStatusInfo.title && (
           <div className={`topbar-status ${nodeStatusInfo.workflowState ? `workflow-${nodeStatusInfo.workflowState}` : ""}`} role="status" title={nodeStatusInfo.title}>
-            {nodeStatusInfo.workflowPath ? (
-              <span className="topbar-status-state">{nodeStatusInfo.workflowState === "unsaved" ? "Unsaved" : "Saved"}</span>
+            {nodeStatusInfo.workflowState ? (
+              <span className="topbar-status-state">{workflowStatusLabels[nodeStatusInfo.workflowState]}</span>
             ) : (
               nodeStatusInfo.title
             )}

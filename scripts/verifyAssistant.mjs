@@ -79,9 +79,9 @@ try {
     await page.evaluate(value => window.assistantUiQa.setIncoming(value), incoming);
     await page.waitForFunction(value => JSON.stringify(window.assistantUiQa.incoming) === JSON.stringify(value), incoming);
   };
-  const checkNativeMenu = async (locator, position) => {
+  const checkNativeMenu = async (locator, position, modifiers = []) => {
     const before = await page.evaluate(() => window.assistantUiQa.contextEvents.length);
-    await locator.click({ button: "right", ...(position ? { position } : {}) });
+    await locator.click({ button: "right", modifiers, ...(position ? { position } : {}) });
     await page.waitForFunction(count => window.assistantUiQa.contextEvents.length > count, before);
     const state = await page.evaluate(() => ({ native: window.assistantUiQa.contextEvents.at(-1), canvas: window.assistantUiQa.canvasContextEvents }));
     assert.equal(state.native.prevented, false, "Native context-menu actions remain enabled");
@@ -511,7 +511,15 @@ try {
   await checkNativeMenu(expandedPrompt, { x: 12, y: 8 });
   await imageReply.locator("summary").click();
   await checkNativeMenu(composer);
-  await checkNativeMenu(userReply.locator("img"));
+  await checkNativeMenu(userReply.locator("img"), null, ["Shift"]);
+  await userReply.locator("img").click({ button: "right" });
+  const imageActions = dialog.getByRole("group", { name: "Image actions" });
+  await imageActions.getByRole("button", { name: "Download" }).waitFor();
+  await imageActions.getByRole("button", { name: "Save As..." }).waitFor();
+  await imageActions.screenshot({ path: path.join(directory, "chat-image-menu.png") });
+  await page.keyboard.press("Escape");
+  await imageActions.waitFor({ state: "detached" });
+  assert.ok(await dialog.isVisible(), "Escape closes the menu without leaving the conversation");
   const copyKeysBefore = await page.evaluate(() => window.assistantUiQa.canvasKeys.length);
   await selectTextByDrag(imageReply.locator(":scope > p"));
   await page.evaluate(() => {
@@ -661,7 +669,49 @@ try {
   await composer.fill("Why does this composition work?");
   assert.equal(await button("Send message").isDisabled(), false, "Discussion does not need a connected model");
   assert.equal((await qa()).runs.length, beforeDirect + 1, "Selection and preview never submit requests");
+  await button("Close conversation").click();
+  await page.evaluate(() => window.assistantUiQa.reset());
+  await patch({ resultText: "", assistantMessage: "Unsent chat draft" });
+  const revisions = nodeButton("Revisions");
+  const note = node.getByRole("textbox", { name: "Revision note" });
+  const revise = nodeButton("Revise Prompt");
+  assert.equal(await revisions.count(), 0);
+  await output.fill("A coastal scene at sunset.");
+  assert.equal(await revisions.getAttribute("aria-expanded"), "false");
+  await revisions.click();
+  assert.equal(await revise.isDisabled(), true);
+  await note.fill("Make it sunrise.");
+  await note.press("Shift+Enter");
+  await note.pressSequentially("Keep the framing.");
+  await revisions.click();
+  await revisions.click();
+  assert.equal(await note.inputValue(), "Make it sunrise.\nKeep the framing.");
+  assert.equal((await qa()).runs.length, 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await node.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+  await card.screenshot({ path: path.join(directory, "revision-mobile.png") });
+  await note.press("Enter");
+  assert.equal((await qa()).runs.at(-1).action, "assistant-revise-prompt");
+  assert.equal(await dialog.count(), 0);
+  await patch({ status: "running" });
+  assert.equal(await revise.isDisabled(), true);
+  await complete({ reply: "Updated the time of day.", prompt: "A coastal scene at sunrise.", brief: "" });
+  assert.equal(await note.inputValue(), "");
+  assert.equal(await output.inputValue(), "A coastal scene at sunrise.");
   await page.setViewportSize({ width: 1280, height: 1080 });
+  await note.fill("Add fog.");
+  await card.screenshot({ path: path.join(directory, "revision-desktop.png") });
+  await revise.click();
+  assert.equal((await qa()).runs.length, 2);
+  assert.equal((await qa()).runs.at(-1).prepared.node.data.resultText, "A coastal scene at sunrise.");
+  await note.fill("Keep the same lens.");
+  await complete({ reply: "Added fog.", prompt: "A foggy coastal scene at sunrise.", brief: "" });
+  assert.equal(await output.inputValue(), "A foggy coastal scene at sunrise.");
+  assert.equal(await note.inputValue(), "Keep the same lens.");
+  await open.click();
+  assert.equal(await composer.inputValue(), "Unsent chat draft");
+  await dialog.getByText("Revise prompt: Add fog.", { exact: true }).waitFor();
+  await button("Close conversation").click();
   await page.goto("http://127.0.0.1:" + vite.httpServer.address().port + "/test/browser/assistant-ui.html?integrated=1&requests=1");
   await page.getByRole("button", { name: "Accept simulated Advanced Edit", exact: true }).click();
   for (let run = 1; run <= 2; run++) {
@@ -689,7 +739,7 @@ try {
     const controls = state.chats.at(-1).controls;
     assert.match(controls.camera, run === 1 ? /close up.*85mm/is : /wide shot.*18mm/is);
     assert.deepEqual(controls.references.map(item => item.url), run === 1
-      ? ["/uploads/board-first.png", "/uploads/alex-first.png"] : ["/uploads/board-second.png", "/uploads/alex-second.png"]);
+      ? ["/uploads/alex-first.png", "/uploads/board-first.png"] : ["/uploads/alex-second.png", "/uploads/board-second.png"]);
     assert.deepEqual(state.imageCalls.at(-1).references.slice(-2).map(item => item.url), controls.references.map(item => item.url));
     for (const role of ["CAMERA", "CHARACTER", "MOOD BOARD"]) assert.ok(prompt.includes(`CURRENT ${role} OVERRIDE`));
     if (run === 2) {

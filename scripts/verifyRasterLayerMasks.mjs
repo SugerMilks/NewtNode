@@ -22,7 +22,7 @@ let browser;
 try {
   await server.listen(); browser = await chromium.launch({ headless: true, channel: "chrome" });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors = [], unexpected = [], uploads = [], edits = [], saves = [];
-  page.setDefaultTimeout(12000); page.on("pageerror", error => { errors.push(error.message); console.error(error.stack); }); page.on("dialog", dialog => dialog.accept());
+  page.setDefaultTimeout(12000); page.on("pageerror", error => { errors.push(error.message); console.error(error.stack); });
   let failUpload = false;
   await page.route("**/editor-*.png", async route => route.fulfill({ contentType: "image/png", body: await readFile(path.join(directory, path.basename(new URL(route.request().url()).pathname))) }));
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
@@ -263,7 +263,9 @@ try {
   await button("Hide Subject").click(); await button("Update Output").click(); await page.waitForFunction(() => JSON.parse(localStorage.getItem("qa-image-editor")).imageEditorVersions.length >= 2);
   await undo(); assert.equal((await active()).visible, true); await redo(); assert.equal((await active()).visible, false);
   const visibleVersion = (await state()).imageEditorVersions.find(doc => doc.layers[1].visible);
-  await page.getByLabel("Saved editor versions", { exact: true }).selectOption(visibleVersion.id); assert.equal((await active()).visible, true);
+  await page.getByLabel("Saved editor versions", { exact: true }).selectOption(visibleVersion.id);
+  await page.getByRole("alertdialog", { name: "Load saved version?" }).getByRole("button", { name: "Load Version", exact: true }).click();
+  assert.equal((await active()).visible, true);
   await undo(); assert.equal((await active()).visible, false); await redo(); assert.equal((await active()).visible, true);
   await button("Close Image Editor").click(); await page.reload(); await button("Open Editor").click(); assert.equal((await active()).maskUrl, savedMask);
   await thumbnail().click(); await canvas().waitFor(); await page.getByText("Mask Settings", { exact: true }).click(); await button("Remove mask").click(); await button("Apply Mask").click(); await canvas().waitFor({ state: "detached" });

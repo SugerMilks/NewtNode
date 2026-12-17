@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { AssistantNodeBody } from "../../src/components/AssistantNodeBody.jsx";
+import { FullResolutionImageContextMenu } from "../../src/components/FullResolutionImageContextMenu.jsx";
 import { assistantCompletionPatch } from "../../src/assistantConversation.js";
 import { assistantEditedImagePatch } from "../../src/assistantGraph.js";
 import { isAssistantQuickAction, prepareAssistantQuickAction, assistantQuickActionCompletionPatch } from "../../src/assistantQuickActions.js";
@@ -81,7 +82,8 @@ function Harness() {
     connectedPortKeys: new Set(config.input.map(port => `${node.id}:${port.id}`)) };
   const canvasContextMenu = integrated?.createAssistantContextMenuQa((x, y) => canvasContextEvents.current.push({ x, y }));
   return <main style={{ padding: 16 }} onContextMenu={canvasContextMenu}>
-    {IntegratedNodeCard ? <IntegratedNodeCard key={mount} {...bodyProps} assistantTargets={targets} onPreviewOpen={setPreview}
+    <FullResolutionImageContextMenu />
+    {IntegratedNodeCard ? <IntegratedNodeCard key={mount} {...bodyProps} incomingByNode={{ [node.id]: incoming }} assistantTargets={targets} onPreviewOpen={setPreview}
       onDragStart={() => {}} onRemove={() => {}} selected={false} /> : <article className="node-card text" style={{ position: "relative" }}>
       <header className="node-title" style={{ padding: "12px 18px" }}>Chat Model</header>
       <AssistantNodeBody key={mount} {...bodyProps} />

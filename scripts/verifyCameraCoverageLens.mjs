@@ -101,6 +101,7 @@ export async function verifyCameraCoverageLens(page, screenshots) {
   await finish(1);
   assert.equal((await state()).coverageShotJobs[0].status, "failed");
   await button("Release this job from the node. Does not cancel the provider request.").click();
+  await page.getByRole("alertdialog", { name: "Release this job?" }).getByRole("button", { name: "Release", exact: true }).click();
 
   // Reopen and copying must not resubmit or poll an image edit; late replies are ignored.
   await button("Select Lens study").click(); await change.click();
@@ -115,6 +116,7 @@ export async function verifyCameraCoverageLens(page, screenshots) {
   await button("Finish latest refinement").click();
   assert.equal((await state()).coverageShots[0].versions.length, versionCount, "late unmounted completion is ignored");
   await button("Release this job from the node. Does not cancel the provider request.").click();
+  await page.getByRole("alertdialog", { name: "Release this job?" }).getByRole("button", { name: "Release", exact: true }).click();
   await change.click(); const beforeCopy = await calls();
   await button("Copy node").click(); await finish(0);
   assert.equal((await calls()).refine, beforeCopy.refine); assert.equal((await state()).coverageShots[0].versions.length, versionCount);

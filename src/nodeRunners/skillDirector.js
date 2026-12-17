@@ -30,7 +30,7 @@ export async function runSkillDirectorNode({
   const items = directorReferenceItems(incoming, node.data, sourceLabel);
   const inputs = type => items.filter(item => item.type === type)
     .map(({ url, label, type, tag, description }) => ({ url, label, type, tag, description }));
-  const referenceVideoMode = filmDirectorReferenceVideoMode(node.data.skillDirectorReferenceVideoOptions);
+  const referenceVideoMode = incoming.referenceVideoIn?.length ? filmDirectorReferenceVideoMode(node.data.skillDirectorReferenceVideoOptions) : "";
   const referenceVideoInput = connectedMediaInputItems(incoming.referenceVideoIn, "video", sourceLabel, {}).at(-1) || null;
   const videoInputs = ["extend", "camera", "reference"].includes(referenceVideoMode) && referenceVideoInput ? [referenceVideoInput] : [];
   const activeCharacterInputs = activeSceneReferenceItems(inputs("character"), context, action, "character");
@@ -74,9 +74,9 @@ export async function runSkillDirectorNode({
     videoInputs,
     audioInputs,
     referenceVideoMode,
-    referenceVideoAnalysis: node.data.skillDirectorReferenceVideoAnalysis || "",
-    referenceVideoAnalysisSource: node.data.skillDirectorReferenceVideoAnalysisSource || "",
-    referenceVideoBlueprint: node.data.skillDirectorReferenceVideoBlueprint || {},
+    referenceVideoAnalysis: videoInputs.length ? node.data.skillDirectorReferenceVideoAnalysis || "" : "",
+    referenceVideoAnalysisSource: videoInputs.length ? node.data.skillDirectorReferenceVideoAnalysisSource || "" : "",
+    referenceVideoBlueprint: videoInputs.length ? node.data.skillDirectorReferenceVideoBlueprint || {} : {},
     shotCount: node.data.skillShotCount || node.data.skillSceneCount || node.data.shotCount || "3",
     durationSeconds: node.data.skillDurationSeconds || node.data.durationSeconds || "15",
     videoModel: node.data.skillVideoModel || "",
@@ -172,7 +172,7 @@ export async function runDirectorPlan({ node, incoming, sourceLabel, workflowCon
   patch.skillDirectorDirectionSources = { ...node.data.skillDirectorDirectionSources };
   const data = { ...node.data, ...patch };
   if (action !== "style") {
-    const mode = filmDirectorReferenceVideoMode(data.skillDirectorReferenceVideoOptions);
+    const mode = incoming.referenceVideoIn?.length ? filmDirectorReferenceVideoMode(data.skillDirectorReferenceVideoOptions) : "";
     if (data.skillDirectorVisualStyle && incoming.styleIn?.some(entry => !(entry.url ?? entry.source.data.resultUrl))) {
       throw new Error("Finish the connected Mood Board or turn off Visual Style.");
     }

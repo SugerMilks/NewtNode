@@ -34,9 +34,11 @@ test("Newt defaults off for first-time users and on for legacy users with actual
 
 test("hiding Newt changes only add menus, preserving the full catalog and all other ordering", () => {
   const before = structuredClone(nodeTypeDefinitions);
-  assert.deepEqual(nodeMenuEntries(nodeTypeDefinitions), before.filter((entry) => entry.type !== "myNewt"));
-  assert.deepEqual(nodeMenuEntries(nodeTypeDefinitions, { myNewt: false }), before.filter((entry) => entry.type !== "myNewt"));
-  assert.deepEqual(nodeMenuEntries(nodeTypeDefinitions, { myNewt: true }), before);
+  const menu = before.filter(entry => entry.type !== "batch");
+  assert.deepEqual(nodeMenuEntries(nodeTypeDefinitions), menu.filter((entry) => entry.type !== "myNewt"));
+  assert.deepEqual(nodeMenuEntries(nodeTypeDefinitions, { myNewt: false }), menu.filter((entry) => entry.type !== "myNewt"));
+  assert.deepEqual(nodeMenuEntries(nodeTypeDefinitions, { myNewt: true }), menu);
+  assert.equal(nodeTypeDefinition("batch").label, "Batch");
   assert.deepEqual(nodeTypeDefinitions, before);
   assert.equal(nodeTypeDefinition("myNewt").label, "Newt");
 });

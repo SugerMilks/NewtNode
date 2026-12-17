@@ -1,7 +1,10 @@
-import { characterOutputReference } from "./characterSheetLibrary.js";
+import { characterOutputReference, characterSheetChoices } from "./characterSheetLibrary.js";
+import { sceneInputDisabled } from "./nodeAvailability.js";
+import { directorCharacterSignatures, directorWardrobeNotes } from "./filmDirectorWardrobe.js";
 import { filmDirectorApproachChanged, filmDirectorDefaultCameraDirection, filmDirectorSupportsMusic, normalizeFilmDirectorApproach } from "./filmDirectorApproaches.js";
 import { filmDirectorDefaultStyleDirection } from "./filmDirectorStyle.js";
-import { filmDirectorPreviousEnding, filmDirectorReferencedTags, filmDirectorReferenceVideoMode, filmDirectorUsesReference } from "./filmDirectorScenes.js";
+import { filmDirectorOutputReferencedTags, filmDirectorPreviousEnding, filmDirectorReferencedTags, filmDirectorReferenceVideoMode, filmDirectorUsesReference } from "./filmDirectorScenes.js";
+import { cleanReferenceTag } from "./referenceTags.js";
 import {
   applyFilmDirectorReferenceChanges, filmDirectorEffectiveSignature, filmDirectorInputSourceSignature, filmDirectorSetupManifestChanges,
   markFilmDirectorStagesStale
@@ -59,6 +62,55 @@ export function directorReferenceItems(incoming, data, sourceLabel) {
   return items;
 }
 
+// Mirror the video package for a finished scene and the planner for a draft.
+// Keep the full input list available so editing the scene can recruit any asset.
+export function directorUnusedInputs(data, incoming, sourceLabel, references = directorReferenceItems(incoming, data, sourceLabel)) {
+  const unused = new Set();
+  const finalTags = data.skillDirectorBuilt && !data.skillDirectorOutputStale && data.resultText?.trim()
+    ? filmDirectorOutputReferencedTags(data) : null;
+  const context = directorReferenceContext(data);
+  const hasDirection = finalTags || context.sceneOverview?.trim() || context.text?.trim() || context.shotList?.trim()
+    || context.lastRunReferenceTags?.length || filmDirectorReferencedTags(context).size;
+  if (hasDirection) {
+    const counts = new Map();
+    for (const { type } of references) counts.set(type, (counts.get(type) || 0) + 1);
+    for (const { entry, tag, label, type } of references) {
+      const used = finalTags
+        ? finalTags.has(cleanReferenceTag(label).toLowerCase())
+        : filmDirectorUsesReference(context, { tag, label, type, categoryCount: counts.get(type) });
+      if (!used) unused.add(entry);
+    }
+  }
+  // Mood Boards guide Style even without Visual Style. Video and Music are
+  // controlled by their mode and Approach rather than by @mentions.
+  for (const [items, enabled] of [
+    [incoming.referenceVideoIn, filmDirectorReferenceVideoMode(data.skillDirectorReferenceVideoOptions)],
+    [incoming.musicIn, filmDirectorSupportsMusic(data.skillApproach)]
+  ]) {
+    for (const item of items || []) if (!enabled || item !== items.at(-1)) unused.add(item);
+  }
+  return unused;
+}
+
+export function directorCanvasActivity(graph, incomingFor, sourceLabel) {
+  const unusedEdges = new Set(), unusedNodes = new Set();
+  for (const node of graph.nodes) {
+    if (node.type !== "skillDirector" || node.data.nodeDisabled) continue;
+    const incoming = incomingFor(node.id);
+    const unused = directorUnusedInputs(node.data, incoming, sourceLabel);
+    for (const item of incoming.mutedInputs || []) if (!item.source.data.nodeDisabled) unused.add(item);
+    for (const { edge } of unused) {
+      unusedEdges.add(edge.id);
+      unusedNodes.add(edge.from.nodeId);
+    }
+  }
+  // Only dim a whole card if none of its other connections still need it.
+  for (const edge of graph.edges) {
+    if (!unusedEdges.has(edge.id)) unusedNodes.delete(edge.from.nodeId);
+  }
+  return { unusedEdges, unusedNodes };
+}
+
 function inputChanged(previous, current, legacy) {
   if (!previous || previous === current) return false;
   return previous.startsWith("v2-") || previous !== legacy();
@@ -83,9 +135,8 @@ export function directorBoardsReady(incoming) {
     entry.source.data.activated !== false && mediaUrl(entry));
 }
 
-export function directorRevisionConfirmation(locks = {}) {
-  const names = Object.keys(directorStageNames).filter(key => locks?.[key]).map(key => directorStageNames[key]);
-  return names.length ? "Allow Revision Notes to change locked sections for this revision only?\n\n" + names.join(", ") : "";
+export function directorRevisionSections(locks = {}) {
+  return Object.keys(directorStageNames).filter(key => locks?.[key]).map(key => directorStageNames[key]);
 }
 
 // Mark dependents at edit time, not on every build. A later manual edit satisfies
@@ -116,7 +167,7 @@ export function filmDirectorDraftPatch(data, patch, affected = [], source = "man
 
 // Resolve stock copy locally. Only the Approach control can authorize a new
 // board pass through a Style lock; ordinary input changes still respect locks.
-export function filmDirectorApproachPatch(data, value, incoming = {}, confirmOlderBoard) {
+export function filmDirectorApproachPatch(data, value, incoming = {}, refreshOlderBoard) {
   const skillApproach = normalizeFilmDirectorApproach(value);
   if (skillApproach === normalizeFilmDirectorApproach(data.skillApproach)) return {};
   const patch = filmDirectorDraftPatch(data, { skillApproach }, ["style", "motion", "shotList"]);
@@ -135,8 +186,9 @@ export function filmDirectorApproachPatch(data, value, incoming = {}, confirmOld
   if (!sources.style && style && !stockStyle) {
     const hadBoard = data.skillDirectorLockedStyleInputSignature &&
       data.skillDirectorLockedStyleInputSignature !== filmDirectorEffectiveSignature([]);
-    const useBoard = hadBoard && !previous.styleEdited &&
-      (previous.styleEdited === false || (incoming.styleIn?.length && confirmOlderBoard?.()));
+    const needsChoice = hadBoard && previous.styleEdited == null && incoming.styleIn?.length;
+    if (needsChoice && refreshOlderBoard === undefined) return null;
+    const useBoard = hadBoard && (previous.styleEdited === false || (needsChoice && refreshOlderBoard));
     sources.style = useBoard ? "board" : "manual";
   }
   if (!sources.motion && camera && !stockCamera) sources.motion = "manual";
@@ -163,12 +215,65 @@ export function filmDirectorApproachPatch(data, value, incoming = {}, confirmOld
   return patch;
 }
 
+// Update inactive scene tabs as well. Keep the last submitted signatures and
+// saved versions intact until the user explicitly updates each final prompt.
+export function syncDirectorWardrobes(nodes, edges, previous) {
+  const source = nodes.find(node => node.id === previous.id);
+  if (!source || source.data.nodeDisabled) return nodes;
+  const next = directorCharacterSignatures(source.data);
+  const prior = directorCharacterSignatures(previous.data);
+  const ready = source.data.locked && source.data.activated;
+  const published = ready && !(previous.data.locked && previous.data.activated);
+  if (!next.wardrobe || (prior.wardrobe === next.wardrobe && !published)) return nodes;
+  const disabled = new Set(nodes.filter(node => node.data.nodeDisabled).map(node => node.id));
+  const wires = edges.filter(edge => edge.to.port === "characterIn" && edge.from.port === "characterOut" && !disabled.has(edge.from.nodeId));
+  const targets = new Set(wires.filter(edge => edge.from.nodeId === source.id).map(edge => edge.to.nodeId));
+  const label = source.data.characterName || source.data.title || "Character";
+  const tag = skillDirectorReferenceTag(label);
+  return nodes.map(node => {
+    if (!targets.has(node.id) || node.type !== "skillDirector") return node;
+    const connected = wires.filter(edge => edge.to.nodeId === node.id);
+    function refresh(state) {
+      const activeWires = connected.filter(edge => !sceneInputDisabled(state, edge));
+      if (!activeWires.some(edge => edge.from.nodeId === source.id)) return null;
+      const categoryCount = activeWires.length;
+      if (!state || !filmDirectorUsesReference({ ...directorReferenceContext(state),
+        resultText: state.skillDirectorStaleStages?.overviewEdited ? "" : state.resultText
+      }, { tag, label, type: "character", categoryCount })) return null;
+      const manifest = state.skillDirectorLockedInputManifest || [];
+      const old = manifest.find(item => item.sourceId === source.id && item.category === "character");
+      if (old?.tag && old.tag !== tag) return null;
+      if (prior.wardrobe === next.wardrobe && (!old?.wardrobe || old.wardrobe === next.wardrobe)) return null;
+      const patch = { skillDirectorBuilt: false, skillDirectorOutputStale: true };
+      if (state.shotList || state.shotListNotes || state.resultText) {
+        patch.shotListNotes = directorWardrobeNotes(state.shotListNotes, [tag]);
+      }
+      // Upgrade a pre-wardrobe manifest against the actual outgoing sheet.
+      if (old && !old.wardrobe && prior.wardrobe) {
+        patch.skillDirectorLockedInputManifest = manifest.map(item => item === old ? { ...item, ...prior } : item);
+      }
+      return patch;
+    }
+    const active = refresh(node.data);
+    const scenes = node.data.skillDirectorScenes;
+    let changed = Boolean(active);
+    const updated = scenes?.map(scene => {
+      const patch = scene.id === node.data.skillDirectorActiveSceneId ? active : refresh(scene.state);
+      if (!patch) return scene;
+      changed = true;
+      return { ...scene, state: { ...scene.state, ...patch } };
+    });
+    return changed ? { ...node, data: { ...node.data, ...active, ...(updated && { skillDirectorScenes: updated }) } } : node;
+  });
+}
+
 // Compare against this scene's last submitted inputs, never an intermediate wiring state.
 export function filmDirectorPlan(data, incoming = {}, sourceLabel) {
   const previous = (data.skillDirectorLockedInputManifest || []).filter(item => item?.tag);
   const references = directorReferenceItems(incoming, data, sourceLabel);
   const manifest = references.map(({ entry, tag, type, label, url, description }) => ({
     sourceId: entry.source.id, category: type, tag, label,
+    ...(type === "character" && directorCharacterSignatures(entry.source.data, url)),
     signature: filmDirectorEffectiveSignature({ tag, url, description })
   }));
   const before = previous.map(item => {
@@ -187,14 +292,14 @@ export function filmDirectorPlan(data, incoming = {}, sourceLabel) {
       })) used.add(item.tag.slice(1).toLowerCase());
     }
   }
-  const changes = filmDirectorSetupManifestChanges(before, manifest, used);
+  const changes = filmDirectorSetupManifestChanges(before, manifest, used, incoming.mutedInputs);
   const approach = normalizeFilmDirectorApproach(data.skillApproach);
   const boards = incoming.styleIn || [];
   const style = filmDirectorEffectiveSignature(boards.filter(mediaUrl).map(entry => ({
     url: mediaUrl(entry),
     images: (entry.source.data.transferImages || []).filter(Boolean).map(item => item.fullResolutionUrl || item.localUrl || item.url)
   })).sort((a, b) => a.url.localeCompare(b.url)));
-  const mode = filmDirectorReferenceVideoMode(data.skillDirectorReferenceVideoOptions);
+  const mode = incoming.referenceVideoIn?.length ? filmDirectorReferenceVideoMode(data.skillDirectorReferenceVideoOptions) : "";
   const video = mode ? filmDirectorEffectiveSignature([mode, mediaUrl(incoming.referenceVideoIn?.at(-1))]) : "";
   const music = filmDirectorSupportsMusic(approach) && mediaUrl(incoming.musicIn?.at(-1))
     ? filmDirectorEffectiveSignature(mediaUrl(incoming.musicIn.at(-1))) : "";
@@ -281,7 +386,19 @@ export function filmDirectorPlan(data, incoming = {}, sourceLabel) {
   // Do not turn a newer manual edit into an older one when committing an
   // external change or checkpointing the first step of a multi-step build.
   for (const key of edited) patch.skillDirectorStaleStages[key] = Boolean(stale[key]);
-  return { patch, references, used, steps, held, reviewEdits, conflicts, refreshBoardStyle, inputsChanged: styleDirty || shotsDirty };
+  if (changes.wardrobeTags.length && (data.shotList || data.shotListNotes)) {
+    patch.shotListNotes = directorWardrobeNotes(patch.shotListNotes ?? data.shotListNotes, changes.wardrobeTags);
+  } else if (data.shotListNotes && !before.some(item => item.wardrobe)) {
+    // Old plans may already contain an obsolete outfit. Migrate only named
+    // inventories on rebuild; don't add notes or invalidate an unchanged scene.
+    const cast = references.filter(({ type, tag, entry }) => type === "character" && used.has(tag.slice(1).toLowerCase()) &&
+      characterSheetChoices(entry.source.data).filter(choice => !choice.isBase).length > 1);
+    const notes = patch.shotListNotes ?? data.shotListNotes;
+    const migrated = directorWardrobeNotes(notes, cast.map(item => item.tag), { bind: false });
+    if (migrated !== notes) patch.shotListNotes = migrated;
+  }
+  return { patch, references, used, steps, held, reviewEdits, conflicts, refreshBoardStyle,
+    inputsChanged: styleDirty || shotsDirty || changes.wardrobeTags.length > 0 };
 }
 
 // A previous final prompt and unsubmitted revision notes must not recruit unrelated assets.

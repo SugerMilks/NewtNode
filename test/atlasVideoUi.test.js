@@ -202,6 +202,7 @@ test("Director restyles a full cast and set only in visual mode without changing
     assert.equal(request.prompt.includes("premium live-action realism"), !enabled);
     assert.equal(request.prompt.includes("redraw even photographic faces"), enabled);
     assert.equal(request.prompt.includes("The connected character sheet defines"), !enabled);
+    assert.match(request.prompt, /For @Jo, match the selected sheet's outfit exactly across cuts/);
     if (enabled) {
       assert.match(request.prompt, /^Visual Style: use @StyleGuide1/);
       assert.match(request.prompt, /Rebuild @Jo in the style of @StyleGuide1/);

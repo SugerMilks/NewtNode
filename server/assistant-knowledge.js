@@ -6,6 +6,7 @@ import { NewtSkillStore } from "./newt-skills.js";
 // Product facts and creative guidance are separate from Newt's tool permissions and private lessons.
 const bundled = new NewtSkillStore();
 const catalog = {
+  batch: "Select multiple source nodes and choose Batch on the selection bar. Connect one colored output per type to Image, Video or Audio Model and run that model manually. One generation per row, matching numbers pair together, a single item repeats. Reorder within a type by dragging.",
   myNewt: "separate, optional workflow agent with permissions and budget; not Chat Model",
   plainText: "editable text or named dialogue turn; yellow Prompt output",
   text: "Open Chat; Text/Image/Video in, yellow Prompt out. Describe visuals or Improve Prompt on the node. Context stores briefs",
@@ -41,7 +42,7 @@ const topics = [
   ["preview", /preview|compare|slider|wipe|side.by.side|layout board/i,
     "Preview > Compare uses two full-resolution results from connected sources, one batch or Layout. Choose the left and right images, swap them or drag the divider. It does not change the selected source or spend generation credits. Layout accepts dragged images."],
   ["explore", /explor|art direction|creative range|character design|mix models|more like this|push further|variations/i,
-    "Explore: Advanced > Creative Task > Character Design for distinct candidates. Vary silhouette, face, wardrobe and gesture around one role. A connected Character preserves identity; leave it off to cast freely. Creative Range (55 default) sets creative departure, not quality. Advanced also has Style Family and Grade; no Style port. Mix Models splits Directions (1-25) across models, not per model. Review prompts before rendering; Revise one favorite with More Like This, Push Further, Refine or Combine.",
+    "Explore: Brief sets shared constraints. Optional Direction tells the planner what to vary across one batch. For a montage attach Character, request different scenes and actions with that same person in Direction, set Batch Size and optionally enable Review prompts before rendering. Without Direction: Advanced > Creative Task > Realistic Character for photographic casting, or Character Design for silhouettes, wardrobe and gesture. Auto recognizes open portrait briefs. Vary faces, hair, complexions and builds within the brief. Leave Character and Image / Product disconnected to cast freely. Repeated facial descriptions can pause for review. Creative Range (55 default) sets creative departure, not quality. Advanced also has Style Family and Grade; no Style port. Mix Models splits Batch Size (1-25) across models, not per model. Revise one favorite with More Like This, Push Further, Refine or Combine.",
     "visual-exploration", "Separate invariants"],
   ["storyboard", /storyboard|shot list|shot plan|coverage|eyeline|180.degree|blocking|panel[s]?\b/i,
     "Storyboard: connect Prompt to Scene Text (Scene Description port). For authored shots use Shot List and enter the shots there. Otherwise write a coherent scene with beats and speakers. Supply Location, Props and Character separately. Turn off Storyboard Style for a custom Mood Board. Plan Shots first; Generate Missing only fills gaps. Revise Selected for corrections.",

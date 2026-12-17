@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useConfirmation } from "../components/ConfirmationDialog.jsx";
+import "../components/confirmationDialog.css";
 import { createRoot } from "react-dom/client";
 import { Check, Circle, Link, LogOut, Pause, Play, RefreshCw, Send, Square } from "lucide-react";
 import "./remote.css";
@@ -24,6 +26,7 @@ export function MyNewtRemotePage() {
   const [connectionError, setConnectionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
+  const [ask, confirmation] = useConfirmation(pending?.id);
   const pendingRef = useRef(null); pendingRef.current = pending;
   const refreshing = useRef(false);
   const [connected, setConnected] = useState(false);
@@ -87,6 +90,7 @@ export function MyNewtRemotePage() {
   const disabled = busy || !connected || !state?.online || state?.requiresConfirmation || !state?.connectionId || awaiting;
   const preview = job?.pending?.preview;
   return <main>
+    {confirmation}
     <header><img src="/newt-mark.png" alt="" /><h1>Newt <span>Remote</span></h1><button className="icon" title="Refresh task" aria-label="Refresh task" onClick={refresh}><RefreshCw size={19} /></button>{state && <button className="icon" title="Forget this device" aria-label="Forget this device" onClick={async () => { try { await request("logout", {}, state.csrf); setState(null); setPair(true); setPending(null); setDraft(""); } catch (err) { setError(err.message); } }}><LogOut size={19} /></button>}</header>
     {(error || connectionError) && <p className="error" role="alert">{error || connectionError}</p>}
     {pair ? <form className="pair" onSubmit={pairDevice}>
@@ -119,7 +123,7 @@ export function MyNewtRemotePage() {
         <button disabled={disabled} onClick={() => command("stop")}><Square size={17} />Stop</button>
       </div>}
       {awaiting && <p className="message" role="status">Waiting for home acknowledgement...</p>}
-      {pending && connected && error && !state.commands.some((item) => item.id === pending.id) && <button onClick={() => { if (window.confirm("Confirm you have checked the current task and activity. Clearing this notice does not cancel a command that may already have arrived.")) { setPending(null); setError(""); } }}>Clear pending notice</button>}
+      {pending && connected && error && !state.commands.some((item) => item.id === pending.id) && <button onClick={async () => { if (await ask({ title: "Clear pending notice?", kind: "warning", action: "Clear Notice", message: "Confirm you have checked the current task and activity. Clearing this notice does not cancel a command that may already have arrived." })) { setPending(null); setError(""); } }}>Clear pending notice</button>}
       <section className="direction"><label htmlFor="direction">{terminal ? "New direction" : "Additional direction"}</label><textarea id="direction" value={draft} maxLength={16000} rows={4} placeholder={terminal ? "What would you like to create?" : "Add a revision or answer..."} onChange={(event) => setDraft(event.target.value)} />
         {state.taskBudgets && <p className="estimate">Task limits: LLM {money(state.taskBudgets.llm)}, Image {money(state.taskBudgets.image)}, Video {money(state.taskBudgets.video)}, Audio {money(state.taskBudgets.audio)}</p>}
         <div className="actions"><button className="primary" disabled={disabled || !draft.trim()} onClick={() => command(terminal ? job ? "continue" : "start" : "note")}><Send size={18} />{terminal ? job ? "Continue task" : "Start task" : "Send direction"}</button>{terminal && job && <button disabled={disabled || !draft.trim()} onClick={() => command("start")}><Play size={18} />New task</button>}</div>

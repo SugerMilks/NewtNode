@@ -21,7 +21,7 @@ const fixture = await startVectorQaServer({ svg, png, assets, service: { ...serv
 const browser = await chromium.launch({ headless: true, channel: "chrome" });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message)); page.on("dialog", dialog => dialog.accept());
+  page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message));
   await page.route(/^https?:\/\/[^/]+\/api\//, route => { forbidden.push(route.request().url()); return route.abort(); });
   await page.goto(`${fixture.url}/test/browser/vector.html`);
   const button = name => page.getByRole("button", { name, exact: true });
@@ -70,7 +70,9 @@ try {
   await button("Save / Reopen").click(); await open();
   assert.equal(groupReviews, 1, "saved versions keep grouping review");
   assert.equal(await row(text.id).locator(".vle-layer-name").textContent(), "Brand lettering");
-  await button("Cancel").click(); await modal.waitFor({ state: "detached" });
+  await button("Cancel").click();
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard layer changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
+  await modal.waitFor({ state: "detached" });
 
   // A new result receives one automatic review, and Cancel never reapplies it.
   await page.locator(".vector-generate").click();
@@ -78,7 +80,9 @@ try {
   await open(); assert.equal(groupReviews, 2);
   await button("Undo layer edit").click(); await ready(); assert.equal(await page.locator(".vle-layer-row").count(), 5);
   await button("Redo layer edit").click(); await ready(); assert.equal(await page.locator(".vle-layer-row").count(), 3);
-  await button("Cancel").click(); await modal.waitFor({ state: "detached" });
+  await button("Cancel").click();
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard layer changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
+  await modal.waitFor({ state: "detached" });
   await button("Save / Reopen").click(); await open(); assert.equal(groupReviews, 2);
   assert.equal(await page.locator(".vle-layer-row").count(), 5);
   assert.equal((await pixel(0, 0))[3], 255);

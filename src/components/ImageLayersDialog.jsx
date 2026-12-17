@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { ComparisonDivider, useComparisonWipe } from "./ComparisonDivider.jsx";
 import { createPortal } from "react-dom";
 import { Eye, EyeOff, Lock, Unlock, Trash2, Undo2, Redo2, X, Save, ZoomIn, ZoomOut, GripVertical, ScanEye, Download, LoaderCircle, Move, Hand, Copy, Plus, AlignHorizontalJustifyCenter, AlignVerticalJustifyCenter, RotateCcw, ChevronUp, ChevronRight, ChevronDown, Pencil, Folder, FolderPlus, FolderMinus, FolderOutput, Layers, Stamp, ChartSpline } from "lucide-react";
@@ -77,6 +78,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   const [source, setSource] = React.useState(initialSource);
   const dialog = React.useRef(null), viewport = React.useRef(null), artboard = React.useRef(null), gesture = React.useRef(null), dragged = React.useRef(null);
   const journalKey = layerSeparationKey(source, workflowContext, nodeId);
+  const [ask, confirmation] = useConfirmation(journalKey);
   const recovered = React.useMemo(() => readLayerSeparation(journalKey, globalThis.localStorage), [journalKey]);
   const [separationTarget, setSeparationTarget] = React.useState(recovered?.target || null);
   const [separationBaseline, setSeparationBaseline] = React.useState(recovered?.baseline || null);
@@ -241,22 +243,29 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
     workspaceReady.current?.({ canImport, getDocument: () => workspaceActions.current.getDocument(), replaceDocument: next => workspaceActions.current.replaceDocument(next), appendSources: (...args) => workspaceActions.current.appendSources(...args) });
     return () => workspaceReady.current?.(null);
   }, [canImport]);
-  const close = () => { if (!blocked && (persistentDraft || !changed || window.confirm("Discard these unsaved layer edits? The original separation is preserved."))) onClose(); };
+  const close = async () => { if (!blocked && (persistentDraft || !changed || await ask({ title: "Discard layer edits?", message: "The original separation will be kept.", action: "Discard" }))) onClose(); };
   function begin(event, layer, resizing = "") {
     if (event.button !== 0 || blocked || comparing || tool === "hand" || spaceHeldRef.current || gesture.current || sliderGesture.current) return;
     event.stopPropagation(); event.preventDefault();
     dialog.current.focus({ preventScroll: true });
-    // Defer Shift-click deselection until release, so grabbing a selected layer can constrain its drag.
-    const toggleOnClick = !resizing && event.shiftKey && !event.ctrlKey && !event.metaKey && selected.includes(layer.id);
-    const ids = resizing || toggleOnClick || (selectedFolder && selected.includes(layer?.id) && !event.shiftKey && !event.ctrlKey && !event.metaKey) ? selected : select(event, layer.id, true);
-    if ((!resizing && !ids.includes(layer.id)) || (layer && locked(layer)) || !editableRasterLayers(current.current, ids, folders).length) {
-      if (toggleOnClick) select(event, layer.id, true);
+    // Image Editor drags belong to the existing selection. Only a click picks the artwork under the pointer.
+    const editorMove = creationTools && !resizing;
+    const toggle = event.shiftKey || event.metaKey || event.ctrlKey;
+    const keepFolder = selectedFolder && selected.includes(layer?.id) && !toggle;
+    const shiftDeselect = !resizing && event.shiftKey && !event.ctrlKey && !event.metaKey && selected.includes(layer.id);
+    const clickSelection = !keepFolder && (editorMove || shiftDeselect)
+      ? selectRasterLayers(current.current, selected, layer.id, { toggle, keep: true }) : null;
+    const ids = resizing || keepFolder || clickSelection ? selected : select(event, layer.id, true);
+    if (!editorMove && layer && (!ids.includes(layer.id) || locked(layer))) {
+      if (shiftDeselect) select(event, layer.id, true);
       return;
     }
+    const box = editorMove ? (editable.some(visible) ? bounds : null) : rasterSelectionBounds(current.current, ids, folders);
+    if (!box && !clickSelection) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const box = rasterSelectionBounds(current.current, ids, folders), rect = artboard.current.getBoundingClientRect();
-    const cx = rect.left + (box.x + box.width / 2) * scale, cy = rect.top + (box.y + box.height / 2) * scale;
-    gesture.current = { ids, resize: resizing, rotate: resizing === "rotate", bounds: box, cx, cy, lockAspect: lockScaleAspect, toggleOnClick: toggleOnClick ? layer.id : "", dragged: false, axis: "",
+    const rect = artboard.current.getBoundingClientRect();
+    const cx = box ? rect.left + (box.x + box.width / 2) * scale : 0, cy = box ? rect.top + (box.y + box.height / 2) * scale : 0;
+    gesture.current = { ids, resize: resizing, rotate: resizing === "rotate", bounds: box, cx, cy, lockAspect: lockScaleAspect, clickSelection, dragged: false, axis: "",
       startAngle: Math.atan2(event.clientY - cy, event.clientX - cx),
       startX: event.clientX, startY: event.clientY, clientX: event.clientX, clientY: event.clientY, before: current.current, scale, element: event.currentTarget, pointerId: event.pointerId };
     setSnapGuides(null);
@@ -267,6 +276,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
     g.clientX = event.clientX; g.clientY = event.clientY;
     if ((!g.resize || g.rotate) && !g.dragged && Math.hypot(event.clientX - g.startX, event.clientY - g.startY) < 3) return;
     g.dragged = true;
+    if (!g.bounds) return;
     const dx = (event.clientX - g.startX) / g.scale, dy = (event.clientY - g.startY) / g.scale;
     const constrained = constrainRasterDrag(dx, dy, event.shiftKey, g.axis); g.axis = constrained.axis;
     try {
@@ -286,7 +296,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
     setTransforming(false);
     setSnapGuides(null);
     if (cancel) { current.current = g.before; setLayers(g.before); }
-    else if (!g.dragged && g.toggleOnClick) { setSelected(selectRasterLayers(current.current, g.ids, g.toggleOnClick, { toggle: true })); setSelectedFolder(""); }
+    else if (!g.dragged && g.clickSelection) { setSelected(g.clickSelection); setSelectedFolder(""); }
     else commit(current.current, g.before);
   }
   const updateGesture = React.useRef(move); updateGesture.current = move;
@@ -447,9 +457,10 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
     commit(originalSeparation.layers.map(layer => ({ ...layer })), current.current, false, originalSeparation.folders || [], { ids: [originalSeparation.layers.at(-1)?.id], folderId: "" });
   };
   const discardEdit = () => { setEditTarget(null); setEditPreview(null); setMoveReady(false); setLocalError(""); dialog.current?.focus({ preventScroll: true }); };
-  const allowRasterize = layer => !layer?.text || window.confirm("This tool will turn the text into pixels when applied. Undo will restore editable text. Continue?");
-  function openPaint(mode) {
-    if (blocked || transforming || !active || !visible(active) || locked(active) || !allowRasterize(active)) return;
+  const allowRasterize = () => ask({ kind: "warning", title: "Rasterize text?", action: "Continue",
+    message: "Applying this tool turns the text into pixels. Undo restores editable text." });
+  async function openPaint(mode) {
+    if (blocked || transforming || !active || !visible(active) || locked(active) || (active?.text && !await allowRasterize())) return;
     endWipe(); setCompare(false); setTool("move"); setPropertiesOpen(false); setLocalError(""); setPaintTarget({ layer: { ...active }, mode });
   }
   function closeCreation() { setPaintTarget(null); setPaintReady(false); setTextTarget(null); setTextPreview(null); setLocalError(""); dialog.current?.focus({ preventScroll: true }); }
@@ -559,6 +570,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   const canRedo = !historyBlocked && (toolActive ? toolHistory?.canRedo : history.current.future.length);
   const content = <Container data-editor-history-root className={`image-layers-dialog ${embedded ? "ies-layer-workspace" : ""}`} ref={dialog} tabIndex={-1} aria-label="Edit Layers" onCancel={event => { event.preventDefault(); if (canvasTool) canvasController.current?.cancel(); else if (wipeGesture.current) endWipe(true); else if (gesture.current) end(true); else if (!imageViewport.cancelPan()) close(); }}
     onKeyDownCapture={event => {
+      if (event.target.closest(".newt-confirmation")) return;
       if ((event.code !== "Space" && event.key !== " ") || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input,textarea,select,summary,.raster-layer-edit button,.raster-paint-panel button,.raster-text-panel button,.raster-canvas-panel button,.layers-transform-panel button,.layers-curves-panel button,[contenteditable="true"],[role="textbox"],.layers-adjustments-toggle')) return;
       event.preventDefault(); event.stopPropagation();
       if (!gesture.current && !wipeGesture.current && !sliderGesture.current && !paintingRef.current) { spaceHeldRef.current = true; setSpaceHeld(true); }
@@ -596,8 +608,9 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
       else if (["Delete", "Backspace"].includes(event.key)) { event.preventDefault(); if (!saving) remove(); }
       else if (event.key.startsWith("Arrow") && editable.length && !saving && !comparing) { event.preventDefault(); const n = event.shiftKey ? 10 : 1; translate(event.key === "ArrowRight" ? n : event.key === "ArrowLeft" ? -n : 0, event.key === "ArrowDown" ? n : event.key === "ArrowUp" ? -n : 0); }
     }}>
+    {confirmation}
     <header>{!embedded && <strong>Edit Layers</strong>}<div className="layers-actions">
-      <button type="button" title="Edit one visible, unlocked layer with AI while preserving its transparency" disabled={blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active)} onClick={() => { if (!allowRasterize(active)) return; endWipe(); setCompare(false); setTool("move"); setPropertiesOpen(false); setLocalError(""); setEditMode("edit"); setEditTarget({ ...active }); }}><Pencil size={17} />AI Edit Layer</button>
+      <button type="button" title="Edit one visible, unlocked layer with AI while preserving its transparency" disabled={blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active)} onClick={async () => { if (active.text && !await allowRasterize()) return; endWipe(); setCompare(false); setTool("move"); setPropertiesOpen(false); setLocalError(""); setEditMode("edit"); setEditTarget({ ...active }); }}><Pencil size={17} />AI Edit Layer</button>
       <button type="button" className="layers-separate-action" title={separationBlockedReason || "Separate into a new folder; keep the original hidden and locked underneath"} disabled={blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active) || Boolean(separationBlockedReason)} onClick={() => { endWipe(); setCompare(false); setPropertiesOpen(false); setLocalError(""); setSeparationBaseline(stackDocument); setSeparationTarget({ ...active }); }}><Layers size={17} />Separate Layer</button>
       <Icon title="Move tool (V); hold Shift to constrain horizontal or vertical movement" aria-label="Move tool (V)" aria-pressed={!handActive && !canvasTool && !stampTarget && !maskTarget && !creationActive && !objectMoveActive} disabled={creationActive || Boolean(canvasTool || stampTarget || maskTarget || objectMoveActive)} onClick={() => setTool("move")}><Move size={18} /></Icon>
       <Icon title="Hand tool (H); hold Space to pan temporarily" aria-label="Hand tool (H)" aria-pressed={handActive} onClick={() => setTool("hand")}><Hand size={18} /></Icon>
@@ -611,15 +624,15 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
         if (canvasTool === mode) { setTool("move"); return; }
         endWipe(); setCompare(false); setTool("move"); setPropertiesOpen(false); setLocalError(""); setCanvasTool(mode);
       }}><ToolIcon size={18} /></Icon>)}
-      <Icon title="Clone Stamp; Option/Alt-click to sample" aria-label="Clone Stamp" aria-pressed={Boolean(stampTarget) && !handActive} disabled={stampTarget ? false : blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active)} onClick={() => { if (!stampTarget && !allowRasterize(active)) return; endWipe(); setCompare(false); setTool("move"); setPropertiesOpen(false); setLocalError(""); if (!stampTarget) setStampTarget({ ...active }); }}><Stamp size={18} /></Icon>
+      <Icon title="Clone Stamp; Option/Alt-click to sample" aria-label="Clone Stamp" aria-pressed={Boolean(stampTarget) && !handActive} disabled={stampTarget ? false : blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active)} onClick={async () => { if (!stampTarget && active.text && !await allowRasterize()) return; endWipe(); setCompare(false); setTool("move"); setPropertiesOpen(false); setLocalError(""); if (!stampTarget) setStampTarget({ ...active }); }}><Stamp size={18} /></Icon>
       {creationTools && <>
         {[["bucket", "Paint Bucket", PaintBucket], ["gradient", "Gradient", Square]].map(([mode, title, IconImage]) => <Icon key={mode} title={title} aria-pressed={paintTarget?.mode === mode && !handActive} disabled={paintTarget?.mode === mode ? false : blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active)} onClick={() => { if (paintTarget?.mode === mode) setTool("move"); else openPaint(mode); }}><IconImage size={18} className={mode === "gradient" ? "layers-gradient-icon" : undefined} /></Icon>)}
         <Icon title={active?.text && active.maskUrl ? "Remove this text layer's mask before changing its text" : "Text: add a text layer or edit the selected text"} aria-label="Text" aria-pressed={Boolean(textTarget)} disabled={blocked || transforming || (active?.text && !multiple && !selectedFolder ? Boolean(active.maskUrl) || locked(active) || !visible(active) : layers.length >= 24)} onClick={() => openText(!multiple && !selectedFolder && active?.text ? active : null)}><Type size={18} /></Icon>
       </>}
       <Icon title="Layer Mask" aria-pressed={Boolean(maskTarget) && !handActive} disabled={maskTarget ? false : blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active)} onClick={() => { if (maskTarget) setTool("move"); else openMask(active); }}><span className="layers-mask-icon" aria-hidden="true" /></Icon>
-      <Icon title="Move Object: relocate a detected object with AI" aria-label="Move Object" aria-pressed={objectMoveActive && !handActive} disabled={objectMoveActive ? false : blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active)} onClick={() => {
+      <Icon title="Move Object: relocate a detected object with AI" aria-label="Move Object" aria-pressed={objectMoveActive && !handActive} disabled={objectMoveActive ? false : blocked || transforming || Boolean(selectedFolder) || multiple || !active || !visible(active) || locked(active)} onClick={async () => {
         if (objectMoveActive) { setTool("move"); return; }
-        if (!allowRasterize(active)) return;
+        if (active.text && !await allowRasterize()) return;
         endWipe(); setCompare(false); setTool("move"); setPropertiesOpen(false); setLocalError(""); setEditMode("move-object"); setEditTarget({ ...active });
       }}><MoveRight size={18} /></Icon>
       {showHistoryAndZoomButtons && <>

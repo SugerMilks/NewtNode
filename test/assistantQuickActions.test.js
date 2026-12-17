@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assistantQuickActions, prepareAssistantQuickAction, assistantQuickActionCompletionPatch } from "../src/assistantQuickActions.js";
+import { assistantQuickActions, prepareAssistantQuickAction, assistantQuickActionCompletionPatch, revisionNoteLimit } from "../src/assistantQuickActions.js";
 import { normalizeAssistantRequest } from "../src/assistantConversation.js";
 import { assistantTextInputs } from "../src/assistantGraph.js";
 
@@ -125,6 +125,38 @@ test("Improve Prompt prioritizes Prompt output without changing connected text o
     assert.equal(patch.assistantMessage, undefined);
     assert.equal(patch.text, undefined);
     assert.deepEqual({ original, incoming }, before);
+  }
+});
+
+test("Revisions require a published prompt and a bounded note, independent of other drafts", () => {
+  const prepare = data => prepareAssistantQuickAction(node(data), "assistant-revise-prompt", connectedText());
+  assert.throws(() => prepare({ resultText: " ", assistantRevisionNote: "Fog", assistantProposal: "Pending" }), /Add a prompt/);
+  assert.throws(() => prepare({ assistantRevisionNote: "  " }), /Add a revision note/);
+  assert.throws(() => prepare({ assistantRevisionNote: "x".repeat(revisionNoteLimit + 1) }), /Shorten/);
+  const prepared = prepare({ assistantRevisionNote: "x".repeat(revisionNoteLimit) });
+  const request = normalizeAssistantRequest({ quickAction: prepared.action, message: prepared.node.data.assistantMessage,
+    abilities: { generate: true, autoRevise: true, imageSets: true } });
+  assert.equal(request.abilities.generate || request.abilities.autoRevise || request.abilities.imageSets, false);
+  assert.equal(prepared.incoming.textIn, undefined);
+});
+
+test("Revisions update only the submitted prompt and clear only its matching note", () => {
+  const original = node({ assistantRevisionNote: "  Keep @Ada. Add fog.  ", assistantUseReferences: false });
+  const prepared = prepareAssistantQuickAction(original, "assistant-revise-prompt", { imageIn: [{}], ...connectedText() });
+  assert.deepEqual(prepared.incoming, {});
+  assert.equal(prepared.node.data.resultText, original.data.resultText);
+  assert.match(prepared.node.data.assistantMessage, /Keep @Ada\. Add fog\.$/);
+  const finish = (changes, reply = result) => assistantQuickActionCompletionPatch(prepared, node({ ...original.data, ...changes }), reply);
+  const patch = finish({});
+  assert.equal(patch.assistantConversation.at(-2).content, "Revise prompt: Keep @Ada. Add fog.");
+  assert.equal(patch.resultText, result.prompt);
+  assert.equal(patch.assistantRevisionNote, "");
+  assert.equal(patch.assistantMessage, undefined);
+  assert.equal(finish({ assistantRevisionNote: "Next note" }).assistantRevisionNote, undefined);
+  for (const stale of [finish({ resultText: "Manual edit" }), finish({ assistantProposal: "Newer proposal" }),
+    finish({}, { ...result, prompt: "" })]) {
+    assert.equal(stale.resultText, undefined);
+    assert.equal(stale.assistantRevisionNote, undefined);
   }
 });
 

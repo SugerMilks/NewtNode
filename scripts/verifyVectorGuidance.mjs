@@ -16,7 +16,7 @@ const errors = [], apiCalls = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 1100 } });
   page.on("pageerror", error => errors.push(error.message));
-  page.on("dialog", dialog => dialog.accept());
+
   await page.route(/^https?:\/\/[^/]+\/api\//, route => { apiCalls.push(route.request().url()); return route.abort(); });
   await page.goto(`${server.url}/test/browser/vector.html`);
   const state = () => page.getByLabel("Vector state").textContent().then(JSON.parse);
@@ -88,7 +88,8 @@ try {
   await open("Save / Reopen"); await open("Draw Layout"); assert.ok(await ink() > pixels);
   await open("Clear drawing"); assert.equal(await ink(), 0);
   await canvas().focus(); await page.keyboard.press("Control+z"); assert.ok(await ink() > 0);
-  await open("Cancel"); assert.equal((await state()).layoutReference.marks.length, 2);
+  await open("Cancel");
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard reference changes?" }).getByRole("button", { name: "Discard", exact: true }).click(); assert.equal((await state()).layoutReference.marks.length, 2);
   await page.getByRole("checkbox", { name: "Connect source", exact: true }).check();
   await open("Draw Layout"); await page.getByLabel("Layout background").selectOption("/uploads/vector-qa/source.png");
   await open("Zoom in"); await open("Fit layout");
@@ -109,11 +110,13 @@ try {
   await open("Font Reference");
   await page.getByLabel("Font reference file").setInputFiles({ name: "broken.ttf", mimeType: "font/ttf", buffer: Buffer.from("not a font") });
   await page.getByRole("alert").filter({ hasText: "not a supported font" }).waitFor(); await open("Cancel");
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard reference changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
   await page.getByRole("checkbox", { name: "Fail reference save", exact: true }).check();
   const priorFont = (await state()).fontReference.url;
   await open("Font Reference"); await page.getByLabel("Sample typeface").selectOption("Arial"); await open("Apply Reference");
   await page.getByRole("alert").filter({ hasText: "Mock reference save failed" }).waitFor();
   assert.equal((await state()).fontReference.url, priorFont); await open("Cancel");
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard reference changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
   await page.getByRole("checkbox", { name: "Fail reference save", exact: true }).uncheck();
 
   await page.getByRole("checkbox", { name: "Connect Mood Board", exact: true }).check();
@@ -141,6 +144,7 @@ try {
   await page.getByRole("dialog").screenshot({ path: path.join(directory, "layout-narrow.png") });
   assert.equal(await page.getByRole("dialog").evaluate(el => el.scrollWidth > el.clientWidth + 2), false);
   await open("Cancel");
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard reference changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
 
   await page.getByLabel("Vector task").selectOption("vectorize");
   assert.equal(await page.getByRole("button", { name: "Draw Layout", exact: true }).count(), 0);

@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { createPortal } from "react-dom";
 import { Brush, Check, Circle, Contrast, Eye, EyeOff, Lasso, LoaderCircle, PenTool, RotateCcw, Scan, ScanSearch, Square, Trash2, X, Layers2, RefreshCw } from "lucide-react";
 import { RasterMaskPixels } from "../rasterLayerMask.js";
@@ -24,7 +25,8 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
   const pen = React.useRef(new RasterMaskPen()), penHover = React.useRef(null);
   const drag = React.useRef(null), live = React.useRef(false), submitting = React.useRef(false), events = React.useRef(null), frame = React.useRef(null);
   const state = engine.current?.state;
-  const objects = useObjectSelection({ layer, nodeId, workflowContext, enabled: tool === "object" });
+  const [ask, confirmation] = useConfirmation(layer.id);
+  const objects = useObjectSelection({ ask, layer, nodeId, workflowContext, enabled: tool === "object" });
   const [hovered, setHovered] = React.useState(0);
   const selected = objects.map && state?.objectMapUrl === objects.map.url ? state.objectIds || [] : [];
   function render() {
@@ -204,7 +206,7 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
   }
   useEditorToolHistory(undo, pen.current.active ? pen.current.past.length || painting : engine.current?.past.length || painting,
     pen.current.active ? pen.current.future.length : engine.current?.future.length, !ready || busy);
-  function discard() { if (submitting.current) return; finish(true); if (!engine.current?.state.changed || window.confirm("Discard these mask changes? The original layer will be kept.")) onDiscard(); }
+  async function discard() { if (submitting.current) return; finish(true); if (!engine.current?.state.changed || await ask({ title: "Discard mask changes?", message: "Your original layer will be kept.", action: "Discard" })) onDiscard(); }
   events.current = { render, finish, discard, schedule, closePen, undo };
   React.useEffect(() => {
     const host = root.current.closest(".image-layers-dialog");
@@ -255,6 +257,7 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
   }
   const disabled = !ready || busy || painting;
   return <div className="raster-layer-edit raster-mask-panel" ref={root} aria-label="Layer Mask" aria-busy={busy}>
+    {confirmation}
     <div className="raster-edit-heading"><strong>Layer Mask</strong><Icon label="Close mask tools" disabled={busy} onClick={discard}><X size={17} /></Icon></div>
     <span className="raster-edit-name">{layer.name}</span>
     <fieldset disabled={disabled}>

@@ -20,7 +20,7 @@ const fixture = await startVectorQaServer({ svg, png, assets, service });
 const browser = await chromium.launch({ headless: true, channel: "chrome" });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message)); page.on("dialog", dialog => dialog.accept());
+  page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message));
   await page.route(/^https?:\/\/[^/]+\/api\//, route => { forbidden.push(route.request().url()); return route.abort(); });
   await page.goto(`${fixture.url}/test/browser/vector.html`);
   const button = name => page.getByRole("button", { name, exact: true });
@@ -137,7 +137,9 @@ try {
   await modal.getByRole("button", { name: "Save Version", exact: true }).click(); await modal.waitFor({ state: "detached" });
   assert.equal((await state()).resultItems.length, 2); assert.equal(history.length, 1);
   await button("Save / Reopen").click(); await button("Edit Artwork").click(); await ready(); assert.equal(await pixels(), original);
-  await button("Cancel").click(); await modal.waitFor({ state: "detached" });
+  await button("Cancel").click();
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard layer changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
+  await modal.waitFor({ state: "detached" });
 
   await button("Switch project").click(); await page.locator(".vector-generate").click();
   await page.waitForFunction(() => JSON.parse(document.querySelector('[aria-label="Vector state"]').textContent).resultItems?.length === 1);
@@ -147,7 +149,9 @@ try {
   await choose("shape-0"); await choose("shape-2", ["Meta"]);
   const paged = await group(); assert.deepEqual(paged.keys, ["shape-0", "shape-2"]);
   assert.equal(await row(paged.id).isVisible(), true, "a new group on a later page remains visible for rename");
-  await button("Cancel").click(); await modal.waitFor({ state: "detached" });
+  await button("Cancel").click();
+  if (await page.getByRole("alertdialog").isVisible()) await page.getByRole("alertdialog", { name: "Discard layer changes?" }).getByRole("button", { name: "Discard", exact: true }).click();
+  await modal.waitFor({ state: "detached" });
   const calls = JSON.parse(await page.getByLabel("Provider calls").textContent()); assert.equal(calls.generate, 2); assert.equal(calls.naming || 0, 0);
   assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
   console.log(JSON.stringify({ ok: true, directory, paidCalls: 0, checks: ["Shift-drag additive selection", "Shift-drag over selected artwork", "reverse/zoomed marquee", "Escape/blur/pointer cancellation", "isolated group selection", "hidden/locked exclusion", "separated row selection", "quick Shift canvas picks", "queued click then drag", "blank-click preservation", "stale pick cancellation", "cross-folder Shift selection", "ancestor normalization", "sibling Shift range", "protected appearance", "locks", "marquee grouping", "undo/redo", "save/reopen", "desktop/mobile", "paginated grouping/rename"] }, null, 2));

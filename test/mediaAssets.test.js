@@ -7,12 +7,22 @@ import {
   fullResolutionImageUrl,
   fullResolutionPreviewSourceAttribute,
   fullResolutionOutputItem,
+  imageDownload,
   isLocalDraggableMediaUrl,
   isLocalThumbnailUrl,
   prepareFullResolutionImageForNativeSave,
   previewImageUrl,
   restoreFullResolutionImagePreview
 } from "../src/mediaAssets.js";
+
+test("thumbnail downloads preserve original paths and suggest safe names with the source format", () => {
+  const url = "/workflow-assets/project-1/outputs/Full%20frame.png?v=4";
+  assert.deepEqual(imageDownload({ url: "/uploads/thumbnails/thumb.webp", fullResolutionUrl: url }), { url, fileName: "Full frame.png" });
+  assert.deepEqual(imageDownload({ url, fileName: "Scene: 2/3.jpg" }), { url, fileName: "Scene_ 2_3.png" });
+  assert.equal(imageDownload({ url: "/api/looks/shared/image?id=2&file=abc.webp", fileName: "Reference" }).fileName, "Reference.webp");
+  assert.equal(imageDownload({ url: "/outputs/thumbnails/display.jpg" }), null);
+  assert.equal(imageDownload({ url: "/api/media-thumbnail?url=abc" }), null);
+});
 
 test("thumbnail assets are display-only and cannot become draggable working media", () => {
   const localThumbnail = "/outputs/Test/thumbnails/image-preview.jpg";

@@ -7,7 +7,7 @@ import { isLocalDraggableMediaUrl, outputItemFromDataTransfer } from "../mediaAs
 import { NodeRow, OutputPortRow, PortHandle } from "./NodePorts.jsx";
 import { ResultPane } from "./MediaViews.jsx";
 
-export function AudioModelNodeBody({ node, config, prompt, promptConnected, speechInputs = [], sourceAudio, audioConnected, onUpdate, onRun, onUpload, onPreviewOpen, showApiCosts = false, ...ports }) {
+export function AudioModelNodeBody({ node, config, batch, prompt, promptConnected, speechInputs = [], sourceAudio, audioConnected, onUpdate, onRun, onUpload, onPreviewOpen, showApiCosts = false, ...ports }) {
   const d = normalizeAudioModelData(node.data);
   const [catalog, setCatalog] = React.useState(null);
   const [voiceError, setVoiceError] = React.useState("");
@@ -78,9 +78,11 @@ export function AudioModelNodeBody({ node, config, prompt, promptConnected, spee
       onSelectResult={(index, item) => patch({ selectedResultIndex: index, resultUrl: item.url })} onPreviewOpen={onPreviewOpen} />
     <OutputPortRow node={node} port={config.output[0]} label="Audio output" {...ports} />
     {!open && <div className="model-input-port-stack" aria-label="Audio model inputs">{inputPorts.map((port) => <PortHandle key={port.id} node={node} port={port} side="input" {...ports} />)}</div>}
-    <button className="run-node-button" onClick={() => onRun(node)} disabled={busy || Boolean(voiceUnavailable) || Boolean(speakerError) || ((speakerMode || d.audioMode === "dialogue") ? !catalog || loading : voiceMode && !d.voiceId)} title={speakerError || quote.pricingBasis}>
-      {busy ? d.status === "uploading" ? "Uploading..." : `Running ${d.batchCount} gen${d.batchCount === "1" ? "" : "s"}...` : showApiCosts ? audioRunLabel(quote) : "Run Audio"}
+    <button className="run-node-button" onClick={() => onRun(node)} disabled={busy || Boolean(batch?.issue) || Boolean(voiceUnavailable) || Boolean(speakerError) || ((speakerMode || d.audioMode === "dialogue") ? !catalog || loading : voiceMode && !d.voiceId)} title={batch ? "Run one generation per row" : speakerError || quote.pricingBasis}>
+      {busy ? d.status === "uploading" ? "Uploading..." : `Running ${node.data.batchProgress || d.batchCount + (d.batchCount === "1" ? " gen" : " gens")}...`
+        : batch?.count ? "Run Audio (" + batch.count + ")" + (showApiCosts ? " (Variable cost)" : "") : showApiCosts ? audioRunLabel(quote) : "Run Audio"}
     </button>
+    {batch?.issue && <small className="audio-model-message" role="alert">{batch.issue}</small>}
     {speakerError && <small className="audio-model-message" role="alert">{speakerError}</small>}
     {voiceError && voiceMode && <small className="audio-model-message" role="alert">{voiceError}</small>}
     <details className="model-settings-drawer" open={open} onToggle={(event) => { if (event.currentTarget.open !== open) patch({ settingsOpen: event.currentTarget.open }); }}>
@@ -156,7 +158,7 @@ export function AudioModelNodeBody({ node, config, prompt, promptConnected, spee
         {!d.autoDuration && <NodeRow label="Seconds"><input aria-label="Audio duration in seconds" type="number" min={d.audioMode === "sfx" ? 0.5 : 3} max={d.audioMode === "sfx" ? 30 : 600} step={d.audioMode === "sfx" ? 0.5 : 1} value={d.audioMode === "sfx" ? d.durationSeconds : d.musicDurationSeconds} disabled={busy} onChange={(event) => patch({ [d.audioMode === "sfx" ? "durationSeconds" : "musicDurationSeconds"]: event.target.value })} /></NodeRow>}
         {d.audioMode === "sfx" ? toggle("Loop", "loop") : toggle("Instrumental", "forceInstrumental")}
       </> : null}
-      <NodeRow label="Generations"><select aria-label="Audio generations" disabled={busy} value={d.batchCount} onChange={(event) => patch({ batchCount: event.target.value })}>{[1, 2, 3, 4].map((count) => <option key={count}>{count}</option>)}</select></NodeRow>
+      {!batch && <NodeRow label="Generations"><select aria-label="Audio generations" disabled={busy} value={d.batchCount} onChange={(event) => patch({ batchCount: event.target.value })}>{[1, 2, 3, 4].map((count) => <option key={count}>{count}</option>)}</select></NodeRow>}
       <details className="audio-advanced"><summary>Advanced</summary>
         <NodeRow label="Format"><select aria-label="Audio output format" disabled={busy} value={d.outputFormat} onChange={(event) => patch({ outputFormat: event.target.value })}>{audioOutputFormats.map((format) => <option key={format.value} value={format.value}>{format.label}</option>)}</select></NodeRow>
         {voiceMode && <>

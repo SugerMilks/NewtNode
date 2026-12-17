@@ -19,6 +19,7 @@
 }
 .node-actions-menu a:hover { color: white; }
 .node-actions-menu button:focus-visible { outline: 1px solid #ddc631; }
+.node-actions-menu [role="alert"] { padding: 6px 8px; color: #ffa38a; overflow-wrap: anywhere; }
 .node-output-pin { color: #ddc631; flex: none; display: inline-flex; }
 .node-action-dialog.assistant-dialog[open] {
   width: min(680px, calc(100vw - 24px));

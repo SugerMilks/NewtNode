@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { alternativeGraph, canPinResult, connectionPath, nodeMediaResult, nodeQuestionContext, publishedSource } from "../src/nodeActions.js";
-import { imageRecipe, recreateRecipe, resultRecipe, videoRecipe } from "../src/generationRecipes.js";
+import { historyImageRecipe, imageRecipe, projectRecipeItem, recreateRecipe, resultRecipe, videoRecipe } from "../src/generationRecipes.js";
+import { characterOutputReference } from "../src/characterSheetLibrary.js";
+import { activeFilmStillGrade } from "../src/filmStillGrade.js";
 
 const node = (id, type, data = {}) => ({ id, type, data, canvasId: "c" });
 const link = (id, source, target, port = "imagePromptIn") => ({
@@ -99,6 +101,87 @@ test("image recipes freeze style, grade and camera, without duplicating the grad
   assert.equal(nodes.find(n => n.type === "camera").data.lensPreset, "35mm");
   assert.deepEqual(edges.map(edge => edge.to.port), ["cameraIn", "styleIn", "imagePromptIn"]);
   assert.ok(nodes.every(n => n.data.status === "ready" && n.canvasId === "c"));
+});
+
+test("image setup round trips from local History with editable prompt sources, look, active wardrobe and board", () => {
+  const still = "/uploads/still.png";
+  const colors = Array.from({ length: 10 }, (_, index) => "#00000" + index);
+  const grade = { version: 1, colors, imageUrl: still };
+  const brief = node("t", "plainText", { title: "Action", text: "@Ada jumps." });
+  const chat = node("chat", "text", { title: "Lighting", resultText: "At sunset.", assistantConversation: [{ content: "private" }] });
+  const actor = node("a", "character", { title: "Lead", characterName: "Ada", characterTraits: ["Bold"],
+    characterWardrobes: [{ id: "coat", localUrl: "/uploads/outfit.png" }], activeCharacterSheetId: "generated:coat",
+    characterSheetVariants: [{ wardrobeId: "other", generated: { url: "/outputs/unused.png" } },
+      { wardrobeId: "coat", generated: image }], characterVoices: [{ localUrl: "/uploads/private.wav" }] });
+  const board = node("b", "transfer", { title: "Texture", resultUrl: next.url, hiddenPrompt: "Lighting only.",
+    transferImages: [{ id: "source", localUrl: "/uploads/texture.jpg" }] });
+  const style = node("s", "style", { gradePreset: "Custom", stylePreset: "Painterly 3D",
+    customPalettePreviewUrl: still, filmStillGrade: grade });
+  const incoming = { promptIn: [{ source: brief }, { source: chat }], styleIn: [{ source: style }],
+    imagePromptIn: [{ source: node("location", "image", { title: "Park", resultUrl: image.url }) }],
+    characterIn: [{ source: actor }], transferIn: [{ source: board }] };
+  const prompt = "@Ada jumps.\nAt sunset.";
+  const items = [image, { ...image, referenceSourceId: "a" }, { ...next, referenceSourceId: "b" }, { url: still }];
+  const captured = imageRecipe({ node: node("m", "imageModel", { title: "Wide", model: "Nano Banana 3" }),
+    prompt: "Compiled hidden instructions", imagePromptItems: items, recipeContext: { incoming, originalPrompt: prompt } });
+  board.data.transferImages[0].localUrl = "/uploads/new.jpg";
+  actor.data.characterTraits[0] = "Shy";
+  const body = { generationRecipe: captured, prompt: captured.submitted, model: captured.settings.model, imagePromptUrls: items.map(i => i.url) };
+  assert.equal(historyImageRecipe({ ...body, prompt: "different" }), undefined);
+  assert.equal(historyImageRecipe({ ...body, imagePromptUrls: [] }), undefined);
+  const frozen = JSON.parse(JSON.stringify(historyImageRecipe(body)));
+  assert.doesNotMatch(JSON.stringify(frozen), /unused|private|Compiled hidden/);
+  const recipe = resultRecipe({ type: "image" }, { generationRecipe: frozen, prompt: captured.submitted });
+  const restored = recreateRecipe(recipe, setup);
+  const byType = type => restored.nodes.find(n => n.type === type).data;
+  assert.equal(byType("imageModel").title, "Wide");
+  assert.equal(byType("imageModel").prompt, "");
+  assert.equal(byType("plainText").text, "@Ada jumps.");
+  assert.equal(byType("text").resultText, "At sunset.");
+  assert.equal(byType("image").title, "Park");
+  assert.equal(byType("character").activeCharacterSheetId, "generated:coat");
+  assert.equal(characterOutputReference(byType("character")).url, image.url);
+  assert.deepEqual(byType("character").characterTraits, ["Bold"]);
+  assert.equal(byType("transfer").transferImages[0].localUrl, "/uploads/texture.jpg");
+  assert.deepEqual(activeFilmStillGrade(byType("style")), grade);
+  assert.deepEqual(restored.edges.map(e => e.to.port), ["promptIn", "promptIn", "styleIn", "imagePromptIn", "characterIn", "transferIn"]);
+  assert.ok(restored.edges.every(e => e.to.nodeId === restored.nodes[0].id));
+  assert.ok(recreateRecipe(recipe, setup).nodes.every(n => !restored.nodes.some(other => other.id === n.id)));
+});
+
+test("shared image files keep distinct roles and @reference names", () => {
+  const actor = node("a", "character", { title: "Lead", resultUrl: image.url });
+  const saved = imageRecipe({ node: node("m", "imageModel", { model: "Nano Banana 3" }), prompt: "Compiled",
+    imagePromptItems: [{ ...image, sourceTitle: "Original" }, { ...image, referenceSourceId: "a" }],
+    recipeContext: { incoming: { characterIn: [{ source: actor }] }, originalPrompt: "Use @Original." } });
+  const { nodes, edges } = recreateRecipe(resultRecipe({ ...image, generationRecipe: saved }), setup);
+  assert.deepEqual(nodes.slice(1).map(n => n.data.title), ["Original", "Lead"]);
+  assert.deepEqual(edges.map(e => e.to.port), ["imagePromptIn", "characterIn"]);
+});
+
+test("Chat image sets restore the chosen job, not the conversation or a sibling prompt", () => {
+  const source = node("chat", "text", { title: "Chat Model", resultText: "Other output" });
+  const saved = imageRecipe({ node: node("m", "imageModel", { model: "Nano Banana 3" }), prompt: "Hidden set instructions",
+    imagePromptItems: [], recipeContext: { incoming: { promptIn: [{ source }] }, originalPrompt: "Close shot",
+      job: { nodeId: source.id, prompt: "Close shot" } } });
+  const { nodes } = recreateRecipe(resultRecipe({ ...image, generationRecipe: saved }), setup);
+  assert.equal(nodes[1].type, "text");
+  assert.equal(nodes[1].data.resultText, "Close shot");
+  assert.doesNotMatch(JSON.stringify(nodes), /Hidden set|Other output/);
+});
+
+test("a legacy thumbnail restores matching text wires only for the exact original result", () => {
+  const source = node("t", "plainText", { text: "Original" });
+  const old = { ...image, generationRecipe: { version: 1, type: "imageModel", compiled: false,
+    prompt: "Original", settings: { model: "Nano Banana 3" }, inputs: [] } };
+  const model = node("m", "imageModel", { resultItems: [old, next], resultUrl: next.url });
+  const resolve = item => projectRecipeItem(item, [model], { m: { promptIn: [{ source }] } });
+  assert.equal(resolve(image).generationRecipe.inputs[0].text, "Original");
+  assert.equal(resolve(next).generationRecipe, undefined);
+  source.data.text = "Changed since generation";
+  assert.deepEqual(resolve(image).generationRecipe.inputs, []);
+  old.generationRecipe.compiled = true;
+  assert.equal(resolve(image).generationRecipe.compiled, true);
 });
 
 test("compiled video recipes restore frame and audio inputs, not the live Director or paid job", () => {

@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./components/ConfirmationDialog.jsx";
 import { Search, FolderOpen, RefreshCw, Star, X, Loader2, Plus, FolderPlus, Trash2, Share2, ArrowUpRight, ChevronDown, Check } from "lucide-react";
 import { looksApi, outputApi } from "./api/newtApi.js";
 import { lookSnapshot } from "./looks.js";
@@ -44,14 +45,16 @@ function LookDetail({ look, starred, onStar, onClose, onUse, onRemoved }) {
     catch (e) { setError(e.message); }
     finally { working.current = false; setBusy(""); }
   }
+  const [ask, confirmation] = useConfirmation(look.id);
   async function remove() {
-    if (working.current || !window.confirm(`Delete "${look.name}" from ${look.shared ? "Shared User Looks for everyone" : "My Looks"}? Existing canvas nodes and image files will be kept.`)) return;
+    if (working.current || !await ask({ kind: "delete", title: look.shared ? "Delete shared look?" : "Delete look?", message: `Delete "${look.name}" from ${look.shared ? "Shared User Looks for everyone" : "My Looks"}? Existing canvas nodes and image files will be kept.`, action: "Delete Look" })) return;
     working.current = true; setBusy("remove"); setError("");
     try { await (look.shared ? looksApi.removeShared(look.id, look.sharedDirectory) : looksApi.remove(look.id)); onRemoved(look.id); onClose(); }
     catch (e) { setError(e.message); }
     finally { working.current = false; setBusy(""); }
   }
   return <dialog ref={dialog} className="look-detail" aria-labelledby="look-detail-title" onCancel={event => { if (busy) event.preventDefault(); else onClose(); }}>
+    {confirmation}
     <header><div><h2 id="look-detail-title">{look.name}</h2><span>{look.category}</span></div><button className="look-icon" title={starred ? "Remove favorite" : "Favorite look"} aria-pressed={starred} onClick={onStar}><Star size={19} fill={starred ? "currentColor" : "none"} /></button><button className="look-icon" title="Close look" disabled={Boolean(busy)} onClick={onClose}><X size={20} /></button></header>
     <div className="look-detail-body">
       <div className="look-detail-images">
@@ -171,9 +174,10 @@ export default function LooksWorkspace({ onUse, active = true }) {
       setChecked([]);
     });
   }
+  const [ask, confirmation] = useConfirmation(collectionId);
   async function deleteCollection() {
     if (organizeBusy.current || !selectedCollection) return;
-    if (!window.confirm(`Delete collection "${selectedCollection.name}"? The looks and image files will be kept.`)) return;
+    if (!await ask({ kind: "delete", title: "Delete collection?", message: `Delete collection "${selectedCollection.name}"? The looks and image files will be kept.`, action: "Delete Collection" })) return;
     await organize(async () => {
       await looksApi.removeCollection(selectedCollection.id);
       setLibrary(current => ({ ...current, collections: current.collections.filter(item => item.id !== selectedCollection.id) }));
@@ -183,6 +187,7 @@ export default function LooksWorkspace({ onUse, active = true }) {
   }
   const categories = ["all", "shared", "film-stills"].includes(source) ? feed.categories : source === "catalog" ? status?.categories || [] : source === "custom" ? library.categories : [...new Set([...(status?.categories || []), ...library.categories])].sort();
   return <section className="looks-workspace" aria-label="Looks library">
+    {confirmation}
     <div className="looks-heading"><h1>Looks</h1><span>{!loading && canBrowse ? `${feed.indexed.toLocaleString()} looks` : ""}</span><div className="looks-heading-actions"><button className="look-primary" onClick={() => setCreating(true)}><Plus size={18} />Create Look</button><button className="look-icon" title="Refresh catalog" onClick={() => { setError(""); setRefresh(value => value + 1); }}><RefreshCw size={18} /></button><button className="look-icon" title="Looks folder" aria-expanded={folderOpen} onClick={() => setFolderOpen(value => !value)}><FolderOpen size={19} /></button></div></div>
     {folderOpen && <form className="looks-folder" onSubmit={event => { event.preventDefault(); connect(); }}><label htmlFor="looks-folder">Catalog folder</label><input id="looks-folder" value={folder} onChange={e => setFolder(e.target.value)} placeholder="Path to Looks" disabled={connecting} /><button type="button" title="Browse for Looks folder" className="look-icon" onClick={browse} disabled={connecting}><FolderOpen size={18} /></button><button type="submit" disabled={connecting || !folder.trim()}>{connecting && <Loader2 className="spin" size={16} />}Connect</button></form>}
     {folderOpen && <SharedLooksFolder directory={sharedDirectory} onChange={value => { setSharedDirectory(value); setError(""); setRefresh(current => current + 1); if (!value && source === "shared") chooseSource("custom"); }} />}

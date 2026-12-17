@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { createPortal } from "react-dom";
 import { X, Layers, Eye, EyeOff, Lock, LockOpen, Group, Ungroup, Trash2, Undo2, Redo2, ZoomIn, ZoomOut, Maximize, Hand, MousePointer2, ChevronRight, ChevronDown, ArrowUp, ArrowDown, ImageOff, Save, Download, WandSparkles, LoaderCircle, RefreshCw, FolderClosed, FolderOpen, Folders, ChevronsUpDown, ChevronsDownUp } from "lucide-react";
 import { createVectorLayerRenderer, vectorLayerRows } from "../vectorLayerCanvas.js";
@@ -35,6 +36,7 @@ function Opacity({ value, disabled, commit }) {
 
 export default function VectorLayersDialog({ item, editor, openingOperations = editor.operations, nodeId, nodeTitle, workflowContext, api = ideogramVectorApi, onClose }) {
   const dialog = React.useRef(null), viewport = React.useRef(null), stage = React.useRef(null), pan = React.useRef(null);
+  const [ask, confirmation] = useConfirmation(item.svgUrl);
   const baseline = React.useRef(openingOperations), alive = React.useRef(false), namingController = React.useRef(null), pickEpoch = React.useRef(0), historyHandler = React.useRef(null);
   const rangeAnchor = React.useRef(null);
   const pickQueue = React.useRef(Promise.resolve()), pickSequence = React.useRef(0);
@@ -122,10 +124,10 @@ export default function VectorLayersDialog({ item, editor, openingOperations = e
     return () => { active = false; };
   }, [renderer, snap, solo, JSON.stringify(keys)]);
   const changed = JSON.stringify(editor.operations) !== JSON.stringify(baseline.current);
-  function close() {
+  async function close() {
     if (saving || naming || adjusting) return;
     transform.cancel();
-    if (changed && !window.confirm("Discard changes made in this Layers editor? Your original artwork and earlier edits will be kept.")) return;
+    if (changed && !await ask({ title: "Discard layer changes?", message: "Your original artwork and earlier edits will be kept.", action: "Discard" })) return;
     editor.replaceOperations(baseline.current); onClose();
   }
   function edit(operation) { pickEpoch.current++; setPicking(false); setError(""); setSuggestions(null); editor.edit(operation); }
@@ -231,7 +233,7 @@ export default function VectorLayersDialog({ item, editor, openingOperations = e
     if (namingController.current || busy) return;
     const targets = (chosen.length ? chosen : layers.filter(layer => !layer.parentKey)).filter(layer => !locked(layer));
     if (!targets.length || targets.length > 32) { setError("Select between 1 and 32 unlocked layers to name."); return; }
-    if (!window.confirm("Use an AI analysis to suggest names for these layers? This uses your enabled API provider and may incur a charge. Artwork will not change.")) return;
+    if (!await ask({ title: "Suggest layer names?", message: "AI analysis uses your enabled API provider and may incur a charge. Your artwork will not change.", action: "Analyze", kind: "warning" })) return;
     const controller = new AbortController(); namingController.current = controller; setNaming(true); setError("");
     try {
       const result = await api.nameLayers({ editorVersion: vectorEditorVersion, requestId: crypto.randomUUID(), svgUrl: item.svgUrl, sourceHash: doc.sourceHash,
@@ -302,6 +304,7 @@ export default function VectorLayersDialog({ item, editor, openingOperations = e
   const width = Math.max(1, (doc?.width || 100) * Math.max(0.01, fit) * zoom), height = Math.max(1, (doc?.height || 100) * Math.max(0.01, fit) * zoom);
   return createPortal(<dialog className="vector-layers-dialog nodrag nowheel" ref={dialog} tabIndex={-1} aria-modal="true" aria-label="Vector Layers editor" onCancel={event => { event.preventDefault(); close(); }}
     onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={keyboard} onKeyUp={event => { event.stopPropagation(); if (event.code === "Space") setSpace(false); }}>
+    {confirmation}
     <header><h2><Layers size={19} />Edit Artwork</h2><span className="vle-art-name">{item.label || "Vector"}</span><Tool title="Close Layers editor" disabled={saving || naming || adjusting} onClick={close}><X size={19} /></Tool></header>
     <div className="vle-toolbar">
       <div><Tool title="Select layer (Shift-drag to add layers; Alt-click inside a group)" aria-pressed={!hand && !boxMode} onClick={() => { setHand(false); setBoxMode(false); }}><MousePointer2 size={17} /></Tool><Tool title="Pan canvas (hold Space)" aria-pressed={hand} onClick={() => { setHand(true); setBoxMode(false); }}><Hand size={17} /></Tool></div>

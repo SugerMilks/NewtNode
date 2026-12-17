@@ -14,12 +14,14 @@ import { createNodeId, remapImportedGraph, workflowStateFingerprint } from "./wo
 import { normalizeProjectCanvases } from "./projectCanvases.js";
 
 export function useWorkflowPersistence({
+  ask,
   savedDraft,
   nodes,
   edges,
   groups,
   viewport,
   canvases,
+  canvasesForSave = canvases,
   activeCanvasId,
   setCanvases,
   setActiveCanvasId,
@@ -65,9 +67,11 @@ export function useWorkflowPersistence({
   const [projects, setProjects] = React.useState([]);
   const [localWorkflowFileName, setLocalWorkflowFileName] = React.useState("");
   const [saveStatus, setSaveStatus] = React.useState("");
+  const [saveActivity, setSaveActivity] = React.useState(null);
   const [unsavedPrompt, setUnsavedPrompt] = React.useState(null);
 
   const selectedProjectName = selectedWorkflowProjectName(projects, projectId);
+  // Panning changes the save snapshot, not the tab names/order or graph content.
   const currentWorkflowFingerprint = React.useMemo(
     () => workflowStateFingerprint({ nodes, edges, groups, canvases, projectName, projectPackagePath }),
     [nodes, edges, groups, canvases, projectName, projectPackagePath]
@@ -97,17 +101,20 @@ export function useWorkflowPersistence({
   );
 
   React.useEffect(() => {
-    if (!currentWorkflowPath && !saveStatus) {
+    if (!currentWorkflowPath && !saveStatus && !saveActivity) {
       onStatusChange?.("");
       return;
     }
 
+    const message = hasUnsavedChanges && saveStatus.startsWith("Saved ")
+      ? "There are changes since the last save."
+      : saveStatus;
     onStatusChange?.({
-      message: saveStatus || "",
+      message: saveActivity?.message || message || "",
       workflowPath: currentWorkflowPath,
-      workflowState: currentWorkflowPath ? (hasUnsavedChanges ? "unsaved" : "saved") : ""
+      workflowState: saveActivity?.state || (currentWorkflowPath ? (hasUnsavedChanges ? "unsaved" : "saved") : "")
     });
-  }, [onStatusChange, saveStatus, currentWorkflowPath, hasUnsavedChanges]);
+  }, [onStatusChange, saveStatus, saveActivity, currentWorkflowPath, hasUnsavedChanges]);
 
   function workflowRequestContext(overrides = {}) {
     return workflowRequestContextForState({ projectId, projectName, savedProjectName, selectedProjectName, projectPackagePath }, overrides);
@@ -146,13 +153,14 @@ export function useWorkflowPersistence({
       nodes: graphNodes,
       edges,
       groups,
-      canvases,
+      canvases: canvasesForSave,
       activeCanvasId,
       viewport
     });
   }
 
   function markWorkflowClean(overrides = {}) {
+    setSaveActivity(null);
     const state = { nodes, edges, groups, canvases, projectName, projectPackagePath, ...overrides };
     lastSavedStateRef.current = state;
     setCleanWorkflowFingerprint(workflowStateFingerprint(state));
@@ -193,6 +201,7 @@ export function useWorkflowPersistence({
   }
 
   async function saveProjectAsLocalFile() {
+    if (saveInFlightRef.current) return false;
     const cleanProjectName = String(projectName || "").trim() || "Untitled node project";
 
     try {
@@ -217,7 +226,7 @@ export function useWorkflowPersistence({
       }
 
       rememberPackageParentPath(packageParentPath);
-      return saveProjectToSavedWorkflows({ packageParentPath, saveAsPackage: true, name: cleanProjectName });
+      return saveProject({ packageParentPath, saveAsPackage: true, name: cleanProjectName });
     } catch (error) {
       setSaveStatus(error.message || "Could not save workflow package.");
       return false;
@@ -231,7 +240,7 @@ export function useWorkflowPersistence({
       const shouldCreateNewProject = Boolean(!options.preserveProjectId && !projectPackagePath && projectId && lastSavedName && cleanProjectName !== lastSavedName);
       const saveNodes = nodesForSave();
 
-      setSaveStatus(options.saveAsPackage ? "Saving workflow package..." : "Saving...");
+      setSaveActivity({ state: "saving", message: options.saveAsPackage ? "Saving workflow package..." : "Saving..." });
       const project = await workflowApi.save({
         id: shouldCreateNewProject ? null : projectId,
         name: cleanProjectName,
@@ -240,7 +249,7 @@ export function useWorkflowPersistence({
         nodes: saveNodes,
         edges,
         groups,
-        canvases,
+        canvases: canvasesForSave,
         activeCanvasId,
         viewport
       });
@@ -263,23 +272,24 @@ export function useWorkflowPersistence({
       return true;
     } catch (error) {
       lastSaveErrorRef.current = error.message || "Could not save workflow.";
-      setSaveStatus(lastSaveErrorRef.current);
+      setSaveActivity({ state: "failed", message: lastSaveErrorRef.current });
       return false;
     }
   }
 
   async function saveProject(options = {}) {
-    if (saveInFlightRef.current) return saveInFlightRef.current;
+    if (saveInFlightRef.current) return options.saveAsPackage ? false : saveInFlightRef.current;
     lastSaveErrorRef.current = "";
 
     saveInFlightRef.current = (async () => {
+      if (options.saveAsPackage) return saveProjectToSavedWorkflows(options);
       if (localWorkflowHandleRef.current) {
         try {
-          setSaveStatus("Saving local workflow...");
+          setSaveActivity({ state: "saving", message: "Saving local workflow..." });
           await saveProjectToLocalHandle(localWorkflowHandleRef.current);
         } catch (error) {
           lastSaveErrorRef.current = error.message || "Could not save workflow JSON.";
-          setSaveStatus(lastSaveErrorRef.current);
+          setSaveActivity({ state: "failed", message: lastSaveErrorRef.current });
           return false;
         }
         return true;
@@ -562,7 +572,8 @@ export function useWorkflowPersistence({
   }
 
   async function deleteProject(project) {
-    if (!window.confirm(`Remove "${project.name}" from the workflow dropdown? The JSON file will stay on disk.`)) return;
+    if (!await ask({ kind: "remove", title: "Remove workflow?", action: "Remove",
+      message: `Remove "${project.name}" from the workflow dropdown? The JSON file will stay on disk.` })) return;
 
     try {
       const nextProjects = await workflowApi.remove(project.registryFileName || project.fileName || project.id);

@@ -531,6 +531,11 @@ export async function deleteJson(path, fallbackMessage) {
 }
 
 export const historyApi = {
+  imageRecipe(url, projectId, projectName) {
+    const params = new URLSearchParams({ url, projectId: projectId || "", projectName: projectName || "" });
+    return getJson(`/api/history/image-recipe?${params}`, "Could not load the original image setup.");
+  },
+
   listSummary({ limit = 200, cursor = "" } = {}) {
     const params = new URLSearchParams({
       summary: "1",
@@ -583,6 +588,8 @@ export const nodeApi = {
       if (health.routes?.exploreLookVariation !== true) throw new Error("Restart the NewtNode backend to activate Explore's new look controls. No planning or generation was submitted.");
       if (body.version >= 3 && health.routes?.exploreArtDirection !== true) throw new Error("Restart the NewtNode backend to activate Explore's broader art directions. No planning or generation was submitted.");
       if (body.creativeTask === "Character Design" && health.routes?.exploreCharacterDesign !== true) throw new Error("Restart the NewtNode backend to activate Character Design. No planning or generation was submitted.");
+      if ((body.casting || body.creativeTask === "Realistic Character") && health.routes?.exploreCasting !== true) throw new Error("Restart NewtNode to activate Realistic Character casting. No planning or generation was submitted.");
+      if (body.batchDirection && health.routes?.exploreBatchDirection !== true) throw new Error("Restart NewtNode to activate Explore Direction. No planning or generation was submitted.");
       if (body.action === "more" && health.routes?.exploreSmartVariations !== true) throw new Error("Restart NewtNode to activate image-aware variations. No planning or generation was submitted.");
     }
     return postJson("/api/node/explore-plan", body, "Explore planning");

@@ -58,8 +58,8 @@ test("legacy voice lines use the Character handle's measured position and fallba
   const code = editor.slice(start, editor.indexOf("\n  function estimatePortPoint", start));
   const actor = { ...character("Newt"), x: 10, y: 20 };
   const fallback = [];
-  const resolve = positions => new Function("nodes", "portPositions", "scenePortPoint", "estimatePortPoint", `${code}\nreturn getPortPoint;`)(
-    [actor], positions, scenePortPoint, (id, port) => { fallback.push({ id, port }); return { x: 0, y: 0 }; });
+  const resolve = positions => new Function("nodesById", "portPositions", "scenePortPoint", "estimatePortPoint", `${code}\nreturn getPortPoint;`)(
+    new Map([[actor.id, actor]]), positions, scenePortPoint, (id, port) => { fallback.push({ id, port }); return { x: 0, y: 0 }; });
   const measured = resolve({ "Newt:characterOut": { x: 800, y: 100 }, "Newt:voiceOut": { x: 800, y: 200 } });
   assert.deepEqual(measured("Newt", "voiceOut"), measured("Newt", "characterOut"));
   resolve({})("Newt", "voiceOut");

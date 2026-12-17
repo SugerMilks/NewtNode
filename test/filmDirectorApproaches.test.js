@@ -100,7 +100,7 @@ test("revision contracts preserve approach unless explicitly changed and validat
 
 // Evaluate the actual server planning functions without starting the app or calling paid APIs.
 const server = await readFile(new URL("../server/index.js", import.meta.url), "utf8");
-const planningSource = server.slice(server.indexOf("const skillDirectorFinalPromptMaxChars ="), server.indexOf("async function runFilmDirector(input)"));
+const planningSource = server.slice(server.indexOf("function skillDirectorSystemPrompt("), server.indexOf("async function runFilmDirector(input)"));
 const dependencies = { httpError: (status, message) => Object.assign(new Error(message), { status }), ...direction, ...approaches, ...audio, ...style, ...scenes, ...revision, ...detail, ...limits, skillDirectorDurationLabel: (duration) => `${duration}-second` };
 const planning = new Function(...Object.keys(dependencies), `${planningSource}\nreturn { buildSkillDirectorPrompt, composeSkillDirectorFinalPrompt };`)(...Object.values(dependencies));
 
@@ -166,9 +166,35 @@ test("dense plans retain every cut, action, tag and final line or fail without t
   assert.equal(direction.directorCuts(final).length, 25);
   assert.match(final, /Beat25. “Until tomorrow.”$/);
   assert.equal((final.match(/@Kim walks/g) || []).length, 25);
-  const long = { ...input, shotList: input.shotList + "x".repeat(3000) };
+  const long = { ...input, shotList: input.shotList + "x".repeat(6500) };
   assert.throws(() => planning.composeSkillDirectorFinalPrompt(long), /No shots or dialogue were truncated/);
   assert.ok(planning.composeSkillDirectorFinalPrompt({ ...long, videoModel: "HappyWan" }).endsWith("x".repeat(3000)));
+});
+
+test("Seedance 2.5 compacts before warning and keeps seven timed cuts, voice lines and locked direction intact", () => {
+  const shots = Array.from({ length: 7 }, (_, i) =>
+    `CUT ${i + 1} — shot frame: MS; camera movement: Pan; shot type: Single:\n${i * 3}-${i * 3 + 3}s: @Jo says “Line ${i + 1}.” and walks across the room. ${"Detail ".repeat(30)}`.trim());
+  const input = {
+    videoModel: "Seedance 2.5", approach: "montage", durationSeconds: "23",
+    referenceLines: ["@Jo = The lead"], sceneOverview: "A quiet morning. ".repeat(60),
+    motionDirection: Array.from({ length: 60 }, (_, i) => `Angle ${i}: track gently across the room, preserving the axis.`).join(" "),
+    shotListNotes: "Continuity ledger: " + "Hold the established axis, wardrobe and geography; ".repeat(30),
+    styleDirection: "Soft daylight.", shotList: shots.join("\n\n")
+  };
+  const final = planning.composeSkillDirectorFinalPrompt(input);
+  assert.ok(final.length > 7000 && final.length < 12000);
+  assert.ok(final.startsWith("@Jo = The lead"));
+  assert.ok(final.includes(input.motionDirection));
+  assert.equal(direction.directorCuts(final).length, 7);
+  for (const shot of shots) assert.ok(final.includes(shot.split("\n")[1]));
+  assert.doesNotMatch(final, /shot frame:|Long prompt/);
+  assert.match(limits.filmDirectorPromptWarning(input.videoModel, final), /Long prompt.*may miss details/);
+  assert.equal(limits.filmDirectorPromptWarning(input.videoModel, "x".repeat(7000)), "");
+  assert.equal(limits.filmDirectorPromptWarning("HappyWan", final), "");
+  assert.throws(() => planning.composeSkillDirectorFinalPrompt({ ...input, videoModel: "Seedance 2.0" }), /7000 character budget.*Camera Direction/);
+  assert.throws(() => planning.composeSkillDirectorFinalPrompt({ ...input, motionDirection: "x".repeat(13000) }), /12000 character budget.*Camera Direction.*No shots or dialogue/);
+  assert.match(planning.buildSkillDirectorPrompt({ ...input, action: "motion" }), /Do not retell the scene/);
+  assert.match(planning.buildSkillDirectorPrompt({ ...input, action: "shotList" }), /only cross-cut constraints/);
 });
 
 test("final assembly keeps tags first, uses approach rules and retains those rules under the context cap", () => {

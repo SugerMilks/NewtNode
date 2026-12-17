@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { canvasLayerBlend } from "../rasterLayerBlend.js";
 import { createPortal } from "react-dom";
 import { Check, Crosshair, LoaderCircle, Redo2, Stamp, Undo2, X } from "lucide-react";
@@ -22,6 +23,7 @@ function loadImage(url) {
 const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Could not prepare the stamped layer.")), "image/png"));
 
 export default function RasterCloneStampPanel({ layer, document: doc, previewRef, overlayRef, artboardRef, scale, handActive, workflowContext, onReady, onApply, onDiscard, onPainting }) {
+  const [ask, confirmation] = useConfirmation(layer.id);
   const [ready, setReady] = React.useState(false), [error, setError] = React.useState("");
   const [sampleMode, setSampleMode] = React.useState("layer"), [sampleReady, setSampleReady] = React.useState(false);
   const [size, setSize] = React.useState(40), [hardness, setHardness] = React.useState(75), [opacity, setOpacity] = React.useState(100);
@@ -99,10 +101,10 @@ export default function RasterCloneStampPanel({ layer, document: doc, previewRef
     if (gesture.element.hasPointerCapture(gesture.pointerId)) gesture.element.releasePointerCapture(gesture.pointerId);
     onPainting(false); setPainting(false); refresh();
   }
-  function discard() {
+  async function discard() {
     if (submitting.current) return;
     finish(true);
-    if (!engine.current?.changed || window.confirm("Discard these stamp strokes? Your original layer will be kept.")) onDiscard();
+    if (!engine.current?.changed || await ask({ title: "Discard stamp strokes?", message: "Your original layer will be kept.", action: "Discard" })) onDiscard();
   }
   function undo(redo = false) {
     if (submitting.current) return;
@@ -210,6 +212,7 @@ export default function RasterCloneStampPanel({ layer, document: doc, previewRef
   const sourcePoint = sourcePicking ? cursor : anchor && (cursor && offset.current && (aligned || painting) ? { x: cursor.x + offset.current.x, y: cursor.y + offset.current.y } : anchor);
   const dimensions = engine.current?.image;
   return <div className="raster-layer-edit raster-clone-stamp" ref={keyboardRoot}>
+    {confirmation}
     <div className="raster-edit-heading"><strong><Stamp size={17} />Clone Stamp</strong><button type="button" title="Close Clone Stamp" aria-label="Close Clone Stamp" onClick={discard} disabled={saving}><X size={17} /></button></div>
     <div className="raster-edit-name" title={layer.name}>{layer.name}</div>
     <fieldset disabled={disabled}>

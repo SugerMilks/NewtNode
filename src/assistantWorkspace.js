@@ -74,7 +74,7 @@ export function assistantWorkspace(node, nodes, edges, byNode, target, revisionS
   for (const { from, to } of edges) {
     if (from.nodeId !== node.id || from.port !== "promptOut") continue;
     const next = byId.get(to.nodeId);
-    if (!next || promptPorts.get(next.type) !== to.port || (node.canvasId && next.canvasId && node.canvasId !== next.canvasId)) continue;
+    if (!next || next.data?.nodeDisabled || promptPorts.get(next.type) !== to.port || (node.canvasId && next.canvasId && node.canvasId !== next.canvasId)) continue;
     const inputs = byNode[next.id] || {};
     destinations.push({ type: next.type, selected: next.id === target?.id, settings: next.data,
       connectedInputs: inputPorts.filter(port => inputs[port]?.length) });

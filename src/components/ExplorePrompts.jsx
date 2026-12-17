@@ -61,6 +61,7 @@ export function ExploreDirectionDetails({ item, resultText, results, select, bus
     {copy && <span className="explore-meta" role="status">{copy}</span>}
     {item.exploreRevision?.note && <p><strong>Revision:</strong> {item.exploreRevision.note}</p>}
     {prompt && <p>{prompt}</p>}
+    {item.exploreBatchDirection && <details><summary>Batch direction</summary><p>{item.exploreBatchDirection}</p></details>}
     {parents.map(index => <button key={index} disabled={busy} title="Select source image" onClick={() => select(index)}><Undo2 size={14} />{index + 1}. {results[index].label}</button>)}
     {resultText && <details><summary>Style &amp; grade</summary><p>{resultText}</p></details>}
     {item.direction?.concept && <details><summary>Art direction</summary><p>{[item.direction.concept, item.direction.composition, item.direction.lighting, item.direction.palette, item.direction.treatment].filter(Boolean).join("\n\n")}</p></details>}

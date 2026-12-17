@@ -2,6 +2,7 @@ import { remapGroupPorts } from "./canvasGroups.js";
 import { coverageJobState, isReframeNode } from "./cameraCoverage.js";
 import { isLayersNode } from "./imageLayers.js";
 import { remapImageEditorBindings } from "./imageEditor.js";
+import { remapDirectorInputs } from "./nodeAvailability.js";
 
 export function cloneGraphState(state) {
   return {
@@ -169,7 +170,8 @@ export function remapImportedGraph(graph = {}, offset = {}, stamp = Date.now()) 
   }));
 
   return {
-    nodes: remappedNodes.map(node => node.type === "imageEditor" ? { ...node, data: remapImageEditorBindings(node.data, idMap) } : node.type === "text"
+    nodes: remappedNodes.map(node => node.type === "skillDirector" ? { ...node, data: remapDirectorInputs(node.data, idMap) }
+      : node.type === "imageEditor" ? { ...node, data: remapImageEditorBindings(node.data, idMap) } : node.type === "text"
       ? { ...node, data: { ...node.data, assistantTargetId: idMap.get(node.data.assistantTargetId) || "",
         ...(node.data.assistantLinkedSelection ? { assistantLinkedSelection: { ...node.data.assistantLinkedSelection,
           targetId: idMap.get(node.data.assistantLinkedSelection.targetId) || "" } } : {}) } } : node),

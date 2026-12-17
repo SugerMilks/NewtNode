@@ -1,4 +1,5 @@
 import React from "react";
+import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { createPortal } from "react-dom";
 import { ArrowLeftRight, Check, LoaderCircle, X } from "lucide-react";
 import RasterColorControl from "./RasterColorControl.jsx";
@@ -10,6 +11,7 @@ import { stampWorldToPixel, stampPixelToWorld } from "../rasterCloneStamp.js";
 import { useEditorToolHistory } from "./useEditorUndo.js";
 
 export default function RasterPaintPanel({ layer, mode, previewRef, overlayRef, artboardRef, scale, handActive, workflowContext, onReady, onApply, onDiscard, onPainting }) {
+  const [ask, confirmation] = useConfirmation(layer.id);
   const [ready, setReady] = React.useState(false), [error, setError] = React.useState(""), [saving, setSaving] = React.useState(false);
   const [color, setColor] = React.useState("#ffffff"), [endColor, setEndColor] = React.useState("#000000");
   const [toTransparent, setToTransparent] = React.useState(false), [reverse, setReverse] = React.useState(false);
@@ -44,7 +46,7 @@ export default function RasterPaintPanel({ layer, mode, previewRef, overlayRef, 
     setPainting(false); onPainting(false); setLine(null); refresh();
   }
   function undo(redo = false) { if (!ready || submitting.current) return; finish(true); history.current.undo(redo); flush(); refresh(); }
-  function discard() { if (!submitting.current) { finish(true); if (!history.current?.changed || window.confirm("Discard these paint changes? Your original layer will be kept.")) onDiscard(); } }
+  async function discard() { if (!submitting.current) { finish(true); if (!history.current?.changed || await ask({ title: "Discard paint changes?", message: "Your original layer will be kept.", action: "Discard" })) onDiscard(); } }
   useEditorToolHistory(undo, history.current?.past.length || painting, history.current?.future.length, !ready || saving);
   events.current = { finish, discard };
   React.useEffect(() => {
@@ -79,6 +81,7 @@ export default function RasterPaintPanel({ layer, mode, previewRef, overlayRef, 
   }
   const disabled = saving || painting || !ready;
   return <div ref={root} className="raster-paint-panel">
+    {confirmation}
     <div className="layers-panel-header"><strong>{mode === "bucket" ? "Paint Bucket" : "Gradient"}</strong><button type="button" title="Close paint tool" aria-label="Close paint tool" disabled={saving} onClick={discard}><X size={18} /></button></div>
     <fieldset disabled={disabled} className="raster-tool-settings">
       <RasterColorControl label={mode === "bucket" ? "Fill color" : "Start color"} value={color} onChange={setColor} disabled={disabled} onError={setError} />

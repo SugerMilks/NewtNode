@@ -82,6 +82,87 @@ test("explicit grade, camera and monochrome styles override incompatible contras
   assert.doesNotMatch(color.contrastAssignments.join("\n"), /Expressive monochrome/);
 });
 
+test("open portrait briefs in Auto and realistic casting vary people, not the photography", () => {
+  const prompt = "A person in their twenties with natural hair, realistic skin, all of the face visible. Soft light, plain gray background.";
+  for (const creativeTask of ["Auto", "Realistic Character", "Character Design"]) {
+    const planned = request({ creativeTask, styleFamily: "Photography Color" }, { prompt, camera: "Eye level, 50mm", references: [{ role: "mood", url: "/uploads/look.jpg" }] });
+    assert.equal(planned.casting, true);
+    const payload = JSON.parse(explorePlanningPrompt(planned));
+    const instructions = explorePlannerInstructions(planned);
+    assert.match(instructions, /One role, different people/);
+    assert.match(instructions, /both women and men/);
+    assert.match(instructions, /Discard any trait that conflicts/);
+    assert.doesNotMatch(instructions, /same subject must|different visual worlds|ground-level monumental/);
+    assert.equal(payload.prompt, prompt);
+    assert.equal(payload.camera, "Eye level, 50mm");
+    assert.equal(new Set(planned.directionBriefs.map(item => item.sex)).size, 2);
+    for (const feature of ["complexion", "hair", "features", "build"]) {
+      assert.equal(new Set(planned.directionBriefs.map(item => item[feature])).size, 9);
+    }
+    for (const assignment of payload.contrastAssignments) assert.doesNotMatch(assignment, /composition:|camera:|lighting:/);
+    const resolved = exploreDirectionRequest(planned, 0);
+    const chosen = { ...direction(0), prompt: "A lean woman with an oval face and flowing blond waves." };
+    const image = exploreImagePrompt(resolved, chosen);
+    assert.ok(image.includes(chosen.prompt));
+    assert.ok(image.includes(prompt));
+    assert.doesNotMatch(image, /differ radically|sex:|complexion:|Ground-level/);
+  }
+  const pair = request({ creativeTask: "Realistic Character", directionCount: 2 });
+  const [a, b] = pair.directionBriefs;
+  assert.notEqual(a.sex, b.sex);
+  assert.ok(Math.abs(a.complexion - b.complexion) >= 4);
+  const many = request({ creativeTask: "Realistic Character", directionCount: 25, styleFamily: "Random" });
+  assert.equal(new Set(many.directionBriefs.map(b => JSON.stringify(b))).size, 25);
+  assert.ok(many.directionLooks.every(item => /^(Photography|Cinematic|Vintage 8mm)/.test(item.styleFamily)));
+});
+
+test("Realistic Character respects identity, framing, prior selections and restrained mode", () => {
+  const data = { creativeTask: "Realistic Character" };
+  const prompt = "A portrait of a woman with black hair.";
+  for (const role of ["product", "character"]) {
+    const planned = request(data, { prompt, references: [{ role, url: "/uploads/portrait.jpg" }] });
+    assert.equal(planned.casting, false);
+    assert.ok(planned.directionBriefs.every(b => !("sex" in b || "hair" in b || "build" in b)));
+    assert.match(explorePlannerInstructions(planned), role === "character" ? /attached character's face/ : /supplied image fixes the cast/);
+  }
+  for (const action of ["push", "refine", "more", "combine"]) {
+    const parents = Array.from({ length: action === "combine" ? 2 : 1 }, (_, i) => ({ url: "/outputs/" + i + ".png" }));
+    const branch = request(data, { action, parents, prompt, note: "Change light" });
+    assert.equal(branch.casting, false);
+    assert.match(explorePlannerInstructions(branch), /without recasting/);
+  }
+  const fixed = request(data, { prompt: "The same person with different hair in each shot" });
+  assert.equal(fixed.casting, false);
+  assert.ok(fixed.directionBriefs.every(brief => !("features" in brief)));
+  assert.equal(request({}, { prompt: "A group portrait of three people." }).casting, false);
+  assert.equal(request({ ...data, styleFamily: "Claymation" }, { prompt }).styleFamily, "Auto");
+  assert.equal(request({ ...data, styleFamily: "Photography Color" }, { prompt }).styleFamily, "Photography Color");
+  const restrained = request({ ...data, exploreMode: false }, { prompt });
+  assert.deepEqual(restrained.directionBriefs, []);
+  assert.match(explorePlannerInstructions(restrained), /people distinct/);
+  assert.match(restrained.style, /Photograph a believable real person/);
+});
+
+test("the server rebuilds exactly the supplied casting plan; invalid casting axes never reach a provider", async () => {
+  let handler, calls = 0;
+  const planned = request({ creativeTask: "Realistic Character", directionCount: 2 }, { prompt: "A charismatic musician" });
+  registerExploreRoutes({ post: (_, fn) => { handler = fn; } }, {
+    runTextLlm: async options => {
+      calls++;
+      assert.equal(options.prompt, explorePlanningPrompt(planned));
+      assert.match(options.systemPrompt, /open casting session/);
+      return { text: JSON.stringify({ directions: [direction(0), direction(1)] }) };
+    }, recordHistory: async () => {}, estimateCost: () => ({})
+  });
+  const res = { code: 200, status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
+  await handler({ body: planned }, res);
+  assert.equal(res.code, 200, res.value.error);
+  planned.directionBriefs[0].sex = 2;
+  await handler({ body: planned }, res);
+  assert.equal(res.code, 400);
+  assert.equal(calls, 1);
+});
+
 test("Character Design explores different candidates rather than camera setups, with or without a mood board", () => {
   for (const references of [[], [{ role: "mood", url: "/outputs/mood.png" }]]) {
     const planned = request({ creativeTask: "Character Design", directionCount: 25 }, { prompt: "An inventor", references });

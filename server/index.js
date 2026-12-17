@@ -37,6 +37,8 @@ import { createSingleSubmissionFalClient } from "./fal-single-submission.js";
 import { createHappyWanGenerator } from "./happy-wan.js";
 import { isHappyWanModel, happyWanEndpoint } from "../src/happyWan.js";
 import { videoDefaultModel, videoModelOptions } from "../src/modelOptions.js";
+import { historyImageRecipe } from "../src/generationRecipes.js";
+import { historyOutputUrls, historyProjectMatches } from "../src/projectOutputs.js";
 import { createStoryboardFalClient } from "./storyboard-fal.js";
 import { registerStoryboardRoutes } from "./routes/storyboard.js";
 import { registerStoryboardScriptRoutes } from "./routes/storyboardScripts.js";
@@ -117,7 +119,7 @@ import { isRetiredNanoBanana2Model } from "../src/retiredImageModels.js";
 import { filmDirectorAdjacentCoverageIssue } from "../src/filmDirectorCoverage.js";
 import { normalizeFilmDirectorAspectRatio } from "../src/filmDirectorAspectRatios.js";
 import { normalizeFilmDirectorDuration } from "../src/filmDirectorDurations.js";
-import { filmDirectorCutLimit } from "../src/filmDirectorLimits.js";
+import { filmDirectorCutLimit, filmDirectorPromptLimits } from "../src/filmDirectorLimits.js";
 import {
   buildFilmDirectorRevisionPrompt,
   filmDirectorRevisionActiveReferenceTags
@@ -988,8 +990,11 @@ function buildHealthPayload() {
       exploreLookVariation: true,
       exploreArtDirection: true,
       exploreCharacterDesign: true,
+      exploreCasting: true,
+      exploreBatchDirection: true,
       exploreSmartVariations: true,
       projectCanvases: true,
+      imageWorkflowRecipes: true,
       skillDirector: true,
       creativeReasoningV2: true,
       explore: true,
@@ -1711,6 +1716,18 @@ app.get("/api/history", async (req, res) => {
   });
 });
 
+// Look up one output on demand. Keep workflow inputs out of the history index
+// and the 500-item summary used by the output drawer.
+app.get("/api/history/image-recipe", async (req, res) => {
+  const { url, projectId, projectName } = req.query;
+  if (typeof url !== "string" || !isLocalAssetUrl(url)) return res.status(400).json({ error: "Choose a local image." });
+  const entry = (await readHistory()).find(item => item.mediaType === "image"
+    && historyProjectMatches(item, projectId, projectName) && historyOutputUrls(item).includes(url));
+  if (!entry) return res.json({});
+  const { generationRecipe, prompt, submittedPrompt, settings, provider, modelName, cost } = entry;
+  res.json({ generationRecipe, prompt, submittedPrompt, settings, provider, modelName, cost });
+});
+
 app.get("/api/stats", async (_req, res) => {
   await timedApi("stats", async () => {
     res.json({
@@ -1884,7 +1901,7 @@ app.post("/api/saved-workflows", async (req, res) => {
         graph: projectGraphForStorage(req.body)
       };
 
-      const savedWorkflow = packagePath ? await writeWorkflowPackage(workflow, packagePath) : workflow;
+      const savedWorkflow = packagePath ? await writeWorkflowPackage(workflow, packagePath, workflows) : workflow;
       const registeredWorkflow = await writeWorkflowFile(savedWorkflow);
       res.json(registeredWorkflow);
     } catch (error) {
@@ -2438,6 +2455,11 @@ async function handleTransferCollageUpload(req, res) {
 
 app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, res) => {
   try {
+    // Only the local History writer needs this. Do not pass it to providers.
+    if (Object.hasOwn(req.body, "generationRecipe")) {
+      req.imageRecipe = historyImageRecipe(req.body);
+      delete req.body.generationRecipe;
+    }
     const prompt = String(req.body.prompt || "").trim();
     if (!prompt) {
       return res.status(400).json({ error: "Prompt is required." });
@@ -2546,6 +2568,7 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
         mode: imagePromptUrls.length ? "Image edit with references" : "Image generation",
         prompt,
         submittedPrompt: openAiImage.submittedPrompt,
+        generationRecipe: req.imageRecipe,
         project: projectFromBody(req.body),
         node: nodeFromBody(req.body),
         settings: {
@@ -2616,6 +2639,7 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
         mode: imagePromptUrls.length ? "Image edit with references" : "Image generation",
         prompt,
         submittedPrompt: falImage.submittedPrompt,
+        generationRecipe: req.imageRecipe,
         project: projectFromBody(req.body),
         node: nodeFromBody(req.body),
         settings: {
@@ -2676,6 +2700,7 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
         mode: imagePromptUrls.length ? "Image edit with references" : "Image generation",
         prompt,
         submittedPrompt: falImage.submittedPrompt,
+        generationRecipe: req.imageRecipe,
         project: projectFromBody(req.body),
         node: nodeFromBody(req.body),
         settings: {
@@ -2757,6 +2782,7 @@ app.post("/api/node/generate-image", imageGenerationRequestLimiter, async (req, 
       modelName: selectedModel.displayName,
       endpoint: model,
       mode: imagePromptUrls.length ? "Image generation with references" : "Image generation",
+      generationRecipe: req.imageRecipe,
       prompt,
       submittedPrompt: prompt,
       project: projectFromBody(req.body),
@@ -2810,6 +2836,7 @@ async function runAtlasImageModel(req, res, { prompt, selectedModel, imagePrompt
   await appendHistory({ id: result.requestId, createdAt: new Date().toISOString(), mediaType: "image",
     provider: "Atlas Cloud", modelName: selectedModel.displayName, endpoint: result.endpoint,
     mode: imageInputs.length ? "Image edit with references" : "Image generation", prompt, submittedPrompt: result.submittedPrompt,
+    generationRecipe: req.imageRecipe,
     project: projectFromBody(req.body), node: nodeFromBody(req.body),
     settings: { model: selectedModel.displayName, aspectRatio, requestedAspectRatio, resolution: result.resolution,
       quality: result.quality, background: req.body.background, size: result.size,
@@ -2923,6 +2950,7 @@ async function runKreaImageModel(
     modelName: selectedModel.displayName,
     endpoint,
     mode,
+    generationRecipe: req.imageRecipe,
     prompt,
     submittedPrompt,
     project: projectFromBody(req.body),
@@ -3264,6 +3292,7 @@ async function runSam3ImageSegmentation(req, res, { prompt, imagePromptUrls, ima
     modelName: "SAM 3 Image",
     endpoint,
     mode: "SAM 3 image segmentation",
+    generationRecipe: req.imageRecipe,
     prompt,
     submittedPrompt: prompt,
     project: projectFromBody(req.body),
@@ -5993,7 +6022,7 @@ async function hydrateWorkflowPackage(workflow) {
         rootPath: packagePath,
         workflowFileName
       },
-      graph: rewriteWorkflowPackageAssetReferences(packagedWorkflow.graph || workflow.graph, workflowId, packagePath)
+      graph: await openWorkflowPackageGraph(packagedWorkflow.graph || workflow.graph, workflowId, packagePath)
     };
   } catch {
     return { ...workflow, packagePath };
@@ -6001,7 +6030,7 @@ async function hydrateWorkflowPackage(workflow) {
 }
 
 async function findRegisteredWorkflowPackage(workflowId) {
-  const workflows = await readSavedWorkflows({ includeAll: true });
+  const workflows = await readSavedWorkflowSummaryFiles();
   return workflows.find((workflow) => String(workflow.id || "") === String(workflowId || "") && workflow.packagePath);
 }
 
@@ -6032,10 +6061,10 @@ function normalizeWorkflowPackageRegistration(value) {
   };
 }
 
-async function writeWorkflowPackage(workflow, packagePath) {
+async function writeWorkflowPackage(workflow, packagePath, workflows) {
   await ensureWorkflowPackageDirs(packagePath);
   const workflowFileName = workflowFileNameForName(workflow.name || "workflow");
-  const assets = await copyWorkflowAssetsToPackage(workflow.graph, workflow.id, packagePath);
+  const assets = await copyWorkflowAssetsToPackage(workflow.graph, workflow.id, packagePath, workflows);
   const graph = rewriteWorkflowAssetUrls(workflow.graph, assets.urlMap);
   const updatedAt = new Date().toISOString();
   const packagedWorkflow = {
@@ -6077,11 +6106,26 @@ function legacyWorkflowPackageManifestPath(packagePath) {
   return path.join(packagePath, workflowPackageManifestFileName);
 }
 
-async function copyWorkflowAssetsToPackage(graph, workflowId, packagePath) {
-  const urls = collectWorkflowAssetUrls(graph);
+async function copyWorkflowAssetsToPackage(graph, workflowId, packagePath, workflows) {
+  const urls = [...collectWorkflowAssetUrls(graph)];
   const urlMap = new Map();
   const manifest = [];
   const usedTargets = new Set();
+  // The save route already read the registry. Never hydrate every project for
+  // every asset. For Save As, the registered root is still the source root.
+  const packages = new Map();
+  for (const workflow of workflows) {
+    if (workflow.packagePath && !packages.has(workflow.id)) packages.set(workflow.id, workflow);
+  }
+  const files = new Set();
+  const groups = [workflowPackageInputDirName, workflowPackageOutputDirName, workflowPackageThumbnailDirName, workflowPackageDependencyDirName];
+  await Promise.all(groups.map(async group => {
+    const dir = path.join(packagePath, group);
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      usedTargets.add(entry.name.toLowerCase());
+      if (entry.isFile()) files.add(path.join(dir, entry.name));
+    }
+  }));
   const previousManifest = await readJsonFile(workflowPackageManifestPath(packagePath), null);
   const previousAssetsBySource = new Map(
     (Array.isArray(previousManifest?.assets) ? previousManifest.assets : [])
@@ -6089,50 +6133,43 @@ async function copyWorkflowAssetsToPackage(graph, workflowId, packagePath) {
       .map((asset) => [asset.source, asset])
   );
 
-  for (const publicPath of urls) {
+  async function packageAsset(publicPath) {
     try {
-      const source = await resolveLocalAssetPath(publicPath);
+      const source = await resolveLocalAssetPath(publicPath, { packages, files });
       const assetGroup = workflowPackageAssetGroup(publicPath);
       const existingPackagePath = workflowPackageRelativePath(publicPath, workflowId);
       if (existingPackagePath && path.resolve(source.filePath) === path.resolve(packagePath, existingPackagePath)) {
-        urlMap.set(publicPath, publicPath);
-        manifest.push({
+        return {
           source: publicPath,
           url: publicPath,
           relativePath: existingPackagePath.split(path.sep).join("/"),
           group: assetGroup,
           fileName: path.basename(existingPackagePath)
-        });
-        continue;
+        };
       }
 
       const sourceMetadata = await stat(source.filePath);
       const previousAsset = previousAssetsBySource.get(publicPath);
       const reusableRelativePath = safeRelativeAssetPath(previousAsset?.relativePath);
       const reusableTargetPath = reusableRelativePath ? path.join(packagePath, reusableRelativePath) : "";
-      const reusableTargetMetadata = reusableTargetPath ? await stat(reusableTargetPath).catch(() => null) : null;
       const previousSourceMetadataMatches =
         Number(previousAsset?.sourceSize) === sourceMetadata.size &&
         Number(previousAsset?.sourceMtimeMs) === sourceMetadata.mtimeMs;
-      const legacyManifestAssetMatches =
-        previousAsset?.sourceSize == null &&
-        previousAsset?.sourceMtimeMs == null &&
-        reusableTargetMetadata?.size === sourceMetadata.size;
-      const canReusePreviousAsset = Boolean(
-        reusableTargetMetadata &&
-        (previousSourceMetadataMatches || legacyManifestAssetMatches)
-      );
+      const legacy = previousAsset?.sourceSize == null && previousAsset?.sourceMtimeMs == null;
+      // Use one directory listing instead of a remote stat and mkdir per file.
+      let canReusePreviousAsset = previousSourceMetadataMatches && files.has(reusableTargetPath);
+      if (!canReusePreviousAsset && reusableTargetPath && (previousSourceMetadataMatches || legacy)) {
+        const existing = await stat(reusableTargetPath).catch(() => null);
+        canReusePreviousAsset = existing?.isFile() && (previousSourceMetadataMatches || existing.size === sourceMetadata.size);
+      }
       const targetName = canReusePreviousAsset
         ? path.basename(reusableRelativePath)
         : uniquePackageAssetName(source.fileName, usedTargets);
       const relativePath = canReusePreviousAsset ? reusableRelativePath : path.join(assetGroup, targetName);
       const targetPath = path.join(packagePath, relativePath);
-      usedTargets.add(targetName.toLowerCase());
-      await mkdir(path.dirname(targetPath), { recursive: true });
       if (!canReusePreviousAsset && path.resolve(source.filePath) !== path.resolve(targetPath)) await copyFile(source.filePath, targetPath);
       const packagedUrl = workflowPackagePublicPath(workflowId, relativePath);
-      urlMap.set(publicPath, packagedUrl);
-      manifest.push({
+      return {
         source: publicPath,
         url: packagedUrl,
         relativePath: relativePath.split(path.sep).join("/"),
@@ -6140,13 +6177,23 @@ async function copyWorkflowAssetsToPackage(graph, workflowId, packagePath) {
         fileName: targetName,
         sourceSize: sourceMetadata.size,
         sourceMtimeMs: sourceMetadata.mtimeMs
-      });
+      };
     } catch (error) {
-      manifest.push({
+      return {
         source: publicPath,
         missing: true,
         error: error.message || "Asset could not be copied."
-      });
+      };
+    }
+  }
+
+  // Bound concurrent transfers on shared drives and keep manifest order stable.
+  const batchSize = 4;
+  for (let i = 0; i < urls.length; i += batchSize) {
+    const assets = await Promise.all(urls.slice(i, i + batchSize).map(packageAsset));
+    for (const asset of assets) {
+      if (!asset.missing) urlMap.set(asset.source, asset.url);
+      manifest.push(asset);
     }
   }
 
@@ -6172,6 +6219,19 @@ function collectWorkflowAssetUrls(value, urls = new Set()) {
   return urls;
 }
 
+// Director stores reference notes under "sourceNodeId:assetUrl" keys, including
+// in scene and revision snapshots. Only rewrite exact mapped asset URLs.
+function packageDirectorNotes(notes, urlMap) {
+  if (!notes || typeof notes !== "object" || !urlMap?.size) return notes;
+  return Object.fromEntries(Object.entries(notes).map(([key, note]) => {
+    const split = key.indexOf(":/");
+    if (split < 1) return [key, note];
+    const url = urlMap.get(key.slice(split + 1));
+    const next = url && key.slice(0, split + 1) + url;
+    return [next && !Object.hasOwn(notes, next) ? next : key, note];
+  }));
+}
+
 function rewriteWorkflowAssetUrls(value, urlMap) {
   if (typeof value === "string") {
     const publicPath = tryLocalPublicPath(value);
@@ -6180,20 +6240,38 @@ function rewriteWorkflowAssetUrls(value, urlMap) {
 
   if (Array.isArray(value)) return value.map((item) => rewriteWorkflowAssetUrls(item, urlMap));
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewriteWorkflowAssetUrls(item, urlMap)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key, key === "skillReferenceNotes" ? packageDirectorNotes(item, urlMap) : rewriteWorkflowAssetUrls(item, urlMap)
+    ]));
   }
 
   return value;
 }
 
-function rewriteWorkflowPackageAssetReferences(value, workflowId, packagePath) {
+async function openWorkflowPackageGraph(graph, workflowId, packagePath) {
+  const noteUrls = new Map();
+  if (graph?.nodes?.some(node => node?.type === "skillDirector")) {
+    // Older packages wrote the new URLs into media fields but not note keys.
+    const manifest = await readJsonFile(workflowPackageManifestPath(packagePath), null);
+    for (const asset of Array.isArray(manifest?.assets) ? manifest.assets : []) {
+      if (!asset?.source || !asset.relativePath || asset.missing) continue;
+      const relative = safeRelativeAssetPath(asset.relativePath);
+      if (relative) noteUrls.set(asset.source, workflowPackagePublicPath(workflowId, relative));
+    }
+  }
+  return rewriteWorkflowPackageAssetReferences(graph, workflowId, packagePath, noteUrls);
+}
+
+function rewriteWorkflowPackageAssetReferences(value, workflowId, packagePath, noteUrls) {
   if (typeof value === "string") {
     return workflowPackageAssetReferenceForOpenedPath(value, workflowId, packagePath);
   }
 
-  if (Array.isArray(value)) return value.map((item) => rewriteWorkflowPackageAssetReferences(item, workflowId, packagePath));
+  if (Array.isArray(value)) return value.map((item) => rewriteWorkflowPackageAssetReferences(item, workflowId, packagePath, noteUrls));
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewriteWorkflowPackageAssetReferences(item, workflowId, packagePath)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key, key === "skillReferenceNotes" ? packageDirectorNotes(item, noteUrls) : rewriteWorkflowPackageAssetReferences(item, workflowId, packagePath, noteUrls)
+    ]));
   }
 
   return value;
@@ -6351,7 +6429,7 @@ async function readWorkflowFromFilePath(filePath) {
         rootPath: packagePath,
         workflowFileName
       },
-      graph: rewriteWorkflowPackageAssetReferences(openedWorkflow.graph, registeredWorkflowId, packagePath)
+      graph: await openWorkflowPackageGraph(openedWorkflow.graph, registeredWorkflowId, packagePath)
     })
   );
 }
@@ -9480,10 +9558,12 @@ async function processTextWithLlm(request) {
   return processSmartText(request, { runTextLlm, runMediaDescriptionLlm, falTextModel: smartTextFalModel, openAiTextModel: smartTextOpenAiModel, sampleVideos: sampleSmartTextVideos });
 }
 
-const skillDirectorFinalPromptMaxChars = 7000;
-
 function skillDirectorSystemPrompt() {
-  return `You are NewtNode's Director: a professional director and cinematographer planning production-ready scenes for an AI video generator. Preserve connected @tags and the user's story intent. Return only the requested output contract without commentary.\n\n${directorReasoningSkill}`;
+  return [
+    "You are NewtNode's Director: a professional director and cinematographer planning production-ready scenes for an AI video generator. Preserve connected @tags and the user's story intent. Return only the requested output contract without commentary.",
+    directorReasoningSkill,
+    "For each tagged character, the currently selected character sheet is authoritative for wardrobe, not earlier continuity, drafts, revisions or reference video. Refer to the outfit by its character sheet instead of listing garments, colors or accessories in the ledger, camera directions or cuts. Keep explicit story actions involving clothing, intentional costume changes and spoken dialogue intact."
+  ].join("\n\n");
 }
 
 function skillDirectorSceneReferenceLines({ characterInputs = [], locationInputs = [], elementInputs = [] } = {}) {
@@ -9531,6 +9611,19 @@ function skillDirectorContinuityMapDirective(durationLabel = "15 seconds", appro
     "Do not print a CONTINUITY_MAP section. Use the hidden map to write one compact Continuity ledger line and to keep every CUT spatially and emotionally consistent.",
     `For insert shots, close-ups, cutaways, or object details, preserve the hidden scene geography from surrounding shots instead of letting the insert redefine the ${durationLabel} scene.`
   ].join(" ");
+}
+
+function skillDirectorBrevityDirective(action, videoModel) {
+  if (videoModel !== "Seedance 2.5") return "";
+  const advice = [];
+  if (action === "motion" || action === "revise") {
+    advice.push("Camera Direction: aim for 450-650 characters of camera language, lens, framing, movement, axis and transitions. Do not retell the scene, repeat dialogue or write a second shot list.");
+  }
+  if (action === "shotList" || action === "revise") {
+    advice.push("Put dialogue verbatim with its speaker and timing in the cuts. Use short frame, movement and shot type labels. Aim for 450 characters total for continuityLedger and mustHaveActions: only cross-cut constraints, not a synopsis or another copy of the dialogue.");
+  }
+  if (!advice.length) return "";
+  return [...advice, "These are targets, never grounds to omit required shots, timings, actions, dialogue or explicit user instructions."].join(" ");
 }
 
 function skillDirectorShotLogicDirective(durationLabel = "15 seconds", characterCount = 0, approach = "cinematic") {
@@ -9609,7 +9702,7 @@ function composeSkillDirectorFinalPrompt({ referenceLines = [], sceneOverview = 
   const cleanShotList = cleanSkillDirectorMoodBoardReferences(sanitizeSkillDirectorShotListFormatting(shotList))
     .replace(/\s+(?=\bCUT\s+\d{1,2}\b)/gi, "\n\n");
   const timing = directorTiming(cleanShotList, durationSeconds, referenceVideoMode, connectedMusic || approach === "music-video");
-  const budget = videoModel.startsWith("HappyWan") ? 18000 : skillDirectorFinalPromptMaxChars;
+  const { target, maximum } = filmDirectorPromptLimits(videoModel);
   const assemble = (overview, shots) => [
     dedupeSkillDirectorLines(referenceLines).join("\n"),
     visualSceneRules,
@@ -9624,7 +9717,7 @@ function composeSkillDirectorFinalPrompt({ referenceLines = [], sceneOverview = 
   ].filter(Boolean).join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
 
   const full = assemble(cleanOverview, cleanShotList);
-  if (full.length <= budget) return full;
+  if (full.length <= target) return full;
   // Compress repeated field names, not the actions. A partial last cut can
   // reverse the meaning of an entire sequence or sever a reference binding.
   const compact = cleanShotList.replace(
@@ -9634,8 +9727,13 @@ function composeSkillDirectorFinalPrompt({ referenceLines = [], sceneOverview = 
   const overview = cleanOverview.split(/(?<=[.!?])\s+/).filter((sentence, i, all) =>
     !i || sentence !== all[i - 1] || /["“”]/.test(sentence)).join(" ");
   const fitted = assemble(overview, compact);
-  if (fitted.length <= budget) return fitted;
-  throw httpError(400, `Director: the complete prompt is ${fitted.length - budget} characters over the ${budget} character budget. Shorten the overview, reference notes or cut descriptions. No shots or dialogue were truncated.`);
+  if (fitted.length <= maximum) return fitted;
+  const lengths = [
+    ["Camera Direction", cleanCamera], ["Shot List", compact], ["Scene Overview", overview],
+    ["Style Direction", cleanStyle], ["Continuity", cleanContinuity], ["Reference setup", referenceLines.join("\n")]
+  ].sort((a, b) => b[1].length - a[1].length);
+  const largest = lengths.slice(0, 2).filter(([, text]) => text).map(([label, text]) => `${label} (${text.length})`).join(", ");
+  throw httpError(400, `Director: the complete prompt is ${fitted.length - maximum} characters over the ${maximum} character budget. Longest sections: ${largest}. Shorten repeated directions or split the scene. No shots or dialogue were truncated.`);
 }
 
 function dedupeSkillDirectorLines(lines = []) {
@@ -10023,6 +10121,7 @@ function buildSkillDirectorPrompt({
         : "";
   const commonContext = [
     directorPlanningNotes({ action, visualStyle, videoModel, durationSeconds, aspectRatio, creativeFreedom, previousEnding, referenceVideoMode }),
+    skillDirectorBrevityDirective(action, videoModel),
     visualStyle ? filmDirectorVisualStyleTreatment(approach) : filmDirectorApproachDirective(approach),
     musicContext ? `Connected music timing context:\n${musicContext}\n${filmDirectorAudioPolicyPrompt("full", approach, true)}` : "",
     sceneName ? `Scene name:\n${sceneName}` : "",
@@ -10327,6 +10426,7 @@ async function runFilmDirectorDraft({
     });
     const revisionPrompt = [
       directorPlanningNotes({ action, visualStyle, videoModel, durationSeconds: effectiveDurationSeconds, aspectRatio, creativeFreedom, previousEnding, referenceVideoMode }),
+      skillDirectorBrevityDirective(action, videoModel),
       musicContext ? `Connected music is available (apply only for Music Video or Montage):\n${musicContext}\n${filmDirectorAudioPolicyPrompt("full", approach, true)}` : "No active music file is connected. Do not switch to Music Video; a connected audio file is required. Montage may remain without music.",
       referenceVideoMode === "extend"
         ? filmDirectorExtendInstructionForApproach(approach)
@@ -11064,7 +11164,7 @@ function filmDirectorVideoSampleTimes(duration = 0) {
 
 function skillDirectorVisionInstructionForType(type, visualStyle = false) {
   if (type === "character") {
-    return "For Character assets: Describe these images as concise visual prompt context for the subject characteristics.";
+    return "For Character assets: describe identity and physical characteristics concisely. The selected sheet supplies the outfit directly. Do not inventory clothing, footwear or accessories, or infer hidden garments.";
   }
   if (type === "location") {
     return "For Location assets: Describe these images as concise visual prompt context. Focus on setting, composition, lighting, palette, mood, materials, and any important details.";
@@ -13443,16 +13543,16 @@ function localPublicPathFromUrl(value) {
   throw new Error("This action can only read local NewtNode assets from uploads, outputs, bundled storyboard assets, or workflow packages.");
 }
 
-async function resolveLocalAssetPath(publicPath) {
+async function resolveLocalAssetPath(publicPath, saveContext) {
   const packageMatch = String(publicPath || "").match(/^\/workflow-assets\/([^/]+)\/(.+)$/);
   if (packageMatch) {
     const workflowId = decodeURIComponent(packageMatch[1] || "");
     const relativePath = safeRelativeAssetPath(decodeURIComponent(packageMatch[2] || ""));
-    const workflow = await findRegisteredWorkflowPackage(workflowId);
     if (!relativePath) throw new Error("Workflow package asset is not registered.");
+    const workflow = saveContext?.packages ? saveContext.packages.get(workflowId) : await findRegisteredWorkflowPackage(workflowId);
 
     const packageFilePath = workflow?.packagePath ? path.join(workflow.packagePath, relativePath) : "";
-    if (packageFilePath && existsSync(packageFilePath)) {
+    if (packageFilePath && (saveContext?.files?.has(packageFilePath) || existsSync(packageFilePath))) {
       return {
         fileName: path.basename(relativePath),
         filePath: packageFilePath

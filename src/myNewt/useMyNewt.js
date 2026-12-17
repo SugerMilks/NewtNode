@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { enabledEdges } from "../nodeAvailability.js";
 import { isCoverageNode } from "../coveragePresets.js";
 import { myNewtApi } from "../api/newtApi.js";
 import { myNewtInputSignature, myNewtLocalActionSignature, myNewtSettings, myNewtSnapshot, snapshotAssetUrls, validateMyNewtPatch } from "./contract.js";
@@ -13,6 +14,16 @@ import { myNewtCompletedRunRecord, myNewtReusableRun } from "./runReuse.js";
 import { useMyNewtRemote } from "./useMyNewtRemote.js";
 import { myNewtRequiresRunApproval } from "./review.js";
 import { refreshGenerationEstimate } from "../api/pricingEstimate.js";
+
+// Newt plans against live inputs, but checkpoints and graph edits retain all wires.
+function planningGraph(graph) {
+  if (!graph.nodes.some(node => node.data?.nodeDisabled || node.data?.skillDirectorDisabledInputs?.length)) return graph;
+  const nodes = graph.nodes.filter(node => !node.data?.nodeDisabled);
+  const ids = new Set(nodes.map(node => node.id));
+  return { ...graph, nodes, edges: enabledEdges(graph.nodes, graph.edges),
+    selectedNodeIds: graph.selectedNodeIds?.filter(id => ids.has(id)),
+    groups: graph.groups?.map(group => ({ ...group, nodeIds: group.nodeIds.filter(id => ids.has(id)) })) };
+}
 
 export function useMyNewt(adapter) {
   const live = useRef(adapter); live.current = adapter;
@@ -44,10 +55,10 @@ export function useMyNewt(adapter) {
     const timer = setTimeout(() => setCompletionBurst(""), MY_NEWT_BURST_MS);
     return () => clearTimeout(timer);
   }, [completionBurst]);
-  const snapshot = () => myNewtSnapshot({ ...live.current.getGraph(), projectId: live.current.projectId, projectName: live.current.projectName, catalog: live.current.catalog, presets: live.current.presets });
+  const snapshot = () => myNewtSnapshot({ ...planningGraph(live.current.getGraph()), projectId: live.current.projectId, projectName: live.current.projectName, catalog: live.current.catalog, presets: live.current.presets });
   const settings = myNewtSettings(agent?.data);
   const settingsKey = JSON.stringify(settings);
-  const localPreview = myNewtLocalAction(agent?.data.brief, { ...adapter.getGraph(), catalog: adapter.catalog, presets: adapter.presets }, agent?.data);
+  const localPreview = myNewtLocalAction(agent?.data.brief, { ...planningGraph(adapter.getGraph()), catalog: adapter.catalog, presets: adapter.presets }, agent?.data);
   useEffect(() => {
     if (!jobId || !agent) return;
     const timer = setTimeout(() => {
@@ -237,7 +248,7 @@ export function useMyNewt(adapter) {
   }
 
   async function control(action, note = "", remoteExpectation = null) {
-    if (controlling.current || !agent) return false;
+    if (controlling.current || !agent || agent.data.nodeDisabled) return false;
     controlling.current = true;
     controlError.current = "";
     setBusy(true); setError("");
@@ -255,7 +266,9 @@ export function useMyNewt(adapter) {
         }
         live.current.update(agent.id, { jobId: next.id, brief, myNewtNote: "" }); accept(next, true);
       } else if (action === "restore") {
-        if (!window.confirm("Restore the canvas to this task's starting checkpoint? Later canvas edits will be replaced. Generated files and provider charges will remain unchanged.")) return false;
+        if (!await adapter.ask({ kind: "restore", title: "Restore task checkpoint?", action: "Restore",
+          message: "The canvas will return to the start of this task, replacing later edits. Generated files and provider charges will remain unchanged." })) return false;
+        if (live.current.projectId !== identity.projectId) return false;
         const result = await myNewtApi.recover(jobId, identity);
         if (live.current.projectId !== identity.projectId) return false;
         live.current.restore(restoreMyNewtCheckpoint(result.checkpoint, live.current.getGraph()));

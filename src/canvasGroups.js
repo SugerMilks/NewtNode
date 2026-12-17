@@ -5,6 +5,14 @@ export function groupPortMatches(a, b) {
 
 export function groupOptions(group, nodeIds) {
   const members = new Set(nodeIds);
+  const expansionMoves = [];
+  if (members.size && !group.collapsed && Array.isArray(group.expansionMoves)) {
+    for (const move of group.expansionMoves) {
+      if (!["node", "group"].includes(move?.kind) || typeof move.id !== "string" || !move.id) continue;
+      const { kind, id, x, y, toX, toY } = move;
+      if ([x, y, toX, toY].every(Number.isFinite)) expansionMoves.push({ kind, id, x, y, toX, toY });
+    }
+  }
   const exposedPorts = [];
   for (const ref of Array.isArray(group.exposedPorts) ? group.exposedPorts : []) {
     if (members.has(ref?.nodeId) && typeof ref.port === "string" && ref.port &&
@@ -15,14 +23,17 @@ export function groupOptions(group, nodeIds) {
   return {
     ...(members.size && group.collapsed === true ? { collapsed: true } : {}),
     ...(members.size && group.locked === true ? { locked: true } : {}),
+    ...(expansionMoves.length ? { expansionMoves } : {}),
     ...(exposedPorts.length ? { exposedPorts } : {})
   };
 }
 
 export function remapGroupPorts(group, idMap) {
-  if (!group.exposedPorts) return {};
-  return { exposedPorts: group.exposedPorts.filter(ref => idMap.has(ref.nodeId))
-    .map(ref => ({ ...ref, nodeId: idMap.get(ref.nodeId) })) };
+  // Copies and imports do not own the original canvas's parked neighbors.
+  const options = group.expansionMoves ? { expansionMoves: undefined } : {};
+  if (group.exposedPorts) options.exposedPorts = group.exposedPorts.filter(ref => idMap.has(ref.nodeId))
+    .map(ref => ({ ...ref, nodeId: idMap.get(ref.nodeId) }));
+  return options;
 }
 
 export function groupPortChoices(groups, ref) {
@@ -53,7 +64,7 @@ export function canvasGroupView({ nodes, edges, groups }, getPort) {
     if (group.nodeIds.some(id => owner.has(id))) continue;
     const members = group.nodeIds.map(id => byId.get(id)).filter(Boolean);
     if (!members.length) continue;
-    const card = { group, members, input: [], output: [], connected: new Set() };
+    const card = { group, members, input: [], output: [], connected: new Set(), internalEdges: [] };
     cards.set(group.id, card);
     for (const member of members) owner.set(member.id, card);
   }
@@ -76,7 +87,7 @@ export function canvasGroupView({ nodes, edges, groups }, getPort) {
   }
   const visibleEdges = edges.filter(edge => {
     const from = owner.get(edge.from.nodeId), to = owner.get(edge.to.nodeId);
-    if (from && from === to) return false;
+    if (from && from === to) { from.internalEdges.push(edge); return false; }
     if (from) add(from, edge.from, "output", edge);
     if (to) add(to, edge.to, "input", edge);
     return true;

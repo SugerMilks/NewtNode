@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
+import { DirectorConfirmationContext } from "./DirectorConfirmation.jsx";
 import { Box, ChevronDown, ChevronRight, History, Lock, MessageSquareText, Plus, Unlock, WandSparkles, X } from "lucide-react";
 import { allowFileDrop, firstAcceptedFile, fullResolutionImageProps, mediaAccept, outputItemFromDataTransfer, previewImageUrl } from "../mediaAssets.js";
 import { updateFilmDirectorRevisionVersionSnapshot } from "../filmDirectorRevision.js";
@@ -6,6 +7,7 @@ import { applyFilmDirectorAudioPolicyToPrompt, filmDirectorAudioModeOptions, nor
 import { filmDirectorAspectRatioOptions, normalizeFilmDirectorAspectRatio } from "../filmDirectorAspectRatios.js";
 import { filmDirectorDurationOptions } from "../filmDirectorDurations.js";
 import { directorReview } from "../filmDirectorDirection.js";
+import { filmDirectorPromptWarning } from "../filmDirectorLimits.js";
 import { isHappyWanModel, happyWanResolutionOptions, happyWanAspectRatioOptions } from "../happyWan.js";
 import { filmDirectorApproachOptions, filmDirectorMusicVideoError, filmDirectorSupportsMusic, filmDirectorUsesMusic, normalizeFilmDirectorApproach } from "../filmDirectorApproaches.js";
 import { filmDirectorResolutionOptions, normalizeFilmDirectorResolution } from "../filmDirectorResolutions.js";
@@ -13,12 +15,11 @@ import {
   filmDirectorVideoModelOptions,
   normalizeFilmDirectorVideoModel
 } from "../filmDirectorVideoModels.js";
-import { directorBoardsReady, directorStageNames, filmDirectorApproachPatch, filmDirectorDirectionDefaults, filmDirectorDraftPatch, filmDirectorPlan } from "../filmDirectorPlan.js";
+import { directorBoardsReady, directorStageNames, directorUnusedInputs, filmDirectorApproachPatch, filmDirectorDirectionDefaults, filmDirectorDraftPatch, filmDirectorPlan } from "../filmDirectorPlan.js";
 import { updateFilmDirectorStageLock } from "../filmDirectorStageLocks.js";
 import {
   addFilmDirectorScene,
   filmDirectorPreviousEnding,
-  filmDirectorReferencedTags,
   filmDirectorReferenceVideoMode,
   filmDirectorSceneLimit,
   filmDirectorSceneTabs,
@@ -70,9 +71,17 @@ function connectedInputCount(incoming = {}, ports = []) {
   return ports.reduce((total, port) => total + (incoming[port]?.length || 0), 0);
 }
 
-function connectedInputSummary(items = [], fallback = "Add input") {
-  if (!items?.length) return fallback;
-  if (items.length > 1) return `${items.length} connected`;
+function connectedInputSummary(incoming, port, fallback, unused) {
+  const items = port === "musicIn" ? incoming[port]?.slice(-1) : incoming[port];
+  if (!items?.length) {
+    const muted = incoming.mutedInputs?.filter(({ edge }) => edge.to.port === port);
+    if (!muted?.length) return fallback;
+    return muted.every(({ source }) => source.data.nodeDisabled) ? "Disabled on canvas" : "Off in this scene";
+  }
+  if (items.length > 1) {
+    const used = items.filter(item => !unused.has(item)).length;
+    return used < items.length ? `${used} of ${items.length} used` : `${items.length} connected`;
+  }
   const source = items[0]?.source;
   const label = source?.data?.title || source?.data?.fileName || source?.data?.resultUrl?.split("/").pop() || "Connected";
   return String(label).replace(/\.[a-z0-9]+$/i, "").slice(0, 42);
@@ -118,6 +127,7 @@ function SkillDirectorCollapseButton({ collapsed, onClick, label }) {
 
 export function SkillDirectorNodeBody({
   node,
+  onUndoSnapshot,
   config,
   outputPort,
   incoming,
@@ -142,7 +152,6 @@ export function SkillDirectorNodeBody({
   const connectedCount = connectedInputCount(incoming, inputPorts.filter((port) => port.id !== "musicIn" || filmDirectorSupportsMusic(node.data.skillApproach)).map((port) => port.id));
   const sceneTabs = filmDirectorSceneTabs(node.data);
   const activeSceneId = node.data.skillDirectorActiveSceneId || sceneTabs.find((scene) => scene.active)?.id || sceneTabs[0]?.id || "scene-1";
-  const referencedTags = filmDirectorReferencedTags(node.data);
   const locks = skillDirectorDefaultLocks(node.data.skillDirectorLocks);
   const collapsed = skillDirectorDefaultCollapsed(node.data.skillDirectorCollapsed);
   const setupInputPort = (port) => running
@@ -153,6 +162,8 @@ export function SkillDirectorNodeBody({
   const plan = filmDirectorPlan(node.data, incoming, sourceLabel);
   const defaults = filmDirectorDirectionDefaults(node.data, incoming);
   const referenceItems = plan.references;
+  const unusedInputs = directorUnusedInputs(node.data, incoming, sourceLabel, referenceItems);
+  const inputSummary = (port, fallback) => connectedInputSummary(incoming, port, fallback, unusedInputs);
   const styleConnected = Boolean(incoming.styleIn?.length);
   const visualStyle = node.data.skillDirectorVisualStyle === true;
   const continuing = node.data.skillDirectorContinue === true;
@@ -176,7 +187,8 @@ export function SkillDirectorNodeBody({
     : running ? { ...musicInputPort, disabled: true, disabledReason: "Wait for the Director task to finish" } : setupInputPort(musicInputPort);
   const musicError = filmDirectorMusicVideoError({ approach: approachValue, audioInputs: musicInputs, videoModel: videoModelValue });
   const referenceVideoOptions = normalizeFilmDirectorReferenceVideoOptions(node.data.skillDirectorReferenceVideoOptions);
-  const referenceVideoMode = filmDirectorReferenceVideoMode(referenceVideoOptions);
+  const referenceVideoMode = incoming.mutedInputs?.some(({ edge }) => edge.to.port === "referenceVideoIn") && !incoming.referenceVideoIn?.length
+    ? "" : filmDirectorReferenceVideoMode(referenceVideoOptions);
   const referenceVideoBlueprint = normalizeFilmDirectorReferenceVideoBlueprint(node.data.skillDirectorReferenceVideoBlueprint);
   const hasReferenceVideo = Boolean(incoming.referenceVideoIn?.length);
   const hasVideoClip = (incoming.referenceVideoIn || []).some(entry => entry.url ?? entry.source?.data?.resultUrl);
@@ -186,6 +198,7 @@ export function SkillDirectorNodeBody({
   const motionDirection = node.data.motionDirection?.trim() ? node.data.motionDirection : node.data.motionBrief || "";
   const shotList = formatSkillDirectorShotListDisplay(node.data.shotList || "");
   const built = Boolean(node.data.skillDirectorBuilt && node.data.resultText?.trim() && !node.data.skillDirectorOutputStale && !plan.inputsChanged);
+  const lengthWarning = built && filmDirectorPromptWarning(videoModelValue, node.data.resultText);
   const review = directorReview({ shotList: built || !plan.steps.includes("shotList") ? shotList : "", sceneOverview,
     motionDirection, styleDirection, shotCount: shotValue,
     durationSeconds: durationValue, referenceMode: referenceVideoMode, connectedMusic: usesMusic,
@@ -281,9 +294,14 @@ export function SkillDirectorNodeBody({
       skillDirectorReferenceVideoBlueprint: normalizeFilmDirectorReferenceVideoBlueprint()
     }, ["style", "motion", "shotList"]);
   }, [hasReferenceVideo, referenceVideoMode, locks.setup]);
-  const changeApproach = value => {
-    const patch = filmDirectorApproachPatch(node.data, value, incoming, () =>
-      window.confirm("Refresh Style Direction from the Mood Board for the new Approach? This older scene has no edit history for the style. Cancel keeps the existing text."));
+  const askDirector = useContext(DirectorConfirmationContext);
+  const changeApproach = async value => {
+    let patch = filmDirectorApproachPatch(node.data, value, incoming);
+    if (patch === null) {
+      const refresh = await askDirector(node.id);
+      if (refresh === null) return;
+      patch = filmDirectorApproachPatch(node.data, value, incoming, refresh);
+    }
     if (!patch.skillApproach) return;
     onUpdate(node.id, patch);
     if (!patch.skillDirectorStaleStages.refreshBoardStyle || !directorBoardsReady(incoming)) return;
@@ -332,6 +350,7 @@ export function SkillDirectorNodeBody({
       skillDirectorLockedEnding: "",
       skillDirectorDirectionSources: {},
       skillDirectorStaleStages: {},
+      skillDirectorDisabledInputs: [],
       ...version.snapshot,
       skillVideoModel: normalizeFilmDirectorVideoModel(version.snapshot.skillVideoModel),
       skillApproach: normalizeFilmDirectorApproach(version.snapshot.skillApproach),
@@ -531,38 +550,46 @@ export function SkillDirectorNodeBody({
             <div className="skill-director-input-rows" aria-label="Director inputs">
               <NodeRow label="Character" inputPort={setupInputPort(characterInputPort)} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
                 <button type="button" disabled={running || locks.setup} className={incoming.characterIn?.length ? "connected-field" : ""}>
-                  {connectedInputSummary(incoming.characterIn, "Add character")}
+                  {inputSummary("characterIn", "Add character")}
                 </button>
               </NodeRow>
               <NodeRow label="Location" inputPort={setupInputPort(locationInputPort)} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
                 <button type="button" disabled={running || locks.setup} className={incoming.locationIn?.length ? "connected-field" : ""}>
-                  {connectedInputSummary(incoming.locationIn, "Add location")}
+                  {inputSummary("locationIn", "Add location")}
                 </button>
               </NodeRow>
               <NodeRow label="Props" inputPort={setupInputPort(elementInputPort)} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
                 <button type="button" disabled={running || locks.setup} className={incoming.imageIn?.length ? "connected-field" : ""}>
-                  {connectedInputSummary(incoming.imageIn, "Add props")}
+                  {inputSummary("imageIn", "Add props")}
                 </button>
               </NodeRow>
               <NodeRow label="Mood Board" inputPort={setupInputPort(styleInputPort)} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
                 <button type="button" disabled={running || locks.setup} className={styleConnected ? "connected-field" : ""}>
-                  {connectedInputSummary(incoming.styleIn, "Add mood board")}
+                  {inputSummary("styleIn", "Add mood board")}
                 </button>
                 {styleConnected && <DirectorVisualStyle approach={approachValue} enabled={visualStyle} disabled={running || locks.setup}
                   onChange={skillDirectorVisualStyle => onUpdate(node.id, { skillDirectorVisualStyle })} />}
               </NodeRow>
               <NodeRow label="Video" inputPort={setupInputPort(referenceVideoInputPort)} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
                 <button type="button" disabled={running || locks.setup} className={hasReferenceVideo ? "connected-field" : ""}>
-                  {connectedInputSummary(incoming.referenceVideoIn, "Optional video context direction")}
+                  {inputSummary("referenceVideoIn", "Optional video context direction")}
                 </button>
               </NodeRow>
               <NodeRow label="Music" inputPort={musicPort} node={node} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput} connectedPortKeys={connectedPortKeys}>
                 <button type="button" disabled={musicPort.disabled} title={!musicAvailable ? musicPort.disabledReason : undefined} className={musicInputs.some((item) => item.url) ? "connected-field" : ""}>
-                  {connectedInputSummary(incoming.musicIn?.slice(-1), musicVideo ? "Connect required audio" : "Optional music track")}
+                  {inputSummary("musicIn", musicVideo ? "Connect required audio" : "Optional music track")}
                 </button>
               </NodeRow>
             </div>
             {musicError && <p role="alert" className="error">{musicError}</p>}
+            {node.data.skillDirectorDisabledInputs?.length > 0 && (
+              <button type="button" className="skill-director-secondary-run" disabled={running || locks.setup}
+                title={locks.setup ? "Unlock Scene Setup to clear saved input exclusions" : "Clear this scene's saved exclusions and follow its references"}
+                onClick={() => {
+                  onUndoSnapshot?.();
+                  onUpdate(node.id, { skillDirectorDisabledInputs: [] });
+                }}>Use Automatic Inputs</button>
+            )}
 
             <DirectorVideoOptions approach={approachValue} mode={referenceVideoMode} connected={hasReferenceVideo}
               hasClip={hasVideoClip} disabled={running || locks.setup} onChange={updateReferenceVideoMode} />
@@ -587,16 +614,10 @@ export function SkillDirectorNodeBody({
                   const referenceNotes = node.data.skillReferenceNotes || {};
                   const hasCustomNote = Object.prototype.hasOwnProperty.call(referenceNotes, reference.key);
                   const noteValue = hasCustomNote ? referenceNotes[reference.key] : "";
-                  const referenceUsed = plan.used.has(reference.tag.slice(1).toLowerCase());
-                  const hasReferenceSelection = Boolean(
-                    node.data.skillDirectorBuilt ||
-                    referencedTags.size ||
-                    (Array.isArray(node.data.lastRunReferenceTags) && node.data.lastRunReferenceTags.length)
-                  );
                   return (
                     <label
                       key={reference.key}
-                      className={`skill-director-reference-row ${hasReferenceSelection && !referenceUsed ? "unused" : "used"}`}
+                      className={`skill-director-reference-row ${unusedInputs.has(reference.entry) ? "unused" : "used"}`}
                     >
                       <span title={`${reference.group}: ${reference.label}`}>{reference.tag}</span>
                       <input
@@ -793,6 +814,7 @@ export function SkillDirectorNodeBody({
         {running ? "Running..." : node.data.resultText?.trim() ? "Update Final Prompt" : "Build Final Prompt"}
       </button>
 
+      {lengthWarning && <small role="status" className="skill-director-pending">{lengthWarning}</small>}
       {node.data.resultText && (
         <details
           className="skill-director-output"
