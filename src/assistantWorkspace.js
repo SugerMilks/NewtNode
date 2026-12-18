@@ -96,7 +96,7 @@ export function assistantWorkspace(node, nodes, edges, byNode, target, revisionS
 export function assistantTurnMode(message) {
   const text = message.trim().toLowerCase().replaceAll("\u2019", "'")
     .replace(/^(?:(?:please|can you|could you|would you) +)+/, "");
-  if (/^(?:how (?:can|do|would|should|does|to)|where (?:is|are|can|do)|why (?:is|are|does|can|won't|can't|isn't|did|didn't|doesn't)|which (?:node|model|setting)|explain|show me how|tell me how)\b/.test(text)
+  if (/^(?:should (?:i|we)|how (?:can|do|would|should|does|to)|where (?:is|are|can|do)|why (?:is|are|does|can|won't|can't|isn't|did|didn't|doesn't)|which (?:node|model|setting)|explain|show me how|tell me how)\b/.test(text)
     || /^(?:what(?:'s| is| are| does| do)|can i|compare)\b.*\b(?:newtnode|node|model|preview|compare|settings?|creative range|directorial freedom|explore|director|storyboard|editor|mood board|prompt output|workflow|difference)\b/.test(text)) return "advice";
   if (/^(?:generate|render) (?:this|that|my|the current) prompt[.!?]*$/.test(text)) return "creative";
   const deliverable = text.split(/\b(?:from|using|based on|with)\b/, 1)[0];

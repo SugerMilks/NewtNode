@@ -1,4 +1,5 @@
 import React from "react";
+import { useEditorPointer } from "./useEditorPointer.js";
 import { clampCurveNumber, curveGeometry, maxCurvePoints, moveCurveHandle, sortedCurvePoints } from "../imageAdjustments.js";
 import "./toneCurveGraph.css";
 
@@ -31,14 +32,8 @@ export function ToneCurveGraph({ points, onChange, onCommit, dragRef, disabled, 
   const active = anchors[selected];
   const handles = ["left", "right"].filter(side => active?.[side]);
 
-  React.useEffect(() => {
-    const cancel = () => dragRef.current?.cancel();
-    window.addEventListener("blur", cancel);
-    return () => {
-      window.removeEventListener("blur", cancel);
-      dragRef.current = null;
-    };
-  }, [dragRef]);
+  useEditorPointer(dragRef, event => dragRef.current.move(event), cancel => dragRef.current.finish(cancel));
+  React.useEffect(() => () => { dragRef.current = null; }, [dragRef]);
 
   function begin(event, index, side) {
     if (event.button !== 0 || disabled || dragRef.current) return;
@@ -66,6 +61,7 @@ export function ToneCurveGraph({ points, onChange, onCommit, dragRef, disabled, 
     // deliberately wider than the visible point.
     const drag = {
       pointerId,
+      element: currentTarget,
       latest: start,
       move(e) {
         const dx = (e.clientX - clientX) * 100 / rect.width;
@@ -158,9 +154,6 @@ export function ToneCurveGraph({ points, onChange, onCommit, dragRef, disabled, 
         className="curves-plot"
         onPointerDown={event => begin(event)}
         onPointerMove={event => currentDrag(event)?.move(event)}
-        onPointerUp={event => currentDrag(event)?.finish(false)}
-        onPointerCancel={event => currentDrag(event)?.cancel()}
-        onLostPointerCapture={event => currentDrag(event)?.cancel()}
       >
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {[25, 50, 75].map(position => (

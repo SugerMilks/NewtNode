@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { createServer } from "vite";
 import { createLayersService } from "../server/image-layers.js";
+import { sameRasterLayers } from "../src/rasterLayerSelection.js";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const directory = await mkdtemp(path.join(tmpdir(), "newtnode-image-editor-"));
@@ -32,9 +33,11 @@ try {
 
   await page.route("**/editor-*.png", async route => route.fulfill({ contentType: "image/png", body: await readFile(path.join(directory, path.basename(new URL(route.request().url()).pathname))) }));
   let failSave = false, failUpload = false, holdUpload = false, heldUpload;
+  let releaseEdit;
+  const editGate = new Promise(resolve => { releaseEdit = resolve; });
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), reply = data => route.fulfill({ contentType: "application/json", body: JSON.stringify(data) });
-    if (url.pathname === "/api/health") return reply({ routes: { imageEditingLayers: true, imageEditingLayerMethods: true, nanoBanana3: true, nanoBanana3Krea: true, gptImage26: true, gptImage26Settings: true, imageLayers: true, imageLayersRotation: true } });
+    if (url.pathname === "/api/health") return reply({ routes: { imageEditingLayers: true, imageEditingLayerMethods: true, nanoBanana3: true, nanoBanana3Krea: true, gptImage26: true, gptImage26Settings: true, imageLayers: true, imageLayersRotation: true, imageLayerSeparation: true, nanoBanana3Layers: true } });
     if (url.pathname === "/api/node/upload-asset") {
       const form = await new Response(route.request().postDataBuffer(), { headers: { "content-type": route.request().headers()["content-type"] } }).formData();
       uploadForms.push(form);
@@ -51,6 +54,7 @@ try {
     }
     if (url.pathname === "/api/node/edit-image") {
       const form = await new Response(route.request().postDataBuffer(), { headers: { "content-type": route.request().headers()["content-type"] } }).formData(); edits.push(form);
+      await editGate;
       return reply({ item: { url: "/outputs/editor-edited.png", alphaUrl: "/outputs/editor-edited.png", preserveAlpha: true, type: "image", width: 200, height: 280, label: "Layer Edit", model: "Nano Banana 3" } });
     }
     unexpected.push(url.pathname); return route.abort();
@@ -161,13 +165,32 @@ try {
   const composite = await sharp(await readFile(path.join(directory, path.basename(published)))).metadata();
   assert.equal(composite.width, 800); assert.equal(composite.height, 450);
   await button("Close Image Editor").click(); assert.equal(await page.locator('[data-port-id="imageOut"]').isEnabled(), true);
-  await button("Change upstream image").click(); await waitLayers(3); await button("Open Editor").click();
+  const attach = source => page.evaluate(source => window.editorQa.attach(source), source);
+  const linked = { key: "subject:imageOut", label: "Subject", url: "/uploads/editor-subject.png" };
+  const replacement = { ...linked, url: "/uploads/editor-updated.png" };
+  const waitSubject = url => page.waitForFunction(url => JSON.parse(localStorage.getItem("qa-image-editor")).imageEditorDocument.layers[1].url === url, url);
+  const beforeSwap = await state();
+  await button("Change upstream image").click(); await waitSubject(replacement.url); await button("Open Editor").click();
   assert.equal(await button("Connected images").count(), 0);
-  assert.equal((await state()).imageEditorDocument.layers[1].url, "/uploads/editor-subject.png");
-  console.log("Checking source updates and persistence");
-  assert.equal((await state()).resultUrl, published);
-  await undo(); await waitLayers(2); await redo(); await waitLayers(3);
-  await button("Close Image Editor").click(); await page.reload(); await button("Open Editor").click(); await waitLayers(3);
+  console.log("Live image swaps in closed and open editors, Undo/Redo, Reset and reload");
+  const swapped = await state();
+  assert.deepEqual(swapped.imageEditorDocument.layers, beforeSwap.imageEditorDocument.layers.map(layer =>
+    layer.id === subjectId ? { ...layer, url: replacement.url } : layer));
+  assert.deepEqual(swapped.imageEditorPublished, beforeSwap.imageEditorPublished);
+  assert.deepEqual(swapped.imageEditorVersions, beforeSwap.imageEditorVersions);
+  assert.equal(await button("Reset Layer Image").isDisabled(), true);
+  await undo(); await waitSubject(linked.url); assert.equal(await button("Reset Layer Image").isDisabled(), true);
+  await redo(); await waitSubject(replacement.url);
+  await button("Close Image Editor").click(); await page.reload(); await waitSubject(linked.url);
+  await button("Open Editor").click();
+  await attach({ ...replacement, key: "third:imageOut" }); await waitLayers(3);
+  const three = (await state()).imageEditorDocument.layers;
+  await attach(replacement); await waitSubject(replacement.url);
+  assert.deepEqual((await state()).imageEditorDocument.layers, [three[0], { ...three[1], url: replacement.url }, three[2]]);
+  await undo(); await waitSubject(linked.url); await redo(); await waitSubject(replacement.url);
+  await attach(linked); await waitSubject(linked.url);
+  assert.deepEqual((await state()).imageEditorDocument.layers, three);
+  assert.ok(await page.locator(`.layers-list-row[data-layer-id="${three[2].id}"]`).evaluate(el => el.classList.contains("selected")));
   assert.equal((await state()).imageEditorDocument.layers[1].x, 301); assert.equal((await state()).resultUrl, published);
   await button("AI Edit Layer").click(); assert.equal(await page.getByLabel("Layer edit prompt", { exact: true }).inputValue(), "");
   assert.equal(await button("Generate Edit").isDisabled(), true);
@@ -175,7 +198,24 @@ try {
   assert.equal(await page.getByLabel("Layer edit model", { exact: true }).inputValue(), "Nano Banana 3");
   assert.equal(await button("Edit Image").count(), 0); assert.equal(await page.getByRole("dialog").count(), 1);
   const beforeEdit = (await state()).imageEditorDocument;
-  await button("Generate Edit").click(); await button("Apply Layer Edit").click(); await waitLayers(3);
+  const submitted = page.waitForRequest("**/api/node/edit-image");
+  await button("Generate Edit").click(); await submitted;
+  await button("Close Image Editor").click();
+  const editorStatus = page.locator(".image-editor-node-actions [role=status]");
+  await editorStatus.filter({ hasText: "Generating layer edit" }).waitFor();
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+  await button("Change upstream image").click();
+  await button("Open Editor").click();
+  await page.getByRole("status", { name: "Generating layer edit" }).waitFor();
+  await attach(linked);
+  assert.ok(await page.getByLabel("Export", { exact: true }).isDisabled());
+  await page.keyboard.press("Escape");
+  await editorStatus.waitFor();
+  releaseEdit();
+  await editorStatus.filter({ hasText: "Edit ready to review" }).waitFor();
+  assert.deepEqual((await state()).imageEditorDocument, beforeEdit);
+  await button("Open Image Editor").click();
+  await button("Apply Layer Edit").click(); await waitLayers(3);
   assert.equal(edits.length, 1); assert.equal(edits[0].get("preserveAlpha"), "true"); assert.equal(edits[0].get("prompt"), "Make the lighting softer");
   assert.equal((await state()).imageEditorDocument.layers[2].url, "/outputs/editor-edited.png");
   assert.deepEqual((await state()).imageEditorDocument.layers.slice(0, 2), beforeEdit.layers.slice(0, 2));
@@ -270,7 +310,6 @@ try {
   const preview = await button("Open Image Editor").boundingBox(); assert.ok(Math.abs(preview.width / preview.height - .5) < .01, "portrait preview preserves its aspect ratio");
   console.log("Automatic imports retain layers after disconnect, deletion, Undo and reload");
   await page.setViewportSize({ width: 1440, height: 1000 }); await button("Open Editor").click();
-  const attach = source => page.evaluate(source => window.editorQa.attach(source), source);
   const disconnect = key => page.evaluate(key => window.editorQa.disconnect(key), key);
   const attached = { key: "attached:imageOut", label: "Attached image", url: "/uploads/editor-subject.png" };
   const originalLayers = (await state()).imageEditorDocument.layers;
@@ -418,6 +457,56 @@ try {
   await redo(); assert.deepEqual((await state()).imageEditorDocument, expectedReset);
   assert.equal((await state()).resultUrl, resetPersistenceData.resultUrl);
   assert.equal(saves.length, beforeDrops.saves); assert.equal(edits.length, beforeDrops.edits);
+  console.log("A hidden separation keeps its result without mutating the draft or taking focus");
+  await page.evaluate(() => localStorage.removeItem("qa-image-editor"));
+  await page.goto(url); await waitLayers(2); await button("Open Editor").click();
+  let separations = 0, releaseSeparation;
+  const separationGate = new Promise(resolve => { releaseSeparation = resolve; });
+  await page.route("**/api/node/image-layers", async route => {
+    const { requestId, sourceUrl, sourceOpacity } = route.request().postDataJSON();
+    separations++; await separationGate;
+    await route.fulfill({ json: { requestId, status: "completed", document: {
+      id: requestId, name: "Separation", sourceUrl, width: 200, height: 280,
+      layerSeparation: { sourceUrl, sourceOpacity, alphaProtected: true },
+      layers: ["Left", "Right"].map(name => ({ id: name, name, url: sourceUrl, x: 0, y: 0, width: 200, height: 280, opacity: 1, visible: true, locked: false })),
+      items: [{ type: "image", url: sourceUrl }]
+    } } });
+  });
+  await button("Separate Layer").click();
+  const beforeSeparation = (await state()).imageEditorDocument;
+  await page.locator(".raster-layer-separation").getByRole("button", { name: "Separate Layer", exact: true }).click();
+  await button("Close Image Editor").click();
+  await editorStatus.filter({ hasText: "Separating layer" }).waitFor();
+  await button("Change upstream image").click(); releaseSeparation();
+  await editorStatus.filter({ hasText: "Layers ready" }).waitFor();
+  assert.ok(await button("Change upstream image").evaluate(el => el === document.activeElement));
+  assert.deepEqual((await state()).imageEditorDocument, beforeSeparation);
+  await button("Open Editor").click(); await waitLayers(4);
+  assert.equal(separations, 1);
+  const separated = (await state()).imageEditorDocument;
+  assert.equal(separated.folders.length, 1);
+  assert.equal(separated.layers[1].locked, true);
+  assert.equal(separated.layers[1].url, linked.url);
+  await button("Unlock Subject").click(); await waitSubject(replacement.url);
+  assert.ok(sameRasterLayers((await state()).imageEditorDocument.layers.slice(2), separated.layers.slice(2)));
+  await page.locator(`.layers-list-row[data-layer-id="${separated.layers[0].id}"]`).click();
+  assert.equal((await state()).imageEditorPublished, null);
+
+  console.log("Background errors retain the prompt and leave the document untouched");
+  let rejectEdit;
+  const failureGate = new Promise(resolve => { rejectEdit = resolve; });
+  await page.route("**/api/node/edit-image", async route => {
+    await failureGate;
+    await route.fulfill({ status: 502, json: { error: "Simulated failure" } });
+  });
+  const beforeFailure = (await state()).imageEditorDocument;
+  await button("AI Edit Layer").click();
+  await page.getByLabel("Layer edit prompt", { exact: true }).fill("Keep this prompt");
+  await button("Generate Edit").click(); await button("Close Image Editor").click();
+  rejectEdit(); await editorStatus.filter({ hasText: "Check layer edit" }).waitFor();
+  await button("Open Editor").click(); await page.getByRole("alert").filter({ hasText: "Simulated failure" }).waitFor();
+  assert.equal(await page.getByLabel("Layer edit prompt", { exact: true }).inputValue(), "Keep this prompt");
+  assert.deepEqual((await state()).imageEditorDocument, beforeFailure);
   assert.deepEqual(errors, []); assert.deepEqual(unexpected, []);
   console.log(JSON.stringify({ ok: true, saves: saves.length, mockedEdits: edits.length, paidCalls: 0, screenshots: directory }));
 } finally { await browser?.close(); await server.close(); }

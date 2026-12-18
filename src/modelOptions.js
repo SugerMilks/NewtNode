@@ -144,6 +144,19 @@ export const shotPresetNames = Object.keys(shotPresetPrompts);
 export const lensPresetNames = Object.keys(lensPresetPrompts);
 export const typePresetNames = Object.keys(typePresetPrompts);
 
+export function imageCameraInstruction({ shotPreset, lensPreset, typePreset }) {
+  const settings = [shotPresetPrompts[shotPreset], lensPresetPrompts[lensPreset], typePresetPrompts[typePreset]].filter(Boolean);
+  if (!settings.length) return "";
+  return `CAMERA COMPOSITION REQUIREMENT: Use the connected Camera node as the authority for final framing and lens perspective. ${settings.join(" ")} Apply these camera choices to the complete final scene, including any connected character. Identity, wardrobe, style, and mood board guidance must preserve this composition rather than replace or weaken it.`;
+}
+
+export const transferPromptSuffix =
+  "Use the connected visual style reference only for overall style, color grading, texture, contrast, and image qualities. Do not take elements, subjects, or compositional framing from that reference directly; transfer only the abstract visual style to the generation.";
+
+export function moodBoardAspectInstruction(ratio, fileName) {
+  return `Generate the final image in the Image Model node's selected ${ratio} aspect ratio. Do not copy ${fileName}'s collage layout or aspect ratio into the final image.`;
+}
+
 export const qwenCameraDefaults = {
   horizontalAngle: 90,
   verticalAngle: 0,

@@ -26,6 +26,7 @@ const options = select => React.Children.toArray(select.props.children).map(opti
 function editor(t, data = {}, provider = "fal") {
   t.mock.method(React, "useEffect", () => {});
   t.mock.method(React, "useRef", value => ({ current: value }));
+  t.mock.method(React, "useMemo", create => create());
   let node = { id: "image-qa", type: "imageModel", data: normalizeImageModelData({ model, prompt: "A cinematic room", ...data }) };
   return { get node() { return node; }, render() { return NodeBody({ node, incoming: {}, incomingByNode: {}, connectedPortKeys: new Set(), imageModelOptions, generationProvider: provider, onRun() {},
     onUpdate: (_id, patch) => { node = { ...node, data: { ...node.data, ...patch } }; } }); } };

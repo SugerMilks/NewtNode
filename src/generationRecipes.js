@@ -6,7 +6,10 @@ import { assetFromOutputItem, isLocalDraggableMediaUrl } from "./mediaAssets.js"
 import { characterOutputSheetVariant, customCharacterSheetId, generatedCharacterSheetId } from "./characterSheetLibrary.js";
 import { lookSnapshot } from "./looks.js";
 import { activeFilmStillGrade } from "./filmStillGrade.js";
-import { imageModelOptions, videoModelOptions } from "./modelOptions.js";
+import { batchPlan, hasBatchInputs } from "./batchNode.js";
+import { styleGradePresetPrompts } from "./styleGrade.js";
+import { imageModelOptions, videoModelOptions, stylePresetPrompts, imageCameraInstruction, shotPresetNames, lensPresetNames,
+  typePresetNames, moodBoardAspectInstruction, transferPromptSuffix } from "./modelOptions.js";
 
 const settingsKeys = ["model", "aspectRatio", "resolution", "quality", "thinkingLevel", "planningEffort", "background",
   "duration", "seedanceTask", "seedanceDraft", "generateAudio", "seed"];
@@ -70,11 +73,16 @@ function promptRecipeInputs(connections, readText, job) {
   });
 }
 
+const textInput = text => ({ port: "promptIn", kind: "plainText", title: nodeTypeLabel("plainText"), text });
+
 export function imageRecipe({ node, prompt, aspectRatio, imagePromptItems, recipeContext = {} }) {
   const { incoming = {}, provider, originalPrompt, readText, job } = recipeContext;
   const promptInputs = promptRecipeInputs(incoming.promptIn, readText, job);
   const compiled = originalPrompt === undefined || (incoming.imagePromptIn || []).some(({ source }) => source.type === "composer");
   const inputs = !compiled && promptInputs.map(input => input.text).join("\n") === originalPrompt ? [...promptInputs] : [];
+  // A standalone copy of a Batch render should have an editable brief even
+  // when the model's prompt was typed inline instead of supplied by a wire.
+  if (recipeContext.batch && !compiled && originalPrompt && !inputs.length) inputs.push(textInput(originalPrompt));
   for (const type of Object.keys(controls)) {
     const port = type + "In";
     for (const { source } of incoming[port] || []) {
@@ -157,10 +165,15 @@ export function historyImageRecipe(body) {
   return { ...pick(saved, ["version", "type", "prompt", "title", "settings", "inputs", "provider", "batchCount"]), compiled: false };
 }
 
+export function hasEditableImageRecipe(item) {
+  const saved = item?.generationRecipe;
+  return saved?.version === 2 && !saved.compiled && usableRecipe(saved, "imageModel");
+}
+
 // A thumbnail may be a preview, a dragged copy or on another canvas. Only use
 // the matching output, never the currently selected variation of its owner.
 export function projectRecipeItem(item, nodes, byNode, readText, verifyCompiled) {
-  if (item.type !== "image" || item.generationRecipe?.version === 2) return item;
+  if (item.type !== "image" || hasEditableImageRecipe(item)) return item;
   for (const node of nodes) {
     if (node.type !== "imageModel") continue;
     const pinned = node.data.pinnedOutput;
@@ -170,25 +183,81 @@ export function projectRecipeItem(item, nodes, byNode, readText, verifyCompiled)
     if (!usableRecipe(saved, "imageModel")) continue;
     if (saved.version === 2) return found;
     const incoming = byNode[node.id] || {};
-    const prompts = promptRecipeInputs(incoming.promptIn, readText);
-    const raw = prompts.map(input => input.text).join("\n") || node.data.prompt;
-    if (saved.compiled) {
-      if (!raw || !verifyCompiled?.(saved, node, incoming, raw)) return found;
-    } else if (!prompts.length || raw !== saved.prompt) return found;
-    return { ...found, generationRecipe: { ...saved, version: 2, compiled: false, prompt: raw, inputs: [...prompts, ...saved.inputs] } };
+    // A Batch title is not a prompt. Resolve its lanes just like generation;
+    // never infer a row from a carousel index or the current row ordering.
+    const batched = hasBatchInputs(incoming);
+    const rows = batched ? batchPlan(incoming, byNode).rows : [incoming];
+    for (const row of rows) {
+      const prompts = promptRecipeInputs(row.promptIn, readText);
+      const raw = prompts.map(input => input.text).join("\n") || node.data.prompt;
+      if (!raw || (saved.compiled ? !verifyCompiled?.(saved, node, row, raw) : raw !== saved.prompt)) continue;
+      if (!prompts.length && batched) prompts.push(textInput(raw));
+      if (!prompts.length && !saved.compiled) continue;
+      return { ...found, generationRecipe: { ...saved, version: 2, compiled: false, prompt: raw, inputs: [...prompts, ...saved.inputs] } };
+    }
+    if (batched && !saved.compiled && saved.prompt) {
+      return { ...found, generationRecipe: { ...saved, version: 2, inputs: [textInput(saved.prompt), ...saved.inputs] } };
+    }
+    return found;
   }
   return item;
+}
+
+function recordedCamera(block) {
+  if (!block.startsWith("CAMERA COMPOSITION REQUIREMENT:")) return null;
+  for (const shotPreset of shotPresetNames) {
+    for (const lensPreset of lensPresetNames) {
+      for (const typePreset of typePresetNames) {
+        const values = { shotPreset, lensPreset, typePreset };
+        if (imageCameraInstruction(values) === block) return values;
+      }
+    }
+  }
+  return null;
+}
+
+// Older Image Model history only recorded the expanded prompt. Peel off
+// exact standard suffixes in reverse assembly order, never free-form prose.
+function standardImageInputs(prompt, settings) {
+  let raw = prompt;
+  const inputs = [];
+  const pop = block => {
+    if (!block || !raw.endsWith("\n\n" + block)) return false;
+    raw = raw.slice(0, -block.length - 2);
+    return true;
+  };
+  const split = raw.lastIndexOf("\n\n");
+  const camera = split < 0 ? null : recordedCamera(raw.slice(split + 2));
+  if (camera) {
+    inputs.push({ port: "cameraIn", values: camera });
+    raw = raw.slice(0, split);
+  }
+  const board = "MOOD_BOARD.png";
+  if (Array.isArray(settings.imagePromptLabels) && settings.imagePromptLabels.includes(board) && settings.aspectRatio) {
+    // A filename alone cannot identify the original board. Reattaching it
+    // supplies these instructions automatically; keep it listed as missing.
+    pop(transferPromptSuffix + "\n\n" + moodBoardAspectInstruction(settings.aspectRatio, board));
+  }
+  const preset = choices => Object.keys(choices).find(name => pop(choices[name])) || "None";
+  const gradePreset = preset(styleGradePresetPrompts), stylePreset = preset(stylePresetPrompts);
+  if (stylePreset !== "None" || gradePreset !== "None") inputs.push({ port: "styleIn", values: { stylePreset, gradePreset } });
+  if (!raw.trim() || (raw === prompt && settings.imagePromptCount == null)) return null;
+  return { prompt: raw, inputs: [textInput(raw), ...inputs], compiled: false };
 }
 
 export function resultRecipe(item, history) {
   const prior = history?.settings || {};
   const type = item.type === "video" ? "videoModel" : "imageModel";
-  const saved = [item?.generationRecipe, history?.generationRecipe].find(value => usableRecipe(value, type));
+  const saved = (type === "imageModel" && [item, history].find(hasEditableImageRecipe)?.generationRecipe)
+    || [item?.generationRecipe, history?.generationRecipe].find(value => usableRecipe(value, type));
   const usable = Boolean(saved);
   const settings = settingsOf(usable ? saved.settings : { ...pick(history, ["seed", "duration"]), ...prior, ...item.exploreSettings,
     model: item.exploreSettings?.model || item.model || prior.model || history?.modelName });
+  const raw = item.prompt || history?.prompt || "";
+  const recovered = !usable && type === "imageModel" && prior.model && !item.exploreSettings && raw === history?.prompt && typeof raw === "string"
+    ? standardImageInputs(raw, prior) : null;
   const recipe = usable ? saved : { type, partial: true, compiled: true,
-    prompt: item.prompt || history?.prompt || "", inputs: [], missingLabels: prior.imagePromptLabels };
+    prompt: raw, inputs: [], missingLabels: prior.imagePromptLabels, ...recovered };
   const prompt = typeof recipe.prompt === "string" ? recipe.prompt : "";
   const submitted = history?.submittedPrompt || recipe.submitted || history?.prompt;
   return { ...recipe, prompt, settings, type, cost: item.cost ?? history?.cost,

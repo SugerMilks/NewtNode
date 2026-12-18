@@ -76,7 +76,12 @@ try {
     g = await resize(corner, 1.2); await finish(); const after = await doc(); checkCenter(g.before, after, g.ids);
     assert.equal(after.layers[1].rotation, 30); await undo();
   }
-  for (const cancel of ["Escape", "blur", "pointercancel", "lostpointercapture"]) {
+  g = await resize("se", 1.2);
+  const expanded = await doc();
+  await g.handle.evaluate(el => el.releasePointerCapture(1));
+  await finish(); assert.deepEqual((await doc()).layers, expanded.layers, "capture loss is not a cancellation");
+  await undo(); assert.deepEqual((await doc()).layers, g.before.layers);
+  for (const cancel of ["Escape", "blur", "pointercancel"]) {
     g = await resize("se", 1.2);
     if (cancel === "Escape") await page.keyboard.press("Escape");
     else if (cancel === "blur") await page.evaluate(() => window.dispatchEvent(new Event("blur")));

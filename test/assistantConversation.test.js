@@ -51,7 +51,7 @@ test("minimal conversation is valid without a prompt, brief or media", () => {
     abilities: { references: true, review: true, propose: true, autoRevise: false, imageSets: false, generate: false }, generationContext: { target: "image", models: [] }
   });
   assert.deepEqual(parseAssistantResponse(response), response);
-  assert.deepEqual(assistantResponseSchema.required, ["reply", "prompt", "brief", "imageAction", "imageJobs"]);
+  assert.deepEqual(assistantResponseSchema.required, ["reply", "prompt", "brief", "imageAction", "imageJobs", "freshImage", "settingChanges"]);
   assert.equal(assistantResponseSchema.additionalProperties, false);
 });
 

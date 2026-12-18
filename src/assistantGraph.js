@@ -1,6 +1,7 @@
 import { existingResultItemsForNode } from "./mediaResults.js";
 import { assistantLimits } from "./assistantConversation.js";
 import { enabledEdges } from "./nodeAvailability.js";
+import { commandModelName } from "./assistantSettings.js";
 
 export function assistantTitle(title) {
   const value = String(title || "").trim();
@@ -18,6 +19,39 @@ export function assistantImageTargets(id, nodes = [], edges = []) {
 export function assistantTarget(node, targets = []) {
   if (node.data?.assistantTargetId) return targets.find(target => target.id === node.data.assistantTargetId) || null;
   return targets.length === 1 ? targets[0] : null;
+}
+
+const creativeRequest = /^(?:make|create|generate|render|draw|edit|revise|redo|remake|add|remove|change|regenerate|recreate|rerun|run|try again)\b/i;
+const switchRequest = /^(?:(?:switch|change|set)(?: (?:it|(?:(?:the|my|our|your|connected) )*(?:image )?models?))?(?: over| back)? to|use|try)\s+(.+)$/is;
+const politeLead = /^(?:(?:now|please|can (?:you|we)|could (?:you|we)|would you|let['\u2019]?s|i['\u2019]d like to|i want to),?\s+)+/i;
+
+// Only a direct command in the user's own message can change a node. Never parse model replies or history.
+export function assistantModelCommand(message = "") {
+  const text = message.trim().replace(politeLead, "").replace(/(?:,?\s+please)?[.!?]*$/i, "").trim();
+  if (/\b(?:video|videos|movie|animation clip)\b/i.test(text)) return null;
+  const prefix = text.match(switchRequest);
+  if (prefix) {
+    const model = commandModelName(prefix[1]);
+    if (model) return { model, request: "" };
+    const parts = prefix[1].match(/^(.{1,80}?)(?:[,:]\s*|\.\s+|\s+(?:and|to)\s+)(.+)$/is);
+    if (!parts) return null;
+    const choice = commandModelName(parts[1]);
+    const request = parts[2].replace(/^(?:and |then )+/i, "").replace(politeLead, "");
+    return choice && creativeRequest.test(request) ? { model: choice, request } : null;
+  }
+  if (!creativeRequest.test(text)) return null;
+  // A dictated request often ends with a second sentence: "And then let's use ...".
+  for (const separator of text.matchAll(/(?:[.,;!]\s+|\s+and\s+)(?:and\s+)?(?:then\s+)?/gi)) {
+    const tail = text.slice(separator.index + separator[0].length);
+    if (tail.length > 140) continue;
+    const directive = tail.replace(politeLead, "").match(switchRequest);
+    const model = directive && commandModelName(directive[1]);
+    if (model) return { model, request: text.slice(0, separator.index).trim() };
+  }
+  const suffix = text.match(/^(.+)\s+(?:using|with)\s+(.{1,80})$/is);
+  if (!suffix || /\bwith (?:flare|sunburst)$/i.test(text)) return null;
+  const model = commandModelName(suffix[2]);
+  return model ? { model, request: suffix[1].trim() } : null;
 }
 
 export function assistantSelectedImage(data = {}) {
@@ -91,6 +125,24 @@ export function assistantReferenceItems(node, images = []) {
   const review = node.data.assistantReviewResult !== false && selected;
   return [...references.map(item => ({ ...item, label: `Original reference: ${item.label || "Image"}`.slice(0, assistantLimits.label) })),
     ...(review ? [{ url: selected.url, type: "image", label: `Generated result for review: ${selected.label || "Image"}`.slice(0, assistantLimits.label) }] : [])];
+}
+
+// Keep a new subject independent on subsequent edits, but honor newly connected or replaced assets.
+export function assistantRenderInputs(chatInputs, modelInputs, fresh, source, outputUrl, selectedSheets = []) {
+  const ignored = new Set(!fresh && Array.isArray(source?.omittedSubjectUrls) ? source.omittedSubjectUrls : []);
+  for (const url of selectedSheets) ignored.delete(url);
+  const keep = ({ source, edge }) => {
+    const url = outputUrl(source, edge);
+    if (fresh && url) ignored.add(url);
+    return !fresh && !ignored.has(url);
+  };
+  if (!fresh && !ignored.size) return { chatInputs, modelInputs };
+  return {
+    chatInputs: { ...chatInputs, imageIn: (chatInputs.imageIn || []).filter(keep) },
+    modelInputs: { ...modelInputs, imagePromptIn: (modelInputs.imagePromptIn || []).filter(keep),
+      characterIn: (modelInputs.characterIn || []).filter(keep) },
+    omittedSubjectUrls: [...ignored]
+  };
 }
 
 export function assistantImageCompletionPatch(data, images, metadata) {
@@ -177,6 +229,7 @@ export function assistantEditedImagePatch(data, source, result, metadata) {
   if (!original || original.url !== source.url) throw new Error("The Assistant image has changed or was removed. Reopen its current version before applying this edit.");
   if (!/^\/(uploads|outputs|workflow-assets)\//.test(result?.url || "")) throw new Error("The edited image must be saved before adding it to the conversation.");
   return assistantImageCompletionPatch(data, [result], { ...metadata, editSource: result.editSource === "quick-edit" ? "quick-edit" : "advanced-edit", parentImageId: original.id,
+    omittedSubjectUrls: original.omittedSubjectUrls,
     targetId: original.targetId || "", model: result.model || original.model,
     prompt: String(result.editDescription || original.prompt || "").slice(0, 16000),
     editDescription: String(result.editDescription || "").slice(0, 8000) });

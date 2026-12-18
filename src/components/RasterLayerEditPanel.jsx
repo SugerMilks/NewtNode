@@ -1,17 +1,20 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Brush, Check, Circle, Eraser, LoaderCircle, Pencil, Redo2, Scan, Square, Trash2, Type, Undo2, X } from "lucide-react";
+import { ArrowUpRight, Brush, Check, Circle, Crosshair, Eraser, LoaderCircle, Pencil, Redo2, Scan, Square, Trash2, Type, Undo2, X } from "lucide-react";
 import { nodeApi } from "../api/newtApi.js";
-import { imageEditDefaultModel, imageEditModels, imageEditColors, imageEditSize, drawImageEditMarks, imageEditHasPixels } from "../imageEdit.js";
+import { imageEditDefaultModel, imageEditModels, imageEditColors, imageEditSize, drawImageEditMarks, imageEditHasPixels, imageEditArrowTips } from "../imageEdit.js";
 import { ideogramImageEditModel, ideogramImageEditQualityOptions } from "../ideogramImageEdit.js";
 import { openAiImage26QualityOptions, openAiImage26PlanningOptions } from "../openAiImage26.js";
 import { nanoBanana3EditResolutions, isNanoBanana3Model } from "../nanoBanana3.js";
 import { appendWorkflowContextFormFields } from "../workflowContext.js";
 import { rasterLayerEditPoint } from "../rasterLayerEdit.js";
+import { drawQuickEditMarkers, quickEditMarkerLimit, quickEditPrompt } from "../quickImageEdit.js";
 import { notifyGenerationTaskComplete } from "../generationChime.js";
 import { loadLayerMask } from "../rasterMaskCanvas.js";
 import { rasterSourceAppearance } from "../rasterLayerAdjustments.js";
 import { useEditorToolHistory } from "./useEditorUndo.js";
+import { editorPointerSamples, useEditorPointer } from "./useEditorPointer.js";
+import { useEditorGeneration } from "./useEditorGeneration.js";
 
 const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Could not prepare the layer selection.")), "image/png"));
 
@@ -23,6 +26,10 @@ export default function RasterLayerEditPanel({ layer, overlayRef, artboardRef, s
   const [painting, setPainting] = React.useState(false), [tool, setTool] = React.useState("pen"), [brush, setBrush] = React.useState(.5);
   const [color, setColor] = React.useState(imageEditColors[2]), [opacity, setOpacity] = React.useState(100), [note, setNote] = React.useState("");
   const [marks, setMarks] = React.useState([]), [stroke, setStroke] = React.useState(null);
+  const [markers, setMarkers] = React.useState([]);
+  const nextMarker = React.useRef(1);
+  const marking = tool === "marker";
+  const activeMarkers = mode === "edit" ? markers : [];
   const history = React.useRef({ past: [], future: [] });
   const [size, setSize] = React.useState(null), [busy, setBusy] = React.useState(false), [result, setResult] = React.useState(null);
   const [error, setError] = React.useState(""), [warning, setWarning] = React.useState(""), [before, setBefore] = React.useState(false);
@@ -30,6 +37,7 @@ export default function RasterLayerEditPanel({ layer, overlayRef, artboardRef, s
   const mounted = React.useRef(true), submitting = React.useRef(false), drag = React.useRef(null), drawingRef = React.useRef(null), selectionRef = React.useRef(null), promptRef = React.useRef(null);
   const layerMask = React.useRef(null);
   const generationActivity = React.useRef(onGeneratingChange); generationActivity.current = onGeneratingChange;
+  useEditorGeneration(busy, busy ? "Generating layer edit..." : result ? "Edit ready to review" : "Check layer edit");
   React.useEffect(() => { generationActivity.current?.(busy); return () => generationActivity.current?.(false); }, [busy]);
   const nano = isNanoBanana3Model(model), ideogram = model === ideogramImageEditModel;
   const pointCount = marks.reduce((sum, mark) => sum + mark.points.length, 0);
@@ -61,9 +69,9 @@ export default function RasterLayerEditPanel({ layer, overlayRef, artboardRef, s
       if (canvas) drawImageEditMarks(canvas.getContext("2d"), stroke ? [...marks, stroke] : marks, canvas.width, canvas.height, name);
     }
   }, [size, marks, stroke, overlay, result, mode]);
-  function snapshot() { return { marks, mode, markLayer, painting, tool, brush, result, before }; }
+  function snapshot() { return { marks, markers, mode, markLayer, painting, tool, brush, result, before }; }
   function restore(next) {
-    setMarks(next.marks); setMode(next.mode); setMarkLayer(next.markLayer); setPainting(next.painting); setTool(next.tool); setBrush(next.brush);
+    setMarks(next.marks); setMarkers(next.markers); setMode(next.mode); setMarkLayer(next.markLayer); setPainting(next.painting); setTool(next.tool); setBrush(next.brush);
     setResult(next.result); setBefore(next.before); onPreview(next.before ? null : next.result); setError("");
   }
   function commitState(values) {
@@ -84,18 +92,36 @@ export default function RasterLayerEditPanel({ layer, overlayRef, artboardRef, s
     if (busy || drag.current || value === mode) return;
     commitState({ mode: value, markLayer: value === "sketch" ? "drawing" : "selection", painting: value !== "edit", tool: "pen", brush: value === "edit" ? .5 : value === "sketch" ? 1 : 6 });
   }
+  function appendPoint(event) {
+    const gesture = drag.current;
+    if (!gesture || gesture.pointerId !== event.pointerId || gesture.mark.tool === "text") return;
+    if (event.type === "pointermove") event.stopPropagation();
+    const { mark, rect, scale } = gesture;
+    const shape = mark.tool === "rectangle" || mark.tool === "ellipse";
+    const points = shape ? [mark.points[0]] : mark.points.slice();
+    for (const sample of shape ? [event] : editorPointerSamples(event)) {
+      const point = rasterLayerEditPoint(sample.clientX, sample.clientY, layer, rect, scale);
+      const last = points.at(-1);
+      if (point.x === last.x && point.y === last.y) continue;
+      if (pointCount + points.length >= 20000) {
+        setError("This selection is full. Clear it or undo strokes before adding more.");
+        break;
+      }
+      points.push(point);
+    }
+    if (!shape && points.length === mark.points.length) return;
+    gesture.mark = { ...mark, points };
+    if (event.type === "pointermove") setStroke(gesture.mark);
+  }
   function end(cancel = false) {
     const gesture = drag.current; drag.current = null;
     if (!gesture) return;
-    if (gesture.element.hasPointerCapture(gesture.id)) gesture.element.releasePointerCapture(gesture.id);
+    if (gesture.element.hasPointerCapture(gesture.pointerId)) gesture.element.releasePointerCapture(gesture.pointerId);
     if (!cancel) commitMarks([...marks, gesture.mark]);
     setStroke(null); onPainting(false);
   }
-  React.useEffect(() => {
-    const cancel = () => end(true);
-    window.addEventListener("blur", cancel);
-    return () => { window.removeEventListener("blur", cancel); onPainting(false); };
-  }, []);
+  useEditorPointer(drag, appendPoint, end);
+  React.useEffect(() => () => onPainting(false), []);
   async function generate() {
     if (submitting.current || !size || !available || !canGenerate || drag.current) return;
     submitting.current = true; setBusy(true); setError(""); setWarning("");
@@ -104,16 +130,20 @@ export default function RasterLayerEditPanel({ layer, overlayRef, artboardRef, s
       const form = new FormData(); appendWorkflowContextFormFields(form, workflowContext);
       const sourceAppearance = rasterSourceAppearance(layer);
       if (sourceAppearance) form.append("sourceAppearance", JSON.stringify(sourceAppearance));
-      for (const [key, value] of Object.entries({ sourceUrl: layer.url, requestId: crypto.randomUUID(), prompt, mode, model, preserveAlpha: "true", nodeId: nodeId || "", nodeTitle: `Layer Edit: ${layer.name}`, ...(nano ? { resolution } : { quality }), ...(ideogram ? { editPrecision: "high" } : {}) })) form.append(key, value);
+      const brief = activeMarkers.length
+        ? quickEditPrompt(prompt, activeMarkers) + "\nMatch each numbered instruction to its marker. If it only names an object, add it there, matching the scene's scale, style and lighting."
+        : prompt;
+      for (const [key, value] of Object.entries({ sourceUrl: layer.url, requestId: crypto.randomUUID(), prompt: brief, mode, model, preserveAlpha: "true", nodeId: nodeId || "", nodeTitle: `Layer Edit: ${layer.name}`, ...(nano ? { resolution } : { quality }), ...(ideogram ? { editPrecision: "high" } : {}) })) form.append(key, value);
       if (!ideogram && !nano) form.append("planningEffort", planningEffort);
       for (const name of mode === "remove" ? ["selection"] : ["drawing", "selection"]) {
         const selectionMaskOnly = name === "selection" && mode === "sketch";
         const hasMarks = !selectionMaskOnly && marks.some(mark => mark.layer === name);
-        if (!hasMarks && !(name === "selection" && layerMask.current)) continue;
+        if (!hasMarks && !(name === "selection" ? layerMask.current : activeMarkers.length)) continue;
         const canvas = document.createElement("canvas"); canvas.width = size.width; canvas.height = size.height;
         const context = canvas.getContext("2d", { willReadFrequently: true });
         drawImageEditMarks(context, selectionMaskOnly ? [] : marks, size.width, size.height, name);
         if (name === "selection" && layerMask.current) {
+          if (!hasMarks) form.append("selectionSource", "layerMask");
           const pixels = context.getImageData(0, 0, size.width, size.height);
           for (let i = 0; i < layerMask.current.length; i++) {
             pixels.data[i * 4] = pixels.data[i * 4 + 1] = pixels.data[i * 4 + 2] = 255;
@@ -121,6 +151,11 @@ export default function RasterLayerEditPanel({ layer, overlayRef, artboardRef, s
             pixels.data[i * 4 + 3] = layerMask.current[i] ? hasMarks ? pixels.data[i * 4 + 3] : 255 : 0;
           }
           context.putImageData(pixels, 0, 0);
+        }
+        if (name === "drawing" && mode === "edit") {
+          const tips = imageEditArrowTips(marks, context);
+          if (tips.length) form.append("arrowTips", JSON.stringify(tips));
+          if (activeMarkers.length) drawQuickEditMarkers(context, activeMarkers, size.width, size.height, { overlay: true });
         }
         if (!imageEditHasPixels(context, size.width, size.height)) {
           if (name === "selection" || (mode === "sketch" && !prompt.trim())) throw new Error(`The ${name === "selection" ? "painted selection" : "sketch"} is empty. Paint an area or clear the marks before generating.`);
@@ -150,16 +185,25 @@ export default function RasterLayerEditPanel({ layer, overlayRef, artboardRef, s
         <label>Method<select aria-label="Layer edit method" value={mode} disabled={Boolean(stroke)} onChange={event => changeMethod(event.target.value)}><option value="edit">Edit</option><option value="remove">Remove Selected</option><option value="sketch">Generate from Sketch</option></select></label>
         <label>Prompt<textarea ref={promptRef} aria-label="Layer edit prompt" rows={4} maxLength={8000} placeholder={mode === "remove" ? "Additional direction (optional)" : mode === "sketch" ? "Describe the finished sketch..." : "Change her dress to deep red..."} value={prompt} onChange={event => setPrompt(event.target.value)} /></label>
         <div className="layers-actions" role="group" aria-label="Layer edit selection tools">
-          {mode === "edit" && <><button type="button" title="Draw editing instructions" aria-label="Draw edit guide" aria-pressed={painting && markLayer === "drawing"} onClick={() => { setMarkLayer("drawing"); setPainting(true); setTool("pen"); }}><Pencil size={17} /></button><button type="button" title="Paint an optional selection to protect everything outside it" aria-label="Paint edit selection" aria-pressed={painting && markLayer === "selection" && tool !== "eraser"} onClick={() => { setPainting(value => !value || markLayer !== "selection" || tool === "eraser"); setMarkLayer("selection"); setTool("pen"); }}><Scan size={17} /></button></>}
-          {(mode !== "edit" || markLayer === "drawing") && <button type="button" title="Brush" aria-label="Layer edit brush" aria-pressed={tool === "pen"} onClick={() => { setPainting(true); setTool("pen"); }}><Brush size={17} /></button>}
-          {mode === "edit" && markLayer === "drawing" && [["arrow", ArrowUpRight, "Arrow"], ["ellipse", Circle, "Circle"], ["rectangle", Square, "Rectangle"], ["text", Type, "Text note"]].map(([value, Icon, label]) => <button type="button" key={value} title={label} aria-label={`Layer edit ${label.toLowerCase()}`} aria-pressed={tool === value} onClick={() => { setPainting(true); setTool(value); }}><Icon size={17} /></button>)}
-          <button type="button" title="Erase marks" aria-label="Erase edit selection" aria-pressed={painting && tool === "eraser"} onClick={() => { setPainting(true); setTool("eraser"); }}><Eraser size={17} /></button>
+          {mode === "edit" && <>
+            <button type="button" aria-label="Place numbered markers" title={`Click to place a numbered marker. Reference it in the prompt, e.g. "Add a lamp at marker ${markers.at(-1)?.id ?? nextMarker.current}." Click a marker to remove it.`}
+              aria-pressed={marking} onClick={() => { setMarkLayer(marking ? "selection" : "drawing"); setPainting(!marking); setTool(marking ? "pen" : "marker"); }}><Crosshair size={17} /></button>
+            <button type="button" title="Draw editing instructions" aria-label="Draw edit guide" aria-pressed={painting && markLayer === "drawing" && !marking} onClick={() => { setMarkLayer("drawing"); setPainting(true); setTool("pen"); }}><Pencil size={17} /></button>
+            <button type="button" title="Paint an optional selection to protect everything outside it" aria-label="Paint edit selection" aria-pressed={painting && markLayer === "selection" && tool !== "eraser"} onClick={() => { setPainting(value => !value || markLayer !== "selection" || tool === "eraser"); setMarkLayer("selection"); setTool("pen"); }}><Scan size={17} /></button>
+          </>}
+          {!marking && <>
+            {(mode !== "edit" || markLayer === "drawing") && <button type="button" title="Brush" aria-label="Layer edit brush" aria-pressed={tool === "pen"} onClick={() => { setPainting(true); setTool("pen"); }}><Brush size={17} /></button>}
+            {mode === "edit" && markLayer === "drawing" && [["arrow", ArrowUpRight, "Arrow"], ["ellipse", Circle, "Circle"], ["rectangle", Square, "Rectangle"], ["text", Type, "Text note"]].map(([value, Icon, label]) => <button type="button" key={value} title={label} aria-label={`Layer edit ${label.toLowerCase()}`} aria-pressed={tool === value} onClick={() => { setPainting(true); setTool(value); }}><Icon size={17} /></button>)}
+            <button type="button" title="Erase marks" aria-label="Erase edit selection" aria-pressed={painting && tool === "eraser"} onClick={() => { setPainting(true); setTool("eraser"); }}><Eraser size={17} /></button>
+          </>}
           <button type="button" title="Undo stroke" aria-label="Undo selection stroke" disabled={!history.current.past.length} onClick={() => undo()}><Undo2 size={17} /></button>
           <button type="button" title="Redo stroke" aria-label="Redo edit stroke" disabled={!history.current.future.length} onClick={() => undo(true)}><Redo2 size={17} /></button>
-          <button type="button" title="Clear marks on the current drawing or selection" aria-label="Clear edit selection" disabled={!marks.some(mark => mark.layer === markLayer)} onClick={() => commitMarks(marks.filter(mark => mark.layer !== markLayer))}><Trash2 size={17} /></button>
+          {marking
+            ? <button type="button" title="Clear markers" aria-label="Clear markers" disabled={!markers.length} onClick={() => commitState({ markers: [] })}><Trash2 size={17} /></button>
+            : <button type="button" title="Clear marks on the current drawing or selection" aria-label="Clear edit selection" disabled={!marks.some(mark => mark.layer === markLayer)} onClick={() => commitMarks(marks.filter(mark => mark.layer !== markLayer))}><Trash2 size={17} /></button>}
         </div>
-        {painting && <label>Brush size<output>{brush.toFixed(1)}</output><input aria-label="Layer edit brush size" type="range" min={.2} max={30} step={.1} value={brush} onChange={event => setBrush(Number(event.target.value))} /></label>}
-        {markLayer === "drawing" && <><div className="raster-edit-colors">{imageEditColors.map(value => <button type="button" key={value} style={{ background: value }} aria-label={`Drawing color ${value}`} title={value} aria-pressed={color === value} onClick={() => setColor(value)} />)}<input type="color" aria-label="Layer drawing color" value={color} onChange={event => setColor(event.target.value)} /></div><label>Drawing opacity<input aria-label="Layer drawing opacity" type="range" min={10} max={100} value={opacity} onChange={event => setOpacity(Number(event.target.value))} /></label></>}
+        {painting && !marking && <label>Brush size<output>{brush.toFixed(1)}</output><input aria-label="Layer edit brush size" type="range" min={.2} max={30} step={.1} value={brush} onChange={event => setBrush(Number(event.target.value))} /></label>}
+        {markLayer === "drawing" && !marking && <><div className="raster-edit-colors">{imageEditColors.map(value => <button type="button" key={value} style={{ background: value }} aria-label={`Drawing color ${value}`} title={value} aria-pressed={color === value} onClick={() => setColor(value)} />)}<input type="color" aria-label="Layer drawing color" value={color} onChange={event => setColor(event.target.value)} /></div><label>Drawing opacity<input aria-label="Layer drawing opacity" type="range" min={10} max={100} value={opacity} onChange={event => setOpacity(Number(event.target.value))} /></label></>}
         {tool === "text" && <label>Text note<textarea aria-label="Layer edit text note" rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} /></label>}
         <details className="raster-edit-settings"><summary>Model Settings</summary>
         <label>Model<select aria-label="Layer edit model" value={model} onChange={event => { setModel(event.target.value); setQuality("high"); }}>{imageEditModels.map(value => <option key={value}>{value}</option>)}</select></label>
@@ -180,15 +224,23 @@ export default function RasterLayerEditPanel({ layer, overlayRef, artboardRef, s
     {overlay && size && !result && createPortal(<>{(mode === "sketch" ? ["drawing"] : mode === "remove" ? ["selection"] : ["drawing", "selection"]).map(name => <canvas key={name} ref={name === "drawing" ? drawingRef : selectionRef} className={`raster-edit-mask ${name === "drawing" ? "raster-edit-drawing" : ""} ${painting && name === markLayer && !handActive && !busy ? "painting" : ""}`} tabIndex={painting && name === markLayer ? 0 : -1} aria-label={`Layer edit ${name} canvas`}
       width={Math.round(size.width * previewScale)} height={Math.round(size.height * previewScale)} style={{ maskImage: `url("${layer.url}")` }} onKeyDown={keyboard}
       onPointerDown={event => {
-        if (event.button !== 0 || busy || !painting || name !== markLayer || handActive || (tool === "text" && !note.trim())) return;
-        if (marks.length >= 500 || pointCount >= 20000) { setError("This selection is full. Clear it or undo strokes before adding more."); return; }
+        if (event.button !== 0 || busy || drag.current || !painting || name !== markLayer || handActive || (tool === "text" && !note.trim())) return;
         event.stopPropagation(); event.preventDefault(); event.currentTarget.focus({ preventScroll: true });
         const rect = artboardRef.current.getBoundingClientRect();
-        const mark = { tool, layer: markLayer, color, opacity: opacity / 100, text: note, size: brush / 100, points: [rasterLayerEditPoint(event.clientX, event.clientY, layer, rect, scale)] };
-        drag.current = { element: event.currentTarget, id: event.pointerId, mark, rect, scale }; event.currentTarget.setPointerCapture(event.pointerId); setStroke(mark); onPainting(true);
-      }} onPointerMove={event => {
-        const gesture = drag.current; if (!gesture || gesture.id !== event.pointerId || pointCount + gesture.mark.points.length >= 20000) return;
-        event.stopPropagation(); gesture.mark = { ...gesture.mark, points: [...gesture.mark.points, rasterLayerEditPoint(event.clientX, event.clientY, layer, gesture.rect, gesture.scale)] }; setStroke(gesture.mark);
-      }} onPointerUp={() => end()} onPointerCancel={() => end(true)} onLostPointerCapture={() => end(true)} />)}</>, overlay)}
+        const point = rasterLayerEditPoint(event.clientX, event.clientY, layer, rect, scale);
+        if (marking) {
+          if (markers.length >= quickEditMarkerLimit) { setError(`Remove a marker before adding more. Up to ${quickEditMarkerLimit} markers can be active.`); return; }
+          commitState({ markers: [...markers, { ...point, id: nextMarker.current++ }] });
+          return;
+        }
+        if (marks.length >= 500 || pointCount >= 20000) { setError("This selection is full. Clear it or undo strokes before adding more."); return; }
+        const mark = { tool, layer: markLayer, color, opacity: opacity / 100, text: note, size: brush / 100, points: [point] };
+        drag.current = { element: event.currentTarget, pointerId: event.pointerId, mark, rect, scale }; event.currentTarget.setPointerCapture(event.pointerId); setStroke(mark); onPainting(true);
+      }} onPointerMove={appendPoint} />)}
+      {activeMarkers.map(marker => <button type="button" className="raster-edit-marker" key={marker.id}
+        style={{ left: `${marker.x * 100}%`, top: `${marker.y * 100}%`, transform: `translate(-50%, -50%) scale(${layer.flipX ? -1 : 1}, ${layer.flipY ? -1 : 1}) rotate(${-(layer.rotation || 0)}deg)` }}
+        disabled={!marking || handActive || busy} title={`Remove marker ${marker.id}`} aria-label={`Remove marker ${marker.id}`}
+        onPointerDown={event => event.stopPropagation()} onClick={() => commitState({ markers: markers.filter(item => item.id !== marker.id) })}>{marker.id}</button>)}
+    </>, overlay)}
   </div>;
 }

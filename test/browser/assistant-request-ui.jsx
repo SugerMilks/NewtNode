@@ -35,7 +35,8 @@ export function AssistantRequestHarness() {
     : initial);
   const [outcome, setOutcome] = React.useState(null);
   const [fail, setFail] = React.useState(false);
-  const nodesRef = React.useRef(nodes), edgesRef = React.useRef(edges);
+  const nodesRef = React.useRef(nodes), edgesRef = React.useRef(new URLSearchParams(location.search).has("emptyControls")
+    ? edges.filter(edge => !["cameraIn", "styleIn"].includes(edge.to.port)) : edges);
   const assistantScopeRef = React.useRef("qa-project"), assistantRunsRef = React.useRef(new Set());
   const calls = React.useRef([]);
   const chats = React.useRef([]);
@@ -52,6 +53,20 @@ export function AssistantRequestHarness() {
       chats.current.push({ message: request.node.data.assistantMessage, canRevise: request.canRevise, canGenerate: request.canGenerate,
         look: request.generationContext.look, controls: request.generationContext.controls });
       await delay();
+      if (request.node.data.assistantMessage === "Use a warm grade") return {
+        reply: "Settings", prompt: "", brief: "", imageAction: "none", settingChanges: [
+          { target: "style1", field: "gradePreset", value: "Warm Grade", quote: "warm grade" }
+        ]
+      };
+      if (request.node.data.assistantMessage === "Set 2K and a 50mm lens") return {
+        reply: "Settings", prompt: "", brief: "", imageAction: "none", settingChanges: [
+          { target: "image", field: "resolution", value: "2K", quote: "2K" },
+          { target: "camera1", field: "lensPreset", value: "50mm", quote: "50mm" }
+        ]
+      };
+      if (request.node.data.assistantMessage === "create a desert at night") return {
+        reply: "A new scene.", prompt: "A desert at night.", brief: "Night desert", imageAction: "generate", freshImage: true, imageJobs: []
+      };
       if (request.node.data.assistantMessage === "A futuristic glass pavilion") return {
         reply: "I will create a pavilion.", prompt: "A futuristic glass pavilion at sunrise.", brief: "", imageAction: "generate", imageJobs: []
       };
@@ -62,7 +77,8 @@ export function AssistantRequestHarness() {
       return { reply: "I'll turn them toward each other.", prompt: "Have the two people face each other.", brief: "Preserve their outfits", imageAction: "revise" };
     },
     runImageModelGeneration: async request => {
-      calls.current.push({ sourceUrl: request.imagePromptItems[0]?.url, references: request.imagePromptItems, prompt: request.prompt });
+      calls.current.push({ sourceUrl: request.imagePromptItems[0]?.url, references: request.imagePromptItems, prompt: request.prompt,
+        model: request.node.data.model, recipeCharacterCount: request.recipeContext.incoming.characterIn?.length });
       await delay();
       if (fail) throw new Error("Simulated image failure; not retried");
       return [{ type: "image", url: `/outputs/mock-revision-${calls.current.length}.png` }];
@@ -89,12 +105,18 @@ export function AssistantRequestHarness() {
     controller.update("assistant", { assistantMessage: "Create three separate close-up portraits", assistantProposePrompt: true });
     setOutcome(await controller.run(nodesRef.current[0], "assistant-chat"));
   };
-  window.assistantRequestQa = { nodes, outcome: outcome ? { status: outcome.status } : null, imageCalls: calls.current, chats: chats.current };
+  window.assistantRequestQa = { nodes, edges: edgesRef.current, outcome: outcome ? { status: outcome.status } : null, imageCalls: calls.current, chats: chats.current };
   return <main style={{ padding: 20 }}>
     <h1>Assistant request lifecycle</h1>
     <button onClick={acceptEdit}>Accept simulated Advanced Edit</button>
     <button onClick={run} disabled={nodes[0].data.status === "running"}>Send image revision</button>
     <button onClick={runSet} disabled={nodes[0].data.status === "running"}>Send image set</button>
+    {["Switch to Seedream 5.5", "Use Seedream 5.5 to create a desert at night", "Switch to Nano Banana 3", "Set 2K and a 50mm lens", "Use a warm grade"].map(message =>
+      <button key={message} onClick={async () => {
+        setOutcome(null);
+        controller.update("assistant", { assistantMessage: message, assistantProposePrompt: true });
+        setOutcome(await controller.run(nodesRef.current[0], "assistant-chat"));
+      }}>{message}</button>)}
     <button onClick={async () => {
       setOutcome(null);
       controller.update("assistant", { assistantMessage: "A futuristic glass pavilion", assistantProposePrompt: true });

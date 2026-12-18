@@ -1,14 +1,27 @@
 import React from "react";
-import { GripVertical, X } from "lucide-react";
-import { moveBatchSlot } from "../batchNode.js";
+import { GripVertical, Play, X } from "lucide-react";
+import { batchRunSources, moveBatchSlot } from "../batchNode.js";
 import { nodeTypeLabel } from "../nodeRegistry.js";
+import { nodeIsWorking } from "../projectCanvases.js";
 import { PortHandle } from "./NodePorts.jsx";
 
-export function BatchNodeBody({ node, incoming, inputs, outputs, sourcePort, onUpdate, onUndoSnapshot, ...ports }) {
+export function BatchNodeBody({ node, incoming, inputs, outputs, sourcePort, onRun, onUpdate, onUndoSnapshot, ...ports }) {
   const [drag, setDrag] = React.useState(null);
+  const [pending, setPending] = React.useState(false);
   const slots = node.data.batchSlots;
+  const sources = batchRunSources(slots, incoming);
+  const busy = pending || sources.some(source => nodeIsWorking(source) || source.data.outpaintBusy || source.data.status === "exporting");
+  const runAll = async () => {
+    if (busy || !sources.length) return;
+    setPending(true);
+    try {
+      await onRun(node, "batch-run-all");
+    } finally {
+      setPending(false);
+    }
+  };
   const commit = next => {
-    if (next === slots) return;
+    if (pending || next === slots) return;
     onUndoSnapshot();
     onUpdate(node.id, { batchSlots: next });
   };
@@ -43,7 +56,7 @@ export function BatchNodeBody({ node, incoming, inputs, outputs, sourcePort, onU
           }}>
           <PortHandle node={node} port={inputMap.get(slot.id)} side="input" {...ports} />
           <span className="batch-index">{index + 1}</span>
-          <button type="button" className="batch-grip" draggable={lane.slots.length > 1} disabled={lane.slots.length < 2}
+          <button type="button" className="batch-grip" draggable={!pending && lane.slots.length > 1} disabled={pending || lane.slots.length < 2}
             title={"Reorder " + label} aria-label={"Reorder " + label}
             onPointerDown={event => event.stopPropagation()}
             onDragStart={event => {
@@ -62,10 +75,15 @@ export function BatchNodeBody({ node, incoming, inputs, outputs, sourcePort, onU
             <GripVertical size={14} />
           </button>
           <span className="batch-name" title={label}>{label}</span>
-          {slots.length > 1 && <button type="button" className="batch-remove" title={"Remove " + label + " from Batch"}
+          {slots.length > 1 && <button type="button" className="batch-remove" disabled={pending} title={"Remove " + label + " from Batch"}
             onClick={() => commit(slots.filter(s => s.id !== slot.id))}><X size={14} /></button>}
         </div>;
       })}
     </section>)}
+    <button type="button" className="run-node-button" onClick={runAll} disabled={!sources.length || busy} aria-busy={busy}
+      title={!sources.length ? "No runnable nodes connected" : busy ? "Waiting for connected nodes to finish"
+        : `Run ${sources.length} connected node${sources.length === 1 ? "" : "s"} with current settings`}>
+      <Play size={16} aria-hidden="true" />{pending ? "Running..." : "Run All"}
+    </button>
   </div>;
 }

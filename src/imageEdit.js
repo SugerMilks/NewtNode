@@ -36,7 +36,39 @@ export function imageEditSize(width, height, model = openAiImage26Models.sunburs
   return { width: w, height: h };
 }
 
-export function buildImageEditPrompt({ prompt = "", mode = "edit", hasDrawing = false, hasSelection = false, hasMask = hasSelection, blank = false, preserveAlpha = false, model = openAiImage26Models.sunburst }) {
+export const maxImageEditArrowTips = 16;
+
+export function imageEditArrowTips(marks, context) {
+  const { width, height } = context.canvas;
+  const tips = [];
+  for (const mark of marks) {
+    if (mark.layer !== "drawing" || mark.tool !== "arrow" || mark.points.length < 2) continue;
+    const { x, y } = mark.points.at(-1);
+    // Inspect the final drawing so erasing an arrowhead also removes its location hint.
+    const px = Math.min(width - 1, Math.floor(x * width)), py = Math.min(height - 1, Math.floor(y * height));
+    if (!context.getImageData(px, py, 1, 1).data[3]) continue;
+    tips.push({ x, y });
+    if (tips.length > maxImageEditArrowTips) return []; // Use the visual guide alone for dense annotations.
+  }
+  return tips;
+}
+
+function layerEditInstructions(mode, hasDrawing, arrowTips) {
+  if (mode === "edit" && hasDrawing) {
+    const targets = arrowTips.map(({ x, y }) => `(${(x * 100).toFixed(1)}%, ${(y * 100).toFixed(1)}%)`).join(", ");
+    return [
+      "Edit this layer in place. New objects can be added over visible image areas, including open background. Keep existing subjects, identities, poses and pixel alignment unchanged except where requested. The original transparency will be restored locally; do not fill transparent areas or draw a checkerboard.",
+      targets ? `Arrowhead locations (percent from left, percent from top): ${targets}.` : "",
+      "If an arrow is present, target its tip, not the tail or shaft. For an arrow and a brief that only names an object, add that object at the tip. Match the scene's scale, perspective, lighting, shadows and style. Do not replace the subject or render the name as text. Explicit edits, counts and placement in the brief take priority."
+    ].filter(Boolean).join(" ");
+  }
+  const constraint = mode === "edit"
+    ? "Preserve the exact silhouette, pose, anatomy, facial identity, object geometry and pixel alignment."
+    : "Preserve the exact silhouette and pixel alignment. Apply the requested sketch or removal only inside the existing visible layer.";
+  return `This is one isolated layer from a larger composition. Edit its appearance in place. ${constraint} Do not crop, move, scale, rotate or add content outside the existing silhouette. Preserve all details not explicitly requested to change. The original transparency will be restored locally; do not paint a backdrop, checkerboard or transparency pattern.`;
+}
+
+export function buildImageEditPrompt({ prompt = "", mode = "edit", hasDrawing = false, hasSelection = false, hasMask = hasSelection, blank = false, preserveAlpha = false, arrowTips = [], model = openAiImage26Models.sunburst }) {
   if (!imageEditModes.includes(mode)) throw new Error("Choose an image editing method.");
   if (preserveAlpha && blank) throw new Error("Layer edits cannot use a blank canvas.");
   const brief = String(prompt).trim();
@@ -48,7 +80,7 @@ export function buildImageEditPrompt({ prompt = "", mode = "edit", hasDrawing = 
   if (blank && !hasDrawing) throw new Error("Draw your sketch before generating.");
   const submittedPrompt = [
     blank ? "Create one finished image from the supplied sketch." : "Edit image 1, the clean original. Keep its exact framing, aspect ratio, composition, identities, lighting and texture except where the requested change requires otherwise.",
-    preserveAlpha ? `This is one isolated layer from a larger composition. Edit its appearance in place. ${mode === "edit" ? "Preserve the exact silhouette, pose, anatomy, facial identity, object geometry and pixel alignment." : "Preserve the exact silhouette and pixel alignment. Apply the requested sketch or removal only inside the existing visible layer."} Do not crop, move, scale, rotate or add content outside the existing silhouette. Preserve all details not explicitly requested to change. The original transparency will be restored locally; do not paint a backdrop, checkerboard or transparency pattern.` : "",
+    preserveAlpha ? layerEditInstructions(mode, hasDrawing, arrowTips) : "",
     hasDrawing ? mode === "sketch"
       ? "The drawn marks are a composition sketch. Turn their shapes, placement and colors into finished visual content according to the brief. Preserve the sketch's intended arrangement, not its rough pen texture unless requested."
       : `${ideogram ? "The guide reference shows" : "Image 2 shows"} annotations over the same original. Circles, arrows, outlines, handwriting and colored strokes are editing instructions and location guides, not artwork to copy into the result. Interpret them together with the brief. Remove every guide mark from the final image; use the clean original to recover the underlying content. Only include literal text if the brief explicitly requests visible text.`
@@ -62,6 +94,24 @@ export function buildImageEditPrompt({ prompt = "", mode = "edit", hasDrawing = 
   ].filter(Boolean).join("\n\n");
   if (ideogram) validateIdeogramImageEditRequest({ prompt: submittedPrompt });
   return submittedPrompt;
+}
+
+function arrowTipAngle(points, distance) {
+  // Sample a short length of the path, not a fixed number of pointer events.
+  const tip = points.at(-1);
+  let angle = null;
+  for (let i = points.length - 2; i >= 0; i--) {
+    const from = points[i + 1], to = points[i];
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+    if (!length) continue;
+    const fraction = Math.min(1, distance / length);
+    const x = tip.x - from.x - dx * fraction, y = tip.y - from.y - dy * fraction;
+    if (x || y) angle = Math.atan2(y, x);
+    distance -= length;
+    if (distance <= 0) break;
+  }
+  return angle;
 }
 
 export function drawImageEditMarks(context, marks, width, height, layer = "drawing") {
@@ -94,8 +144,9 @@ export function drawImageEditMarks(context, marks, width, height, layer = "drawi
       for (const point of points.slice(1)) context.lineTo(point.x, point.y);
       if (points.length === 1) { context.arc(first.x, first.y, size / 2, 0, Math.PI * 2); context.fill(); }
       else context.stroke();
-      if (mark.tool === "arrow") {
-        const angle = Math.atan2(last.y - first.y, last.x - first.x), head = size * 4;
+      const angle = mark.tool === "arrow" ? arrowTipAngle(points, Math.min(mark.size * 2, .01) * Math.min(width, height)) : null;
+      if (angle !== null) {
+        const head = size * 4;
         context.beginPath(); context.moveTo(last.x, last.y);
         context.lineTo(last.x - head * Math.cos(angle - 0.5), last.y - head * Math.sin(angle - 0.5));
         context.moveTo(last.x, last.y);

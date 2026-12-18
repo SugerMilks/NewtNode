@@ -2,6 +2,7 @@ import React from "react";
 import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { Layers, LoaderCircle, RefreshCw, X } from "lucide-react";
 import { useImageLayers } from "./useImageLayers.js";
+import { useEditorGeneration } from "./useEditorGeneration.js";
 import { imageLayersApi } from "../api/newtApi.js";
 import { layersDefaults, layersSettings, normalizeLayersData } from "../imageLayers.js";
 import { layerSeparationCapacity, readLayerSeparation } from "../rasterLayerSeparation.js";
@@ -26,6 +27,7 @@ export default function RasterLayerSeparationPanel({ target, baseline, journalKe
     beforeSubmit: patch => persist({ ...current.current, ...patch }) });
   React.useEffect(() => { onGeneratingChange(controller.working); return () => onGeneratingChange(false); }, [controller.working, onGeneratingChange]);
   const result = data.layersDocuments.at(-1);
+  const background = useEditorGeneration(controller.working, controller.working ? "Separating layer..." : result ? "Layers ready" : "Check separation");
   const applied = React.useRef(null);
   function release() {
     try { localStorage.removeItem(journalKey); } catch { /* Closing must remain possible if browser storage becomes unavailable. */ }
@@ -37,8 +39,9 @@ export default function RasterLayerSeparationPanel({ target, baseline, journalKe
     } catch (failure) { setError(failure.message); }
   }
   React.useEffect(() => {
-    if (result && applied.current !== result.id) { applied.current = result.id; apply(); }
-  }, [result?.id]);
+    // Keep the completed receipt, but only change the layer stack in the visible editor.
+    if (!background && result && applied.current !== result.id) { applied.current = result.id; apply(); }
+  }, [result?.id, background]);
   async function close() {
     if (controller.working) return;
     if ((data.layersJob || result) && !await ask({ title: "Discard this separation?", message: "The provider may still finish and charge a pending request. No new generation will be submitted.", action: "Discard", kind: "warning" })) return;

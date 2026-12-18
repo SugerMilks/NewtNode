@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, X, Link, Unlink, ArrowUp, Circle, ArrowLeftRight } from "lucide-react";
 import { canvasAnchors, canvasSizeRect, reframeRasterCanvas, fitRasterCrop, dragRasterCrop } from "../rasterCanvas.js";
 import { useEditorToolHistory } from "./useEditorUndo.js";
+import { useEditorPointer } from "./useEditorPointer.js";
 
 function PixelField({ label, value, max = 8192, min = 1, onChange }) {
   const [draft, setDraft] = React.useState(null);
@@ -55,11 +56,8 @@ export default function RasterCanvasPanel({ mode, document, artboardRef, scale, 
     controller.current = { cancel: () => { if (!finish(true)) onDiscard(); }, apply: () => { if (!drag.current && !error && changed) onApply(nextDocument); } };
     return () => { controller.current = null; };
   });
-  React.useEffect(() => {
-    const cancel = () => finish(true);
-    window.addEventListener("blur", cancel);
-    return () => { window.removeEventListener("blur", cancel); onPainting(false); };
-  }, []);
+  useEditorPointer(drag, move, finish);
+  React.useEffect(() => () => onPainting(false), []);
   function begin(event, handle) {
     if (event.button !== 0 || handActive || drag.current) return;
     event.preventDefault(); event.stopPropagation(); event.currentTarget.focus({ preventScroll: true });
@@ -69,11 +67,11 @@ export default function RasterCanvasPanel({ mode, document, artboardRef, scale, 
   }
   function move(event) {
     const g = drag.current; if (!g || g.pointerId !== event.pointerId) return;
-    event.preventDefault(); event.stopPropagation();
+    if (event.type === "pointermove") { event.preventDefault(); event.stopPropagation(); }
     const next = { ...g.before, rect: dragRasterCrop(g.before.rect, g.handle, (event.clientX - g.x) / g.scale, (event.clientY - g.y) / g.scale, document, ratio || (event.shiftKey && g.handle !== "move" ? g.before.rect.width / g.before.rect.height : 0)) };
     current.current = next; setState(next);
   }
-  const events = { onPointerMove: move, onPointerUp: event => { if (drag.current?.pointerId === event.pointerId) { move(event); finish(); } }, onPointerCancel: () => finish(true), onLostPointerCapture: () => finish(true) };
+  const events = { onPointerMove: move };
   function dimensions(key, value) {
     if (crop) {
       const other = key === "width" ? "height" : "width";

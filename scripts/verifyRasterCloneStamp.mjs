@@ -156,6 +156,58 @@ try {
   hold = true; await button("Apply Stamp").click(); while (!release) await new Promise(resolve => setTimeout(resolve, 10));
   await page.evaluate(() => window.changeLayerEditScope()); release(); hold = false;
   await page.waitForTimeout(150); assert.equal(await page.locator('.layers-object[data-layer-id="subject"] img').getAttribute("src"), "/outputs/raster-edit-subject.png");
+  // Exercise the Image Editor node itself, not just the standalone Layers dialog.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.route("**/editor-portrait.png", route => route.fulfill({ contentType: "image/png", body: subject }));
+  await page.goto(new URL("image-editor-node.html?portrait=1", url).href);
+  await button("Open Editor").click(); await start();
+  const surface = page.locator(".raster-stamp-surface");
+  const rect = await surface.boundingBox();
+  const moveStamp = (x, y) => page.mouse.move(rect.x + rect.width * x / 200, rect.y + rect.height * y / 280);
+  await moveStamp(40.5, 80.5); await page.keyboard.down("Alt");
+  await page.mouse.down(); await page.mouse.up(); await page.keyboard.up("Alt");
+  const originalPixels = await capture();
+  await moveStamp(130.5, 150.5); await page.mouse.down(); await moveStamp(130.5, 190.5);
+  near(await pixel(130, 150), await pixel(40, 80));
+  await page.screenshot({ path: path.join(screenshots, "node-stamp-during.png") });
+  await page.mouse.up(); await page.mouse.move(20, 20);
+  await page.screenshot({ path: path.join(screenshots, "node-stamp-released.png") });
+  near(await pixel(130, 150), await pixel(40, 80));
+  near(await pixel(130, 190), await pixel(40, 120));
+  assert.ok(await button("Apply Stamp").isEnabled());
+  await button("Undo stamp stroke").click(); assert.equal(await capture(), originalPixels);
+  // Actual cancellation or losing focus still rolls the in-progress stroke back.
+  await surface.evaluate(el => el.addEventListener("gotpointercapture", event => { el.dataset.pointer = event.pointerId; }));
+  for (const reason of ["pointercancel", "blur"]) {
+    await moveStamp(130.5, 150.5); await page.mouse.down(); await moveStamp(130.5, 190.5);
+    near(await pixel(130, 150), await pixel(40, 80));
+    await surface.evaluate((el, reason) => {
+      if (reason === "blur") window.dispatchEvent(new Event("blur"));
+      else el.dispatchEvent(new PointerEvent("pointercancel", { pointerId: Number(el.dataset.pointer), bubbles: true }));
+    }, reason);
+    await page.mouse.up();
+    assert.ok(await capture() === originalPixels, `${reason} must still cancel the stroke`);
+    assert.ok(await button("Apply Stamp").isDisabled());
+  }
+  // Losing capture just before mouse-up is not a request to discard the stroke.
+  await moveStamp(130.5, 150.5); await page.mouse.down(); await moveStamp(130.5, 190.5);
+  await surface.dispatchEvent("pointercancel", { pointerId: 999 });
+  assert.ok(await capture() !== originalPixels, "an unrelated pointer must not cancel painting");
+  await surface.evaluate(el => el.releasePointerCapture(Number(el.dataset.pointer)));
+  await page.mouse.up();
+  assert.ok(await capture() !== originalPixels, "capture loss at mouse-up rolled back to the untouched layer");
+  near(await pixel(130, 150), await pixel(40, 80));
+  near(await pixel(130, 190), await pixel(40, 120));
+  await button("Undo stamp stroke").click(); assert.equal(await capture(), originalPixels);
+  await button("Redo stamp stroke").click();
+  // The last coordinates can arrive only on pointerup.
+  await moveStamp(130.5, 90.5); await page.mouse.down();
+  await surface.evaluate(el => el.addEventListener("pointermove", event => event.stopImmediatePropagation(), { once: true, capture: true }));
+  await moveStamp(170.5, 90.5); await page.mouse.up();
+  near(await pixel(170, 90), await pixel(80, 20));
+  await button("Apply Stamp").click(); await canvas().waitFor({ state: "detached" });
+  const stamped = await sharp(uploaded).ensureAlpha().raw().toBuffer();
+  near([...stamped.subarray((150 * 200 + 130) * 4, (150 * 200 + 131) * 4)], [40, 80, 120, 255]);
   assert.deepEqual(errors, []); assert.deepEqual(unexpected, []);
   console.log(JSON.stringify({ passed: true, uploads: uploads.length, screenshots }));
 } finally { await browser?.close(); await server.close(); }

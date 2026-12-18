@@ -4,6 +4,8 @@ import { alternativeGraph, canPinResult, connectionPath, nodeMediaResult, nodeQu
 import { historyImageRecipe, imageRecipe, projectRecipeItem, recreateRecipe, resultRecipe, videoRecipe } from "../src/generationRecipes.js";
 import { characterOutputReference } from "../src/characterSheetLibrary.js";
 import { activeFilmStillGrade } from "../src/filmStillGrade.js";
+import { imageCameraInstruction, moodBoardAspectInstruction, stylePresetPrompts, transferPromptSuffix } from "../src/modelOptions.js";
+import { styleGradePresetPrompts } from "../src/styleGrade.js";
 
 const node = (id, type, data = {}) => ({ id, type, data, canvasId: "c" });
 const link = (id, source, target, port = "imagePromptIn") => ({
@@ -182,6 +184,61 @@ test("a legacy thumbnail restores matching text wires only for the exact origina
   assert.deepEqual(resolve(image).generationRecipe.inputs, []);
   old.generationRecipe.compiled = true;
   assert.equal(resolve(image).generationRecipe.compiled, true);
+});
+
+test("legacy Batch prompts match the recorded row even after reordering or changing the original text", () => {
+  const batch = node("b", "batch", { title: "Batch", batchSlots: ["second", "first"].map(id => ({ id, kind: "prompt" })) });
+  const source = node("first", "plainText", { title: "Location", text: "A coastline" });
+  const old = { ...image, generationRecipe: { version: 1, type: "imageModel", compiled: false,
+    prompt: "A coastline", settings: { model: "Nano Banana 3" }, inputs: [{ port: "cameraIn", values: { lensPreset: "35mm" } }] } };
+  const model = node("m", "imageModel", { resultItems: [old, next], resultUrl: next.url });
+  const graph = { m: { promptIn: [{ source: batch, edge: { from: { port: "promptOut" }, to: { nodeId: "m", port: "promptIn" } } }] },
+    b: { first: [{ source, edge: link("1", "first", "b", "first") }],
+      second: [{ source: node("second", "plainText", { text: "A forest" }), edge: link("2", "second", "b", "second") }] } };
+  const restore = () => recreateRecipe(resultRecipe(projectRecipeItem(image, [model], graph)), setup);
+  const { nodes, edges } = restore();
+  assert.deepEqual(nodes.map(n => n.type), ["imageModel", "plainText", "camera"]);
+  assert.equal(nodes[1].data.title, "Location");
+  assert.equal(nodes[2].data.lensPreset, "35mm");
+  assert.equal(edges.length, 2);
+  source.data.text = "A replacement brief";
+  assert.equal(restore().nodes[1].data.text, "A coastline");
+});
+
+test("a complete batch receipt wins over a compiled thumbnail and restores the inline brief once", () => {
+  const settings = { model: "Nano Banana 3", prompt: "Coast", batchCount: "4" };
+  const recipe = imageRecipe({ node: node("m", "imageModel", settings), imagePromptItems: [], prompt: "Coast with instructions",
+    recipeContext: { batch: true, originalPrompt: "Coast", incoming: { cameraIn: [{ source: node("c", "camera", { lensPreset: "85mm" }) }] } } });
+  const captured = historyImageRecipe({ generationRecipe: recipe, prompt: recipe.submitted, model: settings.model });
+  const thumbnail = { ...image, generationRecipe: { version: 1, type: "imageModel", settings, compiled: true, inputs: [], prompt: recipe.submitted } };
+  const { nodes } = recreateRecipe(resultRecipe(thumbnail, { generationRecipe: captured }), setup);
+  assert.deepEqual(nodes.map(n => n.type), ["imageModel", "plainText", "camera"]);
+  assert.equal(nodes[0].data.prompt, "");
+  assert.equal(nodes[0].data.batchCount, "1");
+  assert.equal(nodes[1].data.text, "Coast");
+  assert.equal(nodes[2].data.lensPreset, "85mm");
+});
+
+test("partial history separates exact standard instructions, never guessing the missing Mood Board", () => {
+  const camera = { shotPreset: "CU", lensPreset: "35mm", typePreset: "Low Angle" };
+  const text = "First line.\n\nA portrait with a wide view.";
+  const prompt = [text, stylePresetPrompts["Photography Film"], styleGradePresetPrompts["Cool Grade"], transferPromptSuffix,
+    moodBoardAspectInstruction("16:9", "MOOD_BOARD.png"), imageCameraInstruction(camera)].join("\n\n");
+  const settings = { model: "Seedream 5.5", aspectRatio: "16:9", imagePromptCount: 1, imagePromptLabels: ["MOOD_BOARD.png"] };
+  const recipe = resultRecipe(image, { prompt, settings });
+  assert.equal(recipe.partial, true);
+  assert.equal(recipe.submitted, prompt);
+  assert.deepEqual(recipe.missingLabels, ["MOOD_BOARD.png"]);
+  const { nodes } = recreateRecipe(recipe, setup);
+  assert.deepEqual(nodes.map(n => n.type), ["imageModel", "plainText", "camera", "style"]);
+  assert.equal(nodes[1].data.text, text);
+  for (const [key, value] of Object.entries(camera)) assert.equal(nodes[2].data[key], value);
+  assert.equal(nodes[3].data.stylePreset, "Photography Film");
+  assert.equal(nodes[3].data.gradePreset, "Cool Grade");
+  const prose = prompt + " but not quite.";
+  const partial = resultRecipe(image, { prompt: prose, settings });
+  assert.equal(partial.prompt, prose);
+  assert.equal(partial.inputs.length, 1);
 });
 
 test("compiled video recipes restore frame and audio inputs, not the live Director or paid job", () => {

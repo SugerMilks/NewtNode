@@ -1,17 +1,19 @@
 import React from "react";
-import { editorSourceKey, pendingEditorSources, loadEditorSource, importEditorSources, imageEditorLayerImages } from "../imageEditor.js";
+import { editorSourceKey, pendingEditorSources, loadLinkedEditorSource, importEditorSources, imageEditorLayerImages } from "../imageEditor.js";
 import { editorHistorySnapshot } from "../rasterEditorHistory.js";
 
 // Receipts outlive layers: undo/deletion must not cause a still-connected image to reappear.
 export function useImageEditorImports({ node, sources, scope, onUpdate, historySession, workspace, disabled = false }) {
-  const cache = React.useMemo(() => ({ loaded: new Map(), accepted: new Set() }), [scope]);
+  const cache = React.useMemo(() => ({ loaded: new Map() }), [scope]);
   const [prepared, setPrepared] = React.useState(null), [loading, setLoading] = React.useState(false), [error, setError] = React.useState("");
   const [retry, setRetry] = React.useState(0);
-  const pending = pendingEditorSources(sources, node.data.imageEditorSources).filter(source => !cache.accepted.has(editorSourceKey(source)));
+  const pending = pendingEditorSources(sources, node.data.imageEditorSources, node.data.imageEditorDocument);
   const signature = JSON.stringify(pending.map(editorSourceKey));
   const latest = React.useRef(null); latest.current = { node, sources, onUpdate, workspace, disabled };
   React.useEffect(() => {
     let cancelled = false;
+    const wanted = new Set(pending.map(editorSourceKey));
+    for (const key of cache.loaded.keys()) if (!wanted.has(key)) cache.loaded.delete(key);
     setPrepared(null); setError(""); setLoading(!disabled && Boolean(pending.length));
     if (disabled || !pending.length) return;
     async function load() {
@@ -20,7 +22,7 @@ export function useImageEditorImports({ node, sources, scope, onUpdate, historyS
       else for (const source of pending) {
         if (cancelled) return;
         const key = editorSourceKey(source);
-        if (!cache.loaded.has(key)) cache.loaded.set(key, loadEditorSource(source));
+        if (!cache.loaded.has(key)) cache.loaded.set(key, loadLinkedEditorSource(source, node.data.imageEditorSources));
         try { images.push(await cache.loaded.get(key)); }
         catch (failure) { failures.push(failure.message); }
       }
@@ -33,29 +35,29 @@ export function useImageEditorImports({ node, sources, scope, onUpdate, historyS
   React.useEffect(() => {
     if (!prepared || prepared.scope !== scope || prepared.signature !== signature || disabled) return;
     const { node: live, sources: connected, onUpdate: update, workspace: editor } = latest.current;
-    const wanted = new Set(pendingEditorSources(connected, live.data.imageEditorSources).map(editorSourceKey));
-    const images = prepared.images.filter(source => wanted.has(editorSourceKey(source)) && !cache.accepted.has(editorSourceKey(source)));
+    const wanted = new Set(pendingEditorSources(connected, live.data.imageEditorSources, live.data.imageEditorDocument).map(editorSourceKey));
+    const images = prepared.images.filter(source => wanted.has(editorSourceKey(source)));
     if (!images.length) { setError(prepared.error); return; }
     // An open editor owns its current draft. Wait for its active tool/gesture/save to finish.
     if (editor === null || editor && !editor.canImport) return;
     try {
-      let imported;
-      if (editor) imported = editor.appendSources(images, live.data.imageEditorSources || []);
-      else {
-        const before = live.data.imageEditorDocument;
-        imported = importEditorSources(before, live.data.imageEditorSources || [], images);
-        if (before) {
-          const previous = historySession.resume(editorHistorySnapshot(before, before.layers, before.folders || []));
-          const added = imported.document.layers.filter(layer => !before.layers.some(item => item.id === layer.id)).map(layer => layer.id);
-          historySession.record(previous, editorHistorySnapshot(imported.document, imported.document.layers, imported.document.folders || [], added));
-        }
-      }
+      const before = live.data.imageEditorDocument;
+      const imported = editor ? editor.appendSources(images, live.data.imageEditorSources)
+        : importEditorSources(before, live.data.imageEditorSources, images);
       if (!imported) return;
+      const originals = imageEditorLayerImages(live.data, imported.document.layers, imported.replacements);
+      if (!editor && before) {
+        const previous = historySession.resume(editorHistorySnapshot(before, before.layers, before.folders || []));
+        const added = imported.addedIds.length > 0;
+        const after = editorHistorySnapshot(imported.document, imported.document.layers, imported.document.folders || [],
+          added ? imported.addedIds : previous.selected, added ? "" : previous.selectedFolder);
+        historySession.record({ ...previous, originals: imageEditorLayerImages(live.data) }, { ...after, originals });
+      }
       const patch = { imageEditorDocument: imported.document, imageEditorSources: imported.bindings,
-        imageEditorLayerImages: imageEditorLayerImages(live.data, imported.document.layers),
+        imageEditorLayerImages: originals,
         ...(!live.data.imageEditorOriginal ? { imageEditorOriginal: imported.document } : {}) };
       update(live.id, patch);
-      images.forEach(source => cache.accepted.add(editorSourceKey(source)));
+      setPrepared(null);
       setError(prepared.error);
     } catch (failure) { setError(`${failure.message} Existing layers have been kept.`); }
   }, [prepared, scope, signature, node.data.imageEditorDocument, node.data.imageEditorSources, workspace, disabled]);

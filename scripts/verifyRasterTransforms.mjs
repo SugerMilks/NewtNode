@@ -101,12 +101,16 @@ try {
   let p = await position({ x: .25, y: .25 }); await page.mouse.click(p.x, p.y); await tick();
   const pixels = async () => { await tick(); return page.locator("canvas.raster-stamp-preview").evaluate(el => [...el.getContext("2d").getImageData(50, 70, 1, 1).data]); };
   assert.equal((await pixels())[3], 0); await undo(); assert.equal((await pixels())[3], 255); await redo(); assert.equal((await pixels())[3], 0);
-  await button("Close mask tools").click(); assert.deepEqual(await current(), fixed);
+  await button("Close mask tools").click();
+  await page.getByRole("alertdialog", { name: "Discard mask changes?" }).getByRole("button", { name: "Discard" }).click();
+  assert.deepEqual(await current(), fixed);
   await button("Clone Stamp").click(); await page.locator("canvas.raster-stamp-preview").waitFor();
   await page.getByLabel("Stamp size", { exact: true }).fill("20"); await page.getByLabel("Stamp hardness", { exact: true }).fill("100");
   await page.keyboard.down("Alt"); p = await position({ x: .75, y: .75 }); await page.mouse.click(p.x, p.y); await page.keyboard.up("Alt");
   p = await position({ x: .25, y: .25 }); await page.mouse.click(p.x, p.y); await tick(); assert.deepEqual((await pixels()).slice(0, 3), colors[3]);
-  await button("Close Clone Stamp").click(); assert.deepEqual(await current(), fixed);
+  await button("Close Clone Stamp").click();
+  await page.getByRole("alertdialog", { name: "Discard stamp strokes?" }).getByRole("button", { name: "Discard" }).click();
+  assert.deepEqual(await current(), fixed);
   console.log("Grouped transforms retain locks, persist after reopening, and fit desktop/mobile");
   await row("Background").locator(".layers-grip").click({ modifiers: ["Shift"] });
   assert.equal(await button("Link transform dimensions").isDisabled(), true); assert.equal(await page.locator(".layers-resize").count(), 4);

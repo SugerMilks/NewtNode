@@ -58,7 +58,7 @@ export async function processAssistantConversation(request, {
       throw Object.assign(new Error("Assistant returned an incomplete or refused response. Existing conversation and prompt have been kept."), { status: 502 });
     }
     return {
-      ...parseAssistantResponse(creativeFinalOutputText(result.text), request.abilities),
+      ...parseAssistantResponse(creativeFinalOutputText(result.text), request.abilities, request),
       ...(request.turnMode === "advice" ? { brief: "" } : {}),
       model: result.model, provider: result.provider, endpoint: result.endpoint,
       submittedPrompt: prompt, usage: result.usage || result.usages?.[0] || null,

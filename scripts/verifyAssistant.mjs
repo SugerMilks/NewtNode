@@ -20,6 +20,7 @@ const vite = await createServer({ configFile: false, plugins: [{
     const source = await readFile(editorPath, "utf8");
     const previewSync = source.slice(source.indexOf("  function syncConnectedPreviewNodes("), source.indexOf("  function captureEditorStill("));
     const requests = source.slice(source.indexOf("  function updateAssistantNode("), source.indexOf("  async function runNode("));
+    const connections = source.slice(source.indexOf("  function getConnectionError("), source.indexOf("  function getPortPoint("));
     const contextMenu = source.slice(source.indexOf("  function openCanvasContextMenu("), source.indexOf("  function openNodeContextMenuAtPoint("));
     return `${source}\nexport { NodeCard, OutputPreviewLightbox };
       export function createAssistantContextMenuQa(openNodeContextMenuAtPoint) {
@@ -28,8 +29,12 @@ const vite = await createServer({ configFile: false, plugins: [{
       }
       export function createAssistantRunQa({ nodesRef, edgesRef, assistantScopeRef, assistantRunsRef, setNodes,
         workflowRequestContext, loadOutputHistory, runAssistantConversation, runImageModelGeneration }) {
-        const enabledImageModels = ["Nano Banana Pro"], generationProvider = "fal", imageRunStaggerMs = 0;
-        ${previewSync}\n${requests}
+        const enabledImageModels = ["Nano Banana Pro", "Seedream 5.5"], generationProvider = "fal", imageRunStaggerMs = 0;
+        const groupView = { lockedIds: new Set() };
+        const setEdges = next => { edgesRef.current = next; };
+        const assistantSettingsRef = { current: { lockedIds: groupView.lockedIds, models: enabledImageModels, provider: generationProvider, pushUndoSnapshot() {},
+          placementRect: estimatedNodeRect, occupiedPlacementRects: () => nodesRef.current.map(node => estimatedNodeRect(node)), settleNewNodePlacement: async () => {}, getConnectionError } };
+        ${connections}\n${previewSync}\n${requests}
         return { run: runAssistantNode, update: updateAssistantNode };
       }`;
   }
@@ -196,8 +201,13 @@ try {
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     await toggle.click(); assert.equal(await toggle.getAttribute("aria-checked"), "false"); await toggle.click();
   }
-  assert.equal(await settings.locator(".assistant-model-name").isVisible(), true);
-  assert.equal(await dialog.getByRole("combobox").count(), 0);
+  const imagePicker = dialog.getByRole("combobox", { name: "Image model", exact: true });
+  assert.equal(await imagePicker.inputValue(), "Nano Banana Pro");
+  await imagePicker.selectOption("Seedream 5.5");
+  assert.equal((await qa()).patches.at(-1).id, "image-qa");
+  assert.equal(await imagePicker.inputValue(), "Seedream 5.5");
+  assert.equal((await qa()).runs.length, 0);
+  await imagePicker.selectOption("Nano Banana Pro");
   await dialog.screenshot({ path: path.join(directory, "dialog-settings-desktop.png") });
   await checkBareHeader();
   assert.equal(await settingsToggle.evaluate(element => getComputedStyle(element).color), "rgb(221, 198, 49)");
@@ -325,7 +335,10 @@ try {
   const modelSelect = dialog.getByRole("combobox", { name: "Connected model", exact: true });
   await modelSelect.selectOption("second-model");
   assert.equal((await qa()).node.data.assistantTargetId, "second-model");
+  await imagePicker.selectOption("Nano Banana Pro");
+  assert.equal((await qa()).patches.at(-1).id, "second-model");
   await patch({ assistantBusy: true }); assert.equal(await modelSelect.isDisabled(), true);
+  assert.equal(await imagePicker.isDisabled(), true);
   await patch({ assistantBusy: false }); await modelSelect.selectOption("image-qa");
   await page.evaluate(value => window.assistantUiQa.setTargets(value), oneTarget);
   await page.keyboard.press("Escape");
@@ -806,7 +819,52 @@ try {
   const external = await page.evaluate(() => window.assistantRequestQa);
   assert.equal(external.imageCalls.length, priorCalls + 1);
   assert.equal(external.imageCalls.at(-1).sourceUrl, "/outputs/external-model-result.png");
+  const sendCommand = async (name, status = "complete") => {
+    await page.getByRole("button", { name, exact: true }).click();
+    await page.waitForFunction(value => window.assistantRequestQa.outcome?.status === value, status);
+    return page.evaluate(() => window.assistantRequestQa);
+  };
+  const unavailable = await sendCommand("Switch to Nano Banana 3", "error");
+  assert.equal(unavailable.nodes[1].data.model, "Nano Banana Pro");
+  const switched = await sendCommand("Switch to Seedream 5.5");
+  assert.equal(switched.nodes[1].data.model, "Seedream 5.5");
+  assert.equal(switched.chats.length, external.chats.length);
+  assert.equal(switched.imageCalls.length, external.imageCalls.length);
+  const configured = await sendCommand("Set 2K and a 50mm lens");
+  assert.equal(configured.nodes[1].data.resolution, "2K");
+  assert.equal(configured.nodes.find(n => n.id === "camera").data.lensPreset, "50mm");
+  assert.equal(configured.imageCalls.length, switched.imageCalls.length);
+  assert.match(configured.nodes[0].data.assistantConversation.at(-1).content, /2K.*50mm/);
+  const independent = await sendCommand("Use Seedream 5.5 to create a desert at night");
+  const render = independent.imageCalls.at(-1);
+  assert.equal(render.model, "Seedream 5.5");
+  assert.match(render.prompt, /desert at night/);
+  assert.doesNotMatch(render.prompt, /Alex|Edit the selected/);
+  assert.deepEqual(render.references.map(item => item.url), ["/uploads/board-second.png"]);
+  assert.equal(render.recipeCharacterCount, 0);
+  assert.equal(independent.nodes[0].data.assistantConversation.at(-3).imageUrl, undefined);
+  const desert = independent.nodes[0].data.assistantImages.at(-1);
+  assert.equal(desert.parentImageId, undefined);
+  assert.equal(desert.model, "Seedream 5.5");
+  const nextEdit = await sendCommand("Send image revision");
+  assert.deepEqual(nextEdit.chats.at(-1).controls.references.map(item => item.role), ["moodboard"]);
+  assert.deepEqual(nextEdit.imageCalls.at(-1).references.map(item => item.url), [desert.url, "/uploads/board-second.png"]);
+  assert.equal(nextEdit.nodes[0].data.assistantImages.at(-1).parentImageId, desert.id);
   await page.screenshot({ path: path.join(directory, "request-lifecycle.png") });
+  await page.goto("http://127.0.0.1:" + vite.httpServer.address().port + "/test/browser/assistant-ui.html?integrated=1&requests=1&emptyControls=1");
+  const lens = await sendCommand("Set 2K and a 50mm lens");
+  assert.equal(lens.edges.filter(edge => edge.to.port === "cameraIn").length, 1);
+  assert.equal(lens.edges.filter(edge => edge.to.port === "styleIn").length, 0);
+  assert.equal(lens.nodes.find(node => node.id === "camera").data.lensPreset, "85mm");
+  assert.equal(lens.nodes.at(-1).data.lensPreset, "50mm");
+  const grade = await sendCommand("Use a warm grade");
+  assert.equal(grade.edges.filter(edge => edge.to.port === "styleIn").length, 1);
+  assert.equal(grade.nodes.at(-1).data.gradePreset, "Warm Grade");
+  assert.equal(grade.nodes.at(-1).data.stylePreset, "None");
+  assert.equal(grade.imageCalls.length, 0);
+  const reuse = await sendCommand("Use a warm grade");
+  assert.deepEqual(reuse.edges, grade.edges);
+  assert.equal(reuse.nodes.length, grade.nodes.length);
   await page.goto("http://127.0.0.1:" + vite.httpServer.address().port + "/test/browser/assistant-ui.html?integrated=1&requests=1&attached=1");
   for (let run = 1; run <= 2; run++) {
     await page.getByRole("button", { name: "Send image revision", exact: true }).click();
@@ -826,7 +884,7 @@ try {
     }
   }
   assert.deepEqual(errors, []); assert.deepEqual(requests, []);
-  console.log(JSON.stringify({ ok: true, directory, apiCalls: 0, simulatedEdits: 1, checks: ["assistant icon", "left-aligned ports", "compact node", "node Context with persisted briefs", "chat-only settings gear and grouped controls", "model selection and missing-target recovery", "results-only sidebar", "chat-first dialog", "Enter/Shift-Enter", "automatic description output", "discussion preserves output", "manual mode", "preview returns to conversation", "Advanced Edit version and activity", "versions", "keyboard isolation", "scope cleanup", "mobile and desktop", "connection-gated node shortcuts outside conversation", "shortcuts publish without changing drafts, switches or rendering", "real React batched request lifecycle", "Advanced Edit followed by two auto revisions", "connected Preview updates", "failure unlocks without retry"] }, null, 2));
+  console.log(JSON.stringify({ ok: true, directory, apiCalls: 0, simulatedEdits: 1, checks: ["assistant icon", "left-aligned ports", "compact node", "node Context with persisted briefs", "chat-only settings gear and grouped controls", "model selection and missing-target recovery", "results-only sidebar", "chat-first dialog", "Enter/Shift-Enter", "automatic description output", "discussion preserves output", "manual mode", "preview returns to conversation", "Advanced Edit version and activity", "versions", "keyboard isolation", "scope cleanup", "mobile and desktop", "connection-gated node shortcuts outside conversation", "shortcuts publish without changing drafts, switches or rendering", "real React batched request lifecycle", "Camera and Style creation and reuse", "Advanced Edit followed by two auto revisions", "connected Preview updates", "failure unlocks without retry"] }, null, 2));
 } catch (error) {
   console.error(JSON.stringify({ directory, errors, requests, body: await page?.locator("body").innerText().catch(() => "") }));
   await page?.screenshot({ path: path.join(directory, "failure.png") }).catch(() => {});

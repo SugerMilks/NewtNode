@@ -19,8 +19,8 @@ export function rememberEditorLayerImages(...groups) {
   return [...images.values()];
 }
 
-export function imageEditorLayerImages(data, addedLayers = []) {
-  return rememberEditorLayerImages(data.imageEditorLayerImages, data.imageEditorOriginal?.layers,
+export function imageEditorLayerImages(data, addedLayers = [], replacements = []) {
+  return rememberEditorLayerImages(replacements, data.imageEditorLayerImages, data.imageEditorOriginal?.layers,
     ...(Array.isArray(data.imageEditorVersions) ? data.imageEditorVersions.map(version => version?.layers) : []),
     data.imageEditorDocument?.layers, addedLayers);
 }
@@ -52,10 +52,18 @@ export function normalizeImageEditorData(data = {}) {
 
 export const editorSourceKey = source => JSON.stringify([source.key, source.url]);
 
-export function pendingEditorSources(sources, bindings = []) {
+const isLayerLink = binding => !binding?.layered && binding?.layerIds?.length === 1;
+
+export function pendingEditorSources(sources, bindings = [], document) {
   const seen = new Set(bindings.map(editorSourceKey));
+  const byKey = new Map(bindings.map(binding => [binding.key, binding]));
   return sources.filter(source => {
     if (!source.url || seen.has(editorSourceKey(source))) return false;
+    const binding = byKey.get(source.key);
+    if (document && isLayerLink(binding)) {
+      const layer = document.layers.find(layer => layer.id === binding.layerIds[0]);
+      if (!layer || rasterLayerLocked(layer, document.folders)) return false;
+    }
     seen.add(editorSourceKey(source)); return true;
   });
 }
@@ -78,7 +86,33 @@ export function loadEditorSource(source) {
   });
 }
 
-// All imports are local. Existing layers stay intact, including when an upstream image changes.
+export async function loadLinkedEditorSource(source, bindings) {
+  const image = await loadEditorSource(source);
+  const binding = bindings.findLast(item => item.key === source.key);
+  if (!isLayerLink(binding) || (binding.width && binding.height)) return image;
+  // Older projects recorded the URL and layer ID but not the native mask size.
+  try {
+    const { width, height } = await loadEditorSource(binding);
+    return { ...image, previousSize: { url: binding.url, width, height } };
+  } catch { return image; } // A missing original must not block a replacement.
+}
+
+// Retain the placement frame between swaps so toggling landscape/portrait
+// doesn't progressively shrink the layer. A manual resize sets a new frame.
+function replacementPlacement(layer, binding, source) {
+  const previous = binding.frame;
+  const frame = previous && previous.width === layer.width && previous.height === layer.height
+    ? previous : { maxWidth: layer.width, maxHeight: layer.height };
+  const sameAspect = binding.width * source.height === binding.height * source.width;
+  const fit = Math.min(frame.maxWidth / source.width, frame.maxHeight / source.height);
+  const width = sameAspect ? layer.width : Math.max(1, Math.round(source.width * fit));
+  const height = sameAspect ? layer.height : Math.max(1, Math.round(source.height * fit));
+  const x = layer.x + Math.floor(layer.width / 2) - Math.floor(width / 2);
+  const y = layer.y + Math.floor(layer.height / 2) - Math.floor(height / 2);
+  return { placement: { width, height, x, y }, frame: { ...frame, width, height } };
+}
+
+// The source node and port identify a live layer. A URL identifies only its current pixels.
 export function importEditorSources(document, bindings, sources, makeId = uuid) {
   if (!sources.length) throw new Error("Select at least one source image.");
   for (const source of sources) {
@@ -86,7 +120,28 @@ export function importEditorSources(document, bindings, sources, makeId = uuid) 
   }
   let next = document ? structuredClone(validateLayerDocument(document)) : { id: makeId(), name: "Image Editor", width: sources[0].width, height: sources[0].height, sourceUrl: sources[0].url, layers: [], folders: [] };
   let nextBindings = [...bindings];
+  const replacements = [], addedIds = [];
   for (const source of sources) {
+    const binding = nextBindings.findLast(item => item.key === source.key);
+    const receipt = { key: source.key, url: source.url, width: source.width, height: source.height };
+    if (isLayerLink(binding)) {
+      const layer = next.layers.find(layer => layer.id === binding.layerIds[0]);
+      if (!layer || rasterLayerLocked(layer, next.folders) || binding.url === source.url) continue;
+      const previous = source.previousSize?.url === binding.url ? source.previousSize : binding;
+      const { placement, frame } = replacementPlacement(layer, previous, source);
+      // A mask must match the native source pixels, not the displayed layer size.
+      const incompatibleMask = layer.maskUrl && layer.url !== source.url && (previous.width !== source.width || previous.height !== source.height);
+      if ((layer.url !== binding.url && layer.url !== source.url) || incompatibleMask || layer.text) {
+        const backup = { ...layer, id: makeId(), name: layer.name.slice(0, 91) + " (backup)", visible: false };
+        next.layers.splice(next.layers.indexOf(layer), 0, backup);
+      }
+      if (incompatibleMask) { delete layer.maskUrl; delete layer.maskEnabled; }
+      delete layer.text;
+      Object.assign(layer, placement, { url: source.url });
+      replacements.push({ id: layer.id, url: source.url });
+      nextBindings = [...nextBindings.filter(item => item.key !== source.key), { ...receipt, frame, layerIds: [layer.id] }];
+      continue;
+    }
     // Reopen an existing layered image without flattening it when starting a document.
     const layered = !next.layers.length && sources.length === 1 && source.imageLayersDocument?.items?.[0]?.url === source.url ? validateLayerDocument(source.imageLayersDocument) : null;
     let added;
@@ -102,9 +157,11 @@ export function importEditorSources(document, bindings, sources, makeId = uuid) 
       added = [{ id: makeId(), url: source.url, name: source.label || "Image", x: Math.round((next.width - width) / 2), y: Math.round((next.height - height) / 2), width, height, opacity: 1, visible: true, locked: false }];
       next.layers.push(...added);
     }
-    nextBindings = [...nextBindings.filter(item => editorSourceKey(item) !== editorSourceKey(source)), { key: source.key, url: source.url, layerIds: added.map(layer => layer.id) }];
+    const layerIds = added.map(layer => layer.id);
+    addedIds.push(...layerIds);
+    nextBindings = [...nextBindings.filter(item => item.key !== source.key), { ...receipt, layerIds, ...(layered ? { layered: true } : {}) }];
   }
-  return { document: validateLayerDocument(next), bindings: nextBindings };
+  return { document: validateLayerDocument(next), bindings: nextBindings, replacements, addedIds };
 }
 
 export function prepareEditorLayerMerge(document, selectedIds, makeId = uuid) {

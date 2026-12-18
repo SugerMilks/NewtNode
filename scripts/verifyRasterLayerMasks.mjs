@@ -55,6 +55,8 @@ try {
   };
   const alpha = async (x, y) => { await tick(); return canvas().evaluate((el, p) => el.getContext("2d").getImageData(p.x, p.y, 1, 1).data[3], { x, y }); };
   const capture = async () => { await tick(); return canvas().evaluate(el => el.toDataURL()); };
+  const maskSurface = page.locator(".raster-mask-surface");
+  const cancelPointer = () => maskSurface.dispatchEvent("pointercancel", { pointerId: 1 });
   const open = async () => { await button("Layer Mask").click(); await canvas().waitFor(); await button("Hide").waitFor(); };
   await page.goto(url); await button("Open Editor").click(); await page.locator(".layers-list-row").first().waitFor();
   assert.equal(await button("Layer Mask").locator("svg.lucide-contrast").count(), 0);
@@ -93,7 +95,9 @@ try {
   await button("Close Image Editor").click(); await button("Open Editor").click(); await undo(); assert.equal((await active()).opacity, 1);
   await button("Layer adjustments").click();
   await page.locator(".layers-properties-reveal").evaluate(async element => { for (const animation of element.getAnimations({ subtree: true })) await animation.finished; });
-  const brightnessControl = page.getByLabel("Layer brightness", { exact: true }), range = await brightnessControl.boundingBox();
+  const brightnessControl = page.getByLabel("Layer brightness", { exact: true });
+  await brightnessControl.scrollIntoViewIfNeeded();
+  const range = await brightnessControl.boundingBox();
   await page.mouse.move(range.x + range.width * .6, range.y + range.height / 2); await page.mouse.down();
   await page.mouse.move(range.x + range.width + 40, range.y - 30, { steps: 5 }); await page.mouse.up();
   assert.ok((await active()).adjustments.brightness > 0); await undo(); assert.equal((await active()).adjustments?.brightness || 0, 0);
@@ -155,8 +159,11 @@ try {
   await penAnchors([{ x: 80, y: 80 }, { x: 140, y: 80 }, { x: 80, y: 140 }]); await page.keyboard.press("Enter");
   assert.equal(await alpha(100, 100), 255); await undo(); assert.equal(await alpha(100, 100), 127); await undo();
   assert.equal(await capture(), penBaseline); await button("Hide").click();
-  for (const cancel of [() => page.keyboard.press("Escape"), () => page.locator(".raster-mask-surface").dispatchEvent("pointercancel"), () => page.evaluate(() => window.dispatchEvent(new Event("blur")))]) {
-    await penAnchors(triangle); await cancel(); await tick();
+  for (const cancel of [() => page.keyboard.press("Escape"), cancelPointer, () => page.evaluate(() => window.dispatchEvent(new Event("blur")))]) {
+    await penAnchors(triangle.slice(0, 2));
+    const anchor = await position(triangle[2]);
+    await page.mouse.move(anchor.x, anchor.y); await page.mouse.down();
+    await cancel(); await page.mouse.up(); await tick();
     assert.equal(await capture(), penBaseline); assert.equal(await outlinePresent(), false);
     assert.ok(await button("Pen mask").isVisible()); assert.ok(await button("Apply Mask").isDisabled());
   }
@@ -190,7 +197,7 @@ try {
   await undo(); await tick(); assert.equal(await alpha(35, 35), 0); await undo();
   await button("Hide").click(); await button("Rectangle mask").click();
   const untouched = await capture(), start = await position({ x: 50, y: 40 }), end = await position({ x: 130, y: 140 });
-  for (const cancel of [() => page.keyboard.press("Escape"), () => page.locator(".raster-mask-surface").dispatchEvent("pointercancel"), () => page.evaluate(() => window.dispatchEvent(new Event("blur")))]) {
+  for (const cancel of [() => page.keyboard.press("Escape"), cancelPointer, () => page.evaluate(() => window.dispatchEvent(new Event("blur")))]) {
     await page.mouse.move(start.x, start.y); await page.mouse.down(); await page.mouse.move(end.x, end.y, { steps: 4 }); await tick();
     assert.equal(await capture(), untouched, "shapes do not alter the mask until release");
     assert.ok(await page.locator(".raster-mask-shape-preview").evaluate(el => el.getContext("2d").getImageData(0, 0, el.width, el.height).data.some((value, i) => i % 4 === 3 && value > 0)), "dragging previews an outline");
@@ -201,7 +208,12 @@ try {
   await drag([{ x: 80, y: 80 }]); assert.equal(await button("Apply Mask").isDisabled(), true);
   await button("Brush mask").click();
   await page.getByLabel("Mask brush size", { exact: true }).fill("30"); await page.getByLabel("Mask brush hardness", { exact: true }).fill("100");
-  await drag([{ x: 40.5, y: 50.5 }, { x: 60.5, y: 50.5 }]);
+  const brushFrom = await position({ x: 40.5, y: 50.5 }), brushTo = await position({ x: 60.5, y: 50.5 });
+  await page.mouse.move(brushFrom.x, brushFrom.y); await page.mouse.down(); await page.mouse.move(brushTo.x, brushTo.y);
+  await maskSurface.dispatchEvent("pointercancel", { pointerId: 999 });
+  await maskSurface.evaluate(el => el.releasePointerCapture(1));
+  await page.mouse.up();
+  assert.equal(await alpha(60, 50), 0, "an unrelated cancellation and lost capture do not discard the active brush stroke");
   assert.equal(await alpha(40, 50), 0); assert.equal(await alpha(100, 50), 255);
   await page.getByLabel("Mask brush size", { exact: true }).focus(); await page.keyboard.press("Meta+z"); await tick(); assert.equal(await alpha(40, 50), 255);
   assert.equal(await button("Apply Mask").isDisabled(), true);
@@ -217,7 +229,7 @@ try {
   assert.ok(Math.abs(await alpha(155, 60) - 127) <= 1);
   const draft = await capture(), p = await position({ x: 110, y: 70 });
   await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 5, p.y + 5); await page.keyboard.press("Escape"); await page.mouse.up(); assert.equal(await capture(), draft);
-  for (const cancel of [() => page.locator(".raster-mask-surface").dispatchEvent("pointercancel"), () => page.evaluate(() => window.dispatchEvent(new Event("blur")))]) {
+  for (const cancel of [cancelPointer, () => page.evaluate(() => window.dispatchEvent(new Event("blur")))]) {
     await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 5, p.y + 5); await cancel(); await page.mouse.up(); assert.equal(await capture(), draft);
   }
   await button("Reveal").click(); await page.getByLabel("Mask opacity", { exact: true }).fill("100"); await drag([{ x: 140.5, y: 180.5 }]); assert.equal(await alpha(140, 180), 255);
@@ -281,6 +293,7 @@ try {
   const stamped = await capture(); await page.getByLabel("Stamp hardness", { exact: true }).focus(); await page.keyboard.press("Meta+z");
   assert.notEqual(await capture(), stamped); await redo(); assert.equal(await capture(), stamped);
   await button("Close Clone Stamp").click();
+  await page.getByRole("alertdialog", { name: "Discard stamp strokes?" }).getByRole("button", { name: "Discard" }).click();
   console.log("AI edits still respect saved masks without automatic generation"); await button("AI Edit Layer").click();
   await page.getByLabel("Layer edit prompt", { exact: true }).waitFor(); assert.equal(edits.length, 0);
   await page.getByLabel("Layer edit prompt", { exact: true }).fill("Make the lighting softer");
@@ -321,7 +334,9 @@ try {
   assert.equal(await alpha(110, 110), 0, "Pen points stay in native coordinates through rotation, zoom and Space-pan");
   await undo(); assert.equal(await capture(), rotatedRestored); await button("Brush mask").click();
   await page.screenshot({ path: path.join(directory, "mask-rotated-desktop.png") });
-  await button("Close mask tools").click(); await button("Lock Subject").click(); assert.ok(await button("Layer Mask").isDisabled()); await button("Unlock Subject").click();
+  await button("Close mask tools").click();
+  await page.getByRole("alertdialog", { name: "Discard mask changes?" }).getByRole("button", { name: "Discard" }).click();
+  await button("Lock Subject").click(); assert.ok(await button("Layer Mask").isDisabled()); await button("Unlock Subject").click();
   await page.locator(".layers-list-row").last().click({ modifiers: ["Shift"] }); assert.ok(await button("Layer Mask").isDisabled());
   await page.locator(`.layers-list-row[data-layer-id="${id}"]`).click();
   await page.setViewportSize({ width: 390, height: 844 }); await open();

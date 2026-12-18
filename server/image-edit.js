@@ -7,7 +7,7 @@ import { isNanoBanana3Model, nanoBanana3FalEditEndpoint, buildNanoBanana3Input, 
 
 const decode = (buffer) => sharp(buffer, { limitInputPixels: imageEditMaxPixels, animated: false, failOn: "error" });
 
-export async function prepareImageEdit({ source, drawing, selection, prompt, mode, blank = false, preserveAlpha = false, model = openAiImage26Models.sunburst }) {
+export async function prepareImageEdit({ source, drawing, selection, prompt, mode, blank = false, preserveAlpha = false, arrowTips = [], layerMaskOnly = false, model = openAiImage26Models.sunburst }) {
   const original = await decode(source).rotate().ensureAlpha().png().toBuffer();
   const { width, height } = await decode(original).metadata();
   const size = imageEditSize(width, height, model);
@@ -24,27 +24,33 @@ export async function prepareImageEdit({ source, drawing, selection, prompt, mod
   drawing = await layer(drawing);
   const suppliedSelection = selection;
   selection = await layer(selection);
-  // Validate the user's marks before alpha protection creates an implicit selection.
-  buildImageEditPrompt({ prompt, mode, blank, model, preserveAlpha, hasDrawing: Boolean(drawing), hasSelection: Boolean(selection) });
+  // Only a painted selection can direct the provider or satisfy Remove Selected.
+  const hasSelection = Boolean(selection) && !layerMaskOnly;
+  const instructions = { prompt, mode, blank, model, preserveAlpha, arrowTips, hasDrawing: Boolean(drawing), hasSelection };
+  buildImageEditPrompt(instructions);
   if (preserveAlpha && suppliedSelection && !selection) throw new Error("The layer selection is empty. Paint a visible area or clear the selection.");
+  let needsMask = hasSelection;
   if (preserveAlpha) {
     const alpha = await decode(original).extractChannel(3).raw().toBuffer();
     const selected = selection ? await decode(selection).extractChannel(3).raw().toBuffer() : null;
     const pixels = Buffer.alloc(width * height * 4);
-    let visible = false;
+    let visible = false, protectedPixels = false;
     for (let p = 0; p < alpha.length; p++) {
       const weight = alpha[p] ? selected ? selected[p] : 255 : 0;
       pixels.fill(255, p * 4, p * 4 + 3); pixels[p * 4 + 3] = weight;
       if (weight) visible = true;
+      else protectedPixels = true;
     }
     if (!visible) throw new Error("Select a visible part of the layer to edit.");
+    // Keep the local composite weights even when the provider needs no mask.
+    needsMask = hasSelection && protectedPixels;
     selection = await sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
   }
   if (blank && selection) throw new Error("Blank sketches cannot use a selection mask.");
   const canvas = blank ? await sharp({ create: { width, height, channels: 4, background: "#ffffff" } }).png().toBuffer() : original;
   const guide = drawing ? await decode(canvas).composite([{ input: drawing }]).png().toBuffer() : null;
   let mask = null;
-  if (selection) {
+  if (needsMask) {
     if (isNanoBanana3Model(model)) {
       const alpha = await decode(selection).extractChannel(3).raw().toBuffer();
       const pixels = Buffer.from(alpha.map(value => value > 0 ? 255 : 0));
@@ -63,7 +69,7 @@ export async function prepareImageEdit({ source, drawing, selection, prompt, mod
       mask = await decode(selection).extractChannel(3).png().toBuffer();
     }
   }
-  const submittedPrompt = buildImageEditPrompt({ prompt, mode, blank, model, preserveAlpha, hasDrawing: Boolean(drawing), hasSelection: Boolean(selection), hasMask: Boolean(mask) });
+  const submittedPrompt = buildImageEditPrompt({ ...instructions, hasMask: Boolean(mask) });
   return { original, width, height, size, selection, mask, submittedPrompt, preserveAlpha,
     images: blank ? [guide] : [original, guide].filter(Boolean) };
 }

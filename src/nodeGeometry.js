@@ -94,11 +94,13 @@ export function estimatedNodeHeight(type) {
   return 270;
 }
 
+export const batchFooterHeight = 38 + 12; // Run All and the grid gap above it.
+
 export function estimatedNodeRect(node, padding = 0) {
   const geometryType = isReframeNode(node) ? "cameraCoverage" : isLayersNode(node) ? "imageLayers" : node?.type;
   const plainTextSize = node?.type === "plainText" ? normalizePlainTextNodeSize(node.data) : null;
   const slots = node?.type === "batch" ? node.data?.batchSlots : null;
-  const batchHeight = slots ? 68 + new Set(slots.map(slot => slot.kind)).size * 46 + slots.length * 36 : 0;
+  const batchHeight = slots ? 68 + new Set(slots.map(slot => slot.kind)).size * 46 + slots.length * 36 + batchFooterHeight : 0;
   const storyboardScale = node?.type === "storyboard" ? Math.max(1, Number(node.data?.storyboardScale) || 1) : 1;
   return {
     left: Number(node?.x || 0) - padding,

@@ -20,17 +20,71 @@ test("Image Editor imports multiple sources locally with their own pixels and ce
   assert.equal(isRunnableNode({ type: "imageEditor", data: imageEditorDefaults() }), false);
 });
 
-test("New source images append layers and receipts without replacing edited layers", () => {
-  const { document, bindings } = imported(); document.layers[1].x = 100;
+test("The same input replaces only its linked layer, preserving identity, placement and adjustments", () => {
+  const { document, bindings } = imported();
+  document.folders = [{ id: "f", name: "People", locked: false, visible: true, collapsed: true }];
+  Object.assign(document.layers[1], { name: "Talent", x: 100, rotation: 17, opacity: .7, flipX: true,
+    adjustments: { contrast: 20 }, folderId: "f", blendMode: "multiply", maskUrl: "/uploads/mask.png", maskEnabled: true });
+  document.layers.reverse();
   const before = structuredClone(document), updated = { ...source("portrait", 200, 300), url: "/outputs/portrait-v2.png" };
   assert.deepEqual(pendingEditorSources([updated, source("portrait"), source("new"), { key: "waiting" }, updated], bindings), [updated, source("new")]);
   const next = importEditorSources(document, bindings, [updated]);
-  assert.deepEqual(document, before); assert.deepEqual(next.document.layers.slice(0, 2), before.layers);
-  assert.equal(next.document.layers[2].url, updated.url); assert.equal(next.bindings.length, 3);
-  assert.deepEqual(pendingEditorSources([updated, source("portrait")], next.bindings), [], "all previously imported versions stay acknowledged");
-  next.document.layers.pop();
-  assert.deepEqual(pendingEditorSources([updated], next.bindings), [], "deleting or undoing an imported layer cannot resurrect it");
+  assert.deepEqual(document, before);
+  assert.deepEqual(next.document.layers, [{ ...before.layers[0], url: updated.url }, before.layers[1]]);
+  assert.equal(next.bindings.length, 2);
+  assert.deepEqual(next.replacements, [{ id: before.layers[0].id, url: updated.url }]);
+  const first = source("portrait", 200, 300);
+  assert.deepEqual(pendingEditorSources([updated, first], next.bindings), [first]);
+  assert.deepEqual(importEditorSources(next.document, next.bindings, [first]).document, before);
+  next.document.folders[0].locked = true;
+  assert.deepEqual(pendingEditorSources([first], next.bindings, next.document), [], "inherited locks defer changes");
+  next.document.layers.shift();
+  assert.deepEqual(pendingEditorSources([first], next.bindings, next.document), [], "a deleted layer cannot be resurrected by a new URL");
   assert.deepEqual(pendingEditorSources([{ ...updated, key: "another-node:imageOut" }], next.bindings), [{ ...updated, key: "another-node:imageOut" }], "a distinct attached node gets its own layer");
+});
+
+test("Aspect changes fit the existing frame without shrinking successive swaps or resizing the canvas", () => {
+  const { document, bindings } = imported();
+  const landscape = { ...source("portrait", 1000, 500), url: "/outputs/landscape.png" };
+  const next = importEditorSources(document, bindings, [landscape]);
+  assert.deepEqual(next.document.layers[1], { ...document.layers[1], width: 200, height: 100, y: 175, url: landscape.url });
+  const back = importEditorSources(next.document, next.bindings, [source("portrait", 200, 300)]);
+  assert.deepEqual(back.document, document);
+  const full = importEditorSources(null, [], Array.from({ length: 24 }, (_, i) => source(`source-${i}`)));
+  const swapped = importEditorSources(full.document, full.bindings, [{ ...landscape, key: "source-4" }]);
+  assert.equal(swapped.document.layers.length, 24);
+  assert.equal(swapped.document.layers[4].url, landscape.url);
+});
+
+test("Legacy imports target the most recent linked layer without overwriting older copies", () => {
+  const { document, bindings } = imported();
+  const old = document.layers[1], newer = { ...old, id: "another", url: "/outputs/v2.png" };
+  document.layers.push(newer);
+  bindings.push({ key: "portrait", url: newer.url, layerIds: [newer.id] });
+  const next = importEditorSources(document, bindings, [{ ...source("portrait", 200, 300), url: "/outputs/v3.png" }]);
+  assert.deepEqual(next.document.layers.slice(0, 2), document.layers.slice(0, 2));
+  assert.deepEqual(next.document.layers[2], { ...newer, url: "/outputs/v3.png" });
+  assert.equal(next.bindings.filter(binding => binding.key === "portrait").length, 1);
+});
+
+test("Local pixel edits and incompatible masks survive on independent hidden backups", () => {
+  for (const edited of [true, false]) {
+    const { document, bindings } = imported(), original = document.layers[1];
+    if (edited) original.url = "/outputs/retouched.png";
+    Object.assign(original, { maskUrl: "/uploads/portrait-mask.png", maskEnabled: true, adjustments: { hue: 30 } });
+    const update = { ...source("portrait", edited ? 200 : 400, edited ? 300 : 600), url: "/uploads/change.png" };
+    const result = importEditorSources(document, bindings, [update]);
+    const [, backup, linked] = result.document.layers;
+    assert.notEqual(backup.id, original.id);
+    assert.deepEqual(backup, { ...original, name: "portrait (backup)", id: backup.id, visible: false });
+    assert.equal(linked.id, original.id);
+    assert.equal(linked.url, update.url);
+    assert.equal(linked.maskUrl, edited ? original.maskUrl : undefined);
+    assert.deepEqual(linked.adjustments, original.adjustments);
+    const again = importEditorSources(result.document, result.bindings, [{ ...update, url: "/uploads/again.png" }]);
+    assert.equal(again.document.layers.length, 3);
+    assert.deepEqual(again.document.layers[1], backup);
+  }
 });
 
 test("A single layered source retains folders and transforms with independent identities", () => {

@@ -163,7 +163,7 @@ function ResultGallery({ images, selected, update, onPreview }) {
   </section>;
 }
 
-function ConnectedModel({ data, targets, target, busy, update }) {
+function ConnectedModel({ data, targets, target, busy, update, modelControl }) {
   const savedTargetId = textValue(data.assistantTargetId);
   const missingTarget = savedTargetId && !targets.some(item => item.id === savedTargetId);
   const modelName = item => [item.data?.title || "Image Model", item.data?.model].filter(Boolean).join(" / ");
@@ -176,17 +176,26 @@ function ConnectedModel({ data, targets, target, busy, update }) {
             {missingTarget && <option value={savedTargetId} disabled>Disconnected Image Model</option>}
             {targets.map(item => <option key={item.id} value={item.id}>{modelName(item)}</option>)}
           </select>
-        </label> : <div className="assistant-field"><span>Connected model</span>
+        </label> : target && modelControl ? null : <div className="assistant-field"><span>Connected model</span>
           <p className="assistant-model-name">{missingTarget ? "Disconnected Image Model" : target ? modelName(target) : "No connected Image Model"}</p>
           {missingTarget && targets.length === 1 && <button type="button" className="assistant-action" disabled={busy}
             title={`Use ${modelName(targets[0])}`} onClick={() => update({ assistantTargetId: targets[0].id })}>
             <Check size={14} aria-hidden="true" />Use connected model
           </button>}
         </div>}
+    {target && modelControl && <label className="assistant-field"><span>Image model</span>
+      <select aria-label="Image model" value={target.data.model}
+        title={target.modelLocked ? "Unlock the group to change this model" : `Change the model on ${target.data.title || "Image Model"}`}
+        disabled={busy || target.modelLocked || target.data.status === "running" || target.data.outpaintBusy}
+        onChange={event => modelControl.change(target, event.target.value)}>
+        {!modelControl.options.includes(target.data.model) && <option disabled>{target.data.model}</option>}
+        {modelControl.options.map(model => <option key={model}>{model}</option>)}
+      </select>
+    </label>}
   </div>;
 }
 
-function SettingsPanel({ id, open, data, targets, target, busy, update }) {
+function SettingsPanel({ id, open, data, targets, target, busy, update, modelControl }) {
   return <div id={id} className="assistant-settings-panel" data-open={open} inert={!open} aria-hidden={!open}>
     <div className="assistant-settings-clip">
       <div className="assistant-settings-content" role="region" aria-label="Chat Model settings">
@@ -210,7 +219,7 @@ function SettingsPanel({ id, open, data, targets, target, busy, update }) {
           <AssistantSwitch label="Create image sets" checked={data.assistantImageSets !== false} disabled={busy}
             title="Explicit requests create 2-6 separately prompted images with the same source references. Each image is billed separately. Questions and prompt-only requests do not generate."
             onChange={value => update({ assistantImageSets: value })} />
-          <ConnectedModel data={data} targets={targets} target={target} busy={busy} update={update} />
+          <ConnectedModel data={data} targets={targets} target={target} busy={busy} update={update} modelControl={modelControl} />
         </section>
         <section className="assistant-settings-group" aria-label="Prompt settings">
           <h3>Prompt</h3>
@@ -253,7 +262,7 @@ function AssistantContext({ data, update, incoming }) {
   </Disclosure>;
 }
 
-function ConversationDialog({ data, messages, images, selectedImage, targets, target, busy, update, send, canGeneratePrompt, onPreview, onClose, suspended, voiceContext }) {
+function ConversationDialog({ data, messages, images, selectedImage, targets, target, busy, update, send, canGeneratePrompt, onPreview, onClose, suspended, voiceContext, modelControl }) {
   const dialogRef = useRef(null);
   const panelToggleRef = useRef(null);
   const settingsToggleRef = useRef(null);
@@ -313,7 +322,7 @@ function ConversationDialog({ data, messages, images, selectedImage, targets, ta
       </IconButton>
       <IconButton title="Close conversation" onClick={onClose}><X size={18} aria-hidden="true" /></IconButton>
     </header>
-    <SettingsPanel id={settingsId} open={settingsOpen} data={data} targets={targets} target={target} busy={busy} update={update} />
+    <SettingsPanel id={settingsId} open={settingsOpen} data={data} targets={targets} target={target} busy={busy} update={update} modelControl={modelControl} />
     <div className="assistant-dialog-columns" data-panel-open={panelOpen}>
       <section className="assistant-dialog-chat" aria-label="Conversation" inert={compact && panelOpen} aria-hidden={compact && panelOpen ? true : undefined}>
         <Conversation messages={messages} onPreview={onPreview} />
@@ -341,7 +350,7 @@ export function AssistantNodeBody(props) {
   return <AssistantBody key={scope} {...props} />;
 }
 
-function AssistantBody({ node, config, outputPort, incoming = {}, onUpdate, onRun, running, workflowContext,
+function AssistantBody({ node, config, outputPort, incoming = {}, onUpdate, onRun, running, workflowContext, modelControl,
   onConnectStart, onDisconnectInput, connectedPortKeys = new Set(), targets = [], onPreview, hidden = false }) {
   const [conversationOpen, setConversationOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -407,7 +416,7 @@ function AssistantBody({ node, config, outputPort, incoming = {}, onUpdate, onRu
     {data.error && <p className="assistant-error" role="alert">{data.error}</p>}
     {conversationOpen && !hidden && <ConversationDialog data={data} messages={messages} images={images} selectedImage={selectedImage}
       voiceContext={{ projectId: workflowContext?.projectId, projectName: workflowContext?.projectName, nodeId: node.id, source: "chat" }}
-      targets={targets} target={target} busy={busy} update={update} send={send} canGeneratePrompt={canGeneratePrompt}
+      targets={targets} target={target} busy={busy} update={update} send={send} canGeneratePrompt={canGeneratePrompt} modelControl={modelControl}
       suspended={previewOpen}
       onPreview={onPreview ? item => {
         const version = images.find(image => image.id === item.id) || images.find(image => image.url === item.url);

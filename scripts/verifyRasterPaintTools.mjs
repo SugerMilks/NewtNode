@@ -72,6 +72,11 @@ try {
   await page.waitForFunction(() => document.querySelector('.raster-stamp-preview-host canvas')?.width > 1);
   const surface = page.getByRole("img", { name: "Gradient image", exact: true }), rect = await surface.boundingBox();
   const start = { x: rect.x + rect.width * .1, y: rect.y + rect.height * .5 }, end = { x: rect.x + rect.width * .9, y: start.y };
+  await page.mouse.move(start.x, start.y); await page.mouse.down();
+  await surface.evaluate(el => el.addEventListener("pointermove", e => e.stopImmediatePropagation(), { once: true, capture: true }));
+  await page.mouse.move(end.x, end.y); await page.mouse.up();
+  assert.ok((await paintPixel(700, 225))[2] > 230, "fast gradient reaches its blue end on release");
+  await undo(); assert.equal((await paintPixel(400, 225))[3], 0);
   await page.mouse.move(start.x, start.y); await page.mouse.down(); await page.mouse.move(end.x, end.y, { steps: 5 }); await page.mouse.up();
   const left = await paintPixel(100, 225), right = await paintPixel(700, 225); assert.ok(left[0] > 230 && left[2] < 25); assert.ok(right[2] > 230 && right[0] < 25);
   await undo(); assert.equal((await paintPixel(400, 225))[3], 0); await redo();
@@ -186,7 +191,9 @@ try {
   assert.equal(saves[0].document.layers.at(-1).text.spacing, 3.7); assert.equal((await state()).imageEditorVersions.at(-1).layers.at(-1).text.spacing, 3.7);
   assert.equal(saves[0].document.layers.at(-1).text.font, "BodoniSvtyTwoITCTT-Book");
   console.log("Painting text rasterizes only on Apply; undo restores editable type");
-  await button("Gradient").click(); await page.waitForFunction(() => document.querySelector('.raster-stamp-preview-host canvas')?.width > 1);
+  await button("Gradient").click();
+  await page.getByRole("alertdialog", { name: "Rasterize text?" }).getByRole("button", { name: "Continue" }).click();
+  await page.waitForFunction(() => document.querySelector('.raster-stamp-preview-host canvas')?.width > 1);
   const textRect = await surface.boundingBox(); await page.mouse.move(textRect.x + 50, textRect.y + 50); await page.mouse.down(); await page.mouse.move(textRect.x + 300, textRect.y + 100); await page.mouse.up(); await button("Apply Gradient").click(); await page.locator(".raster-paint-panel").waitFor({ state: "detached" });
   assert.equal((await state()).imageEditorDocument.layers.at(-1).text, undefined); await undo(); assert.equal((await state()).imageEditorDocument.layers.at(-1).text.content, "Revised title");
   const gradientChecks = await page.evaluate(async () => {

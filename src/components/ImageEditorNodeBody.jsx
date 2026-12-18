@@ -16,6 +16,7 @@ import { hasImageEditorThumbnailDrag } from "../useImageEditorThumbnailDrag.js";
 import "../imageEditor.css";
 
 import { RasterEditorHistory } from "../rasterEditorHistory.js";
+import { EditorGeneration } from "./useEditorGeneration.js";
 const Workspace = React.lazy(() => import("./ImageEditorWorkspace.jsx"));
 
 export function ImageEditorNodeBody({ node, config, sources = [], onUpdate, onAddImage, thumbnailDrag, workflowContext, provider, showApiCosts, onConnectStart, onDisconnectInput, connectedPortKeys, api }) {
@@ -23,8 +24,14 @@ export function ImageEditorNodeBody({ node, config, sources = [], onUpdate, onAd
   let document = null, documentError = "";
   try { if (data.imageEditorDocument) document = validateLayerDocument(data.imageEditorDocument); }
   catch (error) { documentError = `${error.message} The saved document has been preserved.`; }
-  const [open, setOpen] = React.useState(false), [workspace, setWorkspace] = React.useState(null);
+  const [session, setSession] = React.useState(null), [workspace, setWorkspace] = React.useState(null);
+  const [generation, setGeneration] = React.useState(null);
   const scope = JSON.stringify([node.id, workflowContext?.projectId, workflowContext?.workflowPackageId, workflowContext?.workflowPackagePath]);
+  const signature = imageEditorSignature(document);
+  // A canvas undo or project change can replace the draft while the dialog is hidden.
+  const open = session?.scope === scope && Boolean(document) && (!session.background || session.signature === signature);
+  const background = open && session.background;
+  React.useEffect(() => { if (session && !open) setSession(null); }, [session, open]);
   const historySession = React.useMemo(() => new RasterEditorHistory(), [scope]);
   const dropSession = React.useMemo(() => ({ active: true, uploading: false }), [scope]);
   const currentSession = React.useRef(dropSession); currentSession.current = dropSession;
@@ -33,7 +40,7 @@ export function ImageEditorNodeBody({ node, config, sources = [], onUpdate, onAd
   const drop = dropState?.scope === scope ? dropState : null;
   React.useEffect(() => {
     dropSession.active = true;
-    setOpen(false); setWorkspace(null); setDragOver(false);
+    setWorkspace(null); setDragOver(false);
     return () => { dropSession.active = false; };
   }, [dropSession]);
   const imports = useImageEditorImports({ node: { ...node, data }, sources: drop?.source ? [...sources, drop.source] : sources, scope, onUpdate, historySession, workspace: open ? workspace : undefined, disabled: Boolean(documentError) });
@@ -80,8 +87,13 @@ export function ImageEditorNodeBody({ node, config, sources = [], onUpdate, onAd
   }
   const ports = { node, onConnectStart, onDisconnectInput, connectedPortKeys };
   let unpublished = Boolean(document);
-  try { unpublished = Boolean(document) && imageEditorSignature(document) !== imageEditorSignature(data.imageEditorPublished); } catch { /* Show the saved error when opening an invalid document. */ }
-  const openEditor = () => { if (document && !documentError) { setWorkspace(null); setOpen(true); } };
+  try { unpublished = Boolean(document) && signature !== imageEditorSignature(data.imageEditorPublished); } catch { /* Show the saved error when opening an invalid document. */ }
+  const openEditor = () => {
+    if (!document || documentError) return;
+    if (!open) setWorkspace(null);
+    setSession({ scope, background: false });
+  };
+  const closeEditor = () => setSession(generation?.running ? { scope, background: true, signature } : null);
   return <div className="node-body image-editor-body" onPointerDown={event => {
     if (event.button !== 0 || event.target.closest("button, input, textarea, select, a, label, summary, details, [contenteditable], dialog")) event.stopPropagation();
   }}>
@@ -97,11 +109,17 @@ export function ImageEditorNodeBody({ node, config, sources = [], onUpdate, onAd
       {document ? <span className="image-editor-preview-layers">{document.layers.filter(layer => rasterLayerVisible(layer, document.folders)).map(layer => <RasterLayerImage key={layer.id} layer={layer} src={layer.url} alt="" draggable={false} style={{ ...layerMaskStyle(layer), left: `${layer.x / document.width * 100}%`, top: `${layer.y / document.height * 100}%`, width: `${layer.width / document.width * 100}%`, height: `${layer.height / document.height * 100}%`, opacity: layer.opacity, transform: rasterLayerTransform(layer), mixBlendMode: rasterBlendMode(layer) }} />)}</span> : addingImage ? <LoaderCircle className="layers-export-spinner" size={30} /> : <ImagePlus size={30} />}
       {exportingImage && <span className="image-editor-drag-progress" role="status" aria-label="Preparing Image node"><LoaderCircle className="layers-export-spinner" size={20} /></span>}
     </button>
-    <div className="image-editor-node-actions"><button type="button" className="run-node-button" disabled={!document} onClick={openEditor}>{addingImage ? <LoaderCircle className="layers-export-spinner" size={17} /> : <Pencil size={17} />}Open Editor</button>
-      {document && <small>{unpublished ? "Unpublished changes" : "Output current"}</small>}
+    <div className="image-editor-node-actions"><button type="button" className="run-node-button" disabled={!document} onClick={openEditor}>{addingImage || (background && generation?.running) ? <LoaderCircle className="layers-export-spinner" size={17} /> : <Pencil size={17} />}Open Editor</button>
+      {background ? <small role="status">{generation?.status || "Check editor"}</small> : document && <small>{unpublished ? "Unpublished changes" : "Output current"}</small>}
     </div>
     <OutputPortRow {...ports} port={config.output[0]} label="Image output" />
     {(drop?.error || imports.error || documentError) && <div role="alert" className="layers-error">{documentError || drop?.error || imports.error}{!documentError && !drop?.error && <button type="button" aria-label="Retry adding images" title="Retry adding images" onClick={imports.retry}><RefreshCw size={16} /></button>}</div>}
-    {open && document && <React.Suspense fallback={<div role="status">Opening editor...</div>}><Workspace key={scope} historySession={historySession} node={node} workflowContext={workflowContext} provider={provider} showApiCosts={showApiCosts} onUpdate={onUpdate} onAddImage={onAddImage} onClose={() => setOpen(false)} onWorkspaceReady={setWorkspace} importError={imports.error} onRetryImport={imports.retry} api={api} /></React.Suspense>}
+    {open && <React.Suspense fallback={<div role="status">Opening editor...</div>}>
+      <EditorGeneration.Provider value={{ background, report: setGeneration }}>
+        <Workspace key={scope} historySession={historySession} node={node} workflowContext={workflowContext} provider={provider} showApiCosts={showApiCosts}
+          background={background} generating={generation?.running} onUpdate={onUpdate} onAddImage={onAddImage} onClose={closeEditor}
+          onWorkspaceReady={setWorkspace} importError={imports.error} onRetryImport={imports.retry} api={api} />
+      </EditorGeneration.Provider>
+    </React.Suspense>}
   </div>;
 }

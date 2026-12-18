@@ -7,6 +7,7 @@ import { assistantLimits, normalizeAssistantRequest, buildAssistantPrompt, parse
 import { processAssistantConversation } from "../server/assistant-conversation.js";
 import { registerAssistantRoutes } from "../server/routes/assistant.js";
 import { prepareAssistantQuickAction } from "../src/assistantQuickActions.js";
+import { assistantModelCommand, assistantRenderInputs } from "../src/assistantGraph.js";
 
 const image = { type: "image", url: "/uploads/reference.png", label: "Product" };
 const video = { type: "video", url: "/uploads/clip.mov", label: "Blocking" };
@@ -19,6 +20,98 @@ const assistant = (data = {}) => ({ id: "assistant", type: "text", data: {
 const connection = source => ({ source });
 const wire = (from, to, input = "promptIn", output = "promptOut") => ({ from: { nodeId: from, port: output }, to: { nodeId: to, port: input } });
 const llmResult = (patch = {}) => ({ text: JSON.stringify(response), model: "openai/gpt-6.3-astra", provider: "fal", usage: { cost: 0.02 }, ...patch });
+
+test("only explicit, named model commands affect a connected Image Model", () => {
+  assert.deepEqual(assistantModelCommand("Can you switch the image model to Seedream 5.5?"), { model: "Seedream 5.5", request: "" });
+  assert.deepEqual(assistantModelCommand("Use Nano Banana 3 to make it blue."), { model: "Nano Banana 3", request: "make it blue" });
+  assert.deepEqual(assistantModelCommand("Create a skyline using Sunburst"), { model: "OpenAI Image 2.6 Sunburst", request: "Create a skyline" });
+  for (const text of ["Don't use Seedream", "Should I use Nano Banana Pro?", "Compare Flare and Sunburst",
+    "Draw a sunset with flare", "Switch to an unknown model", "Write a prompt using Seedream", "Try Seedream or Nano Banana 3", "How do I switch to Sunburst?"]) {
+    assert.equal(assistantModelCommand(text), null);
+  }
+});
+
+test("model directives tolerate dictated names, decimals and separate sentences without guessing video versions", () => {
+  const model = "Seedream 5.5";
+  for (const text of ["Switch to CDream 5.5.", "Can we switch the image model to Sea Dream 5.5?",
+    "Let's use C Dream 5 point 5.", "Please switch it over to Seedream 5.5 instead."]) {
+    assert.deepEqual(assistantModelCommand(text), { model, request: "" }, text);
+  }
+  const request = "Create an image with a skyline";
+  for (const text of ["Use Seedream 5.5 and " + request, "Switch to Seedream 5.5. " + request,
+    request + " using Seedream 5.5", request + ". And then let's use SeaDance 5.5 for this generation.",
+    request + ", and let\u2019s switch to CDream 5.5.", request + " and use Seedream 5.5 this time."]) {
+    assert.deepEqual(assistantModelCommand(text), { model, request }, text);
+  }
+  for (const text of ["How do I switch to CDream 5.5?", "Switch to Seedance 2.5", "Use SeaDance",
+    "Create a video. And then let's use SeaDance 5.5.", "Make a skyline but don't use Seedream 5.5.",
+    "Create a skyline. Should we switch to Seedream?", "yes"]) assert.equal(assistantModelCommand(text), null, text);
+});
+
+test("Chat requires settings support and rechecks the model-specific choices returned by the backend", async t => {
+  const settings = { targets: { image: { current: { model: "Nano Banana Pro" } } },
+    models: { "Nano Banana Pro": { resolution: ["2K", "4K"] },
+      "OpenAI Image 2.6 Sunburst": { quality: ["high", "max"], planningEffort: ["low", "high"] } } };
+  const settingChanges = [
+    { target: "image", field: "quality", value: "max", quote: "max quality" },
+    { target: "image", field: "planningEffort", value: "low", quote: "low planning" },
+    { target: "image", field: "model", value: "OpenAI Image 2.6 Sunburst", quote: "Sunburst" }
+  ];
+  const node = assistant({ assistantMessage: "Use Sunburst with max quality and low planning." });
+  const routes = { assistantConversation: true, assistantWorkspace: true };
+  const calls = mockChat(t, { ...response, imageAction: "none", settingChanges }, routes);
+  const run = () => runAssistantConversation({ node, workspace: { imageTarget: "selected", destinations: [] }, generationContext: { settings } });
+  await assert.rejects(run(), /Restart NewtNode to activate connected settings/);
+  assert.equal(calls.length, 1);
+  routes.assistantSettings = true;
+  const processed = await run();
+  assert.deepEqual(processed.settingChanges, settingChanges);
+  assert.equal(processed.prompt, "");
+  assert.equal(processed.brief, "");
+  delete settings.models["OpenAI Image 2.6 Sunburst"].planningEffort;
+  await assert.rejects(run(), /Unsupported planningEffort/);
+  settingChanges.splice(1, 1);
+  node.data.assistantMessage = "Should we use Sunburst with max quality?";
+  await assert.rejects(run(), /No editable settings/);
+  node.data.assistantMessage = "Make a new image";
+  await assert.rejects(run(), /Could not verify/);
+});
+
+test("independent generations clear stale context without removing earlier versions or overriding disabled abilities", async t => {
+  const node = assistant({ assistantMessage: "Now a glass pavilion at sunrise", assistantImages: [selected] });
+  const reply = { ...response, prompt: "Glass pavilion at sunrise", brief: "", imageAction: "generate", freshImage: true, imageJobs: [] };
+  for (const invalid of [{ freshImage: "true" }, { imageAction: "revise" }, { imageAction: "none" }])
+    assert.throws(() => parseAssistantResponse({ ...reply, ...invalid }, { generate: true, autoRevise: true }), /invalid fresh/);
+  assert.equal(parseAssistantResponse(reply, { generate: false }).freshImage, false);
+  const routes = { assistantConversation: true, assistantWorkspace: true, assistantImageGeneration: true };
+  const calls = mockChat(t, reply, routes);
+  const run = () => runAssistantConversation({ node, canGenerate: true, workspace: { imageTarget: "selected", destinations: [] } });
+  await assert.rejects(run(), /Restart NewtNode to activate fresh images/);
+  assert.equal(calls.length, 1);
+  routes.assistantFreshImages = true;
+  const result = await run();
+  assert.equal(result.freshImage, true);
+  const next = { ...node.data, ...assistantCompletionPatch(node, node, result) };
+  assert.equal(next.assistantBrief, "");
+  assert.equal(next.resultText, reply.prompt);
+  assert.deepEqual(next.assistantImages, [selected]);
+  assert.equal(next.assistantConversation.at(-2).imageUrl, undefined);
+});
+
+test("fresh subjects omit prior originals on follow-ups but keep look controls and new connections", () => {
+  const input = url => ({ source: { url } });
+  const read = source => source.url;
+  const chat = { imageIn: [input("chat")] };
+  const model = { imagePromptIn: [input("original")], characterIn: [input("sheet")],
+    cameraIn: [input("camera")], transferIn: [input("board")], styleIn: [input("grade")] };
+  const fresh = assistantRenderInputs(chat, model, true, null, read);
+  assert.deepEqual(fresh.chatInputs.imageIn, []);
+  assert.deepEqual(fresh.modelInputs, { ...model, imagePromptIn: [], characterIn: [] });
+  const changed = { ...model, characterIn: [input("replacement")] };
+  const edit = assistantRenderInputs(chat, changed, false, fresh, read);
+  assert.deepEqual(edit.modelInputs, { ...changed, imagePromptIn: [] });
+  assert.deepEqual(assistantRenderInputs(chat, model, false, null, read), { chatInputs: chat, modelInputs: model });
+});
 
 test("revision source prefers selected results and otherwise requires one unique enabled original", () => {
   const node = assistant();

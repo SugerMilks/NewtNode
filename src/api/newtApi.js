@@ -107,6 +107,11 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
     if (body.workspace && health.routes?.assistantWorkspace !== true) throw new Error("Restart NewtNode to activate Chat Model workspace guidance. No message or generation was submitted.");
     if (body.abilities?.imageSets && health.routes?.assistantImageSets !== true) throw new Error("Restart NewtNode to activate Assistant image sets. No message or generation was submitted.");
     if (body.abilities?.generate && health.routes?.assistantImageGeneration !== true) throw new Error("Restart NewtNode to activate Assistant image generation. No message or generation was submitted.");
+    if (body.workspace && (body.abilities?.generate || body.abilities?.imageSets) && health.routes?.assistantFreshImages !== true) throw new Error("Restart NewtNode to activate fresh images in Chat Model. No message or generation was submitted.");
+    if (body.generationContext?.settings && health.routes?.assistantSettings !== true) throw new Error("Restart NewtNode to activate connected settings in Chat Model. No message or generation was submitted.");
+    if (health.routes?.assistantControlCreation !== true && Object.values(body.generationContext?.settings?.targets || {}).some(item => item.create)) {
+      throw new Error("Restart NewtNode to activate Camera and Style creation in Chat Model. No message or generation was submitted.");
+    }
     if (body.generationContext?.look !== undefined && health.routes?.assistantLiveLook !== true) throw new Error("Restart NewtNode to activate live Assistant Style and Grade context. No message or generation was submitted.");
     if (body.generationContext?.controls !== undefined && health.routes?.assistantLiveControls !== true) throw new Error("Restart NewtNode to activate live Assistant Camera, Mood Board and Character inputs. No message or generation was submitted.");
   }

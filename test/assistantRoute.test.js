@@ -44,6 +44,62 @@ function harness(overrides = {}) {
   };
 }
 
+test("Chat settings round-trip as proposals; a settings command cannot launch a render or replace the prompt", async () => {
+  const settings = { targets: { image: { current: { model: "Nano Banana 3" }, privateUrl: "/uploads/private.png" } },
+    models: { "Nano Banana 3": { thinkingLevel: ["minimal", "medium", "high"], resolution: ["1K", "2K", "4K"], background: ["auto", "transparent"] } } };
+  const settingChanges = [
+    { target: "image", field: "resolution", value: "4K", quote: "4K" },
+    { target: "image", field: "thinkingLevel", value: "high", quote: "high thinking" },
+    { target: "image", field: "background", value: "transparent", quote: "transparent" }
+  ];
+  const reply = { reply: "New configuration.", prompt: "Unwanted prompt", brief: "Unwanted brief", imageAction: "generate", freshImage: true, imageJobs: [], settingChanges };
+  const h = harness({ runTextLlm: async ({ systemPrompt }) => {
+    assert.match(systemPrompt, /settingChanges/);
+    return { text: JSON.stringify(reply), provider: "mock", model: "test-model" };
+  } });
+  const body = { message: "Set 4K, high thinking and transparent background. No render.",
+    workspace: { imageTarget: "selected", destinations: [] }, generationContext: { settings }, abilities: { generate: true, propose: true } };
+  const result = await h.invoke(body);
+  assert.equal(result.statusCode, 200, result.body.error);
+  assert.deepEqual(result.body.settingChanges, settingChanges);
+  assert.deepEqual(h.history[0].settings.proposedSettings, settingChanges);
+  assert.doesNotMatch(h.history[0].submittedPrompt, /private\.png/);
+  assert.equal(result.body.prompt, "");
+  assert.equal(result.body.brief, "");
+  assert.equal(result.body.imageAction, "none");
+  assert.equal(result.body.freshImage, false);
+  const render = await h.invoke({ ...body, message: "Set 4K and high thinking with transparent background and generate a new image" });
+  assert.equal(render.body.imageAction, "generate");
+  const stale = await h.invoke({ ...body, message: "How do I set 4K?" });
+  assert.equal(stale.statusCode, 502);
+});
+
+test("Chat describes empty Camera and Style inputs as creatable presets, not existing connections", async () => {
+  const settings = { models: { "Nano Banana Pro": {} }, targets: {
+    image: { current: { model: "Nano Banana Pro" } },
+    camera1: { create: true, current: {}, options: { typePreset: ["Low Angle"] } },
+    style1: { create: true, current: {}, options: { stylePreset: ["Anime"] } }
+  } };
+  const settingChanges = [
+    { target: "camera1", field: "typePreset", value: "Low Angle", quote: "low angle" },
+    { target: "style1", field: "stylePreset", value: "Anime", quote: "Anime" }
+  ];
+  const h = harness({ runTextLlm: async ({ prompt, systemPrompt }) => {
+    assert.match(systemPrompt, /create and connect one node/);
+    assert.equal(prompt.match(/"create":true/g)?.length, 2);
+    return { text: JSON.stringify({ reply: "OK", prompt: "", brief: "", imageAction: "none", imageJobs: [], freshImage: false, settingChanges }),
+      provider: "mock", model: "test-model" };
+  } });
+  const body = { workspace: { imageTarget: "selected", destinations: [] }, generationContext: { settings },
+    message: "Change the camera angle to a low angle and set the style to Anime. Don't generate." };
+  const result = await h.invoke(body);
+  assert.equal(result.statusCode, 200, result.body.error);
+  assert.deepEqual(result.body.settingChanges, settingChanges);
+  assert.equal(result.body.imageAction, "none");
+  const refused = await h.invoke({ ...body, message: "Use a low angle and Anime without adding any nodes." });
+  assert.equal(refused.statusCode, 502);
+});
+
 test("Assistant route returns structured conversation and logs text and vision billing", async () => {
   for (const inputs of [{}, { imageInputs: [{ url: "/outputs/reference.png", label: "Reference" }] }]) {
     const h = harness(), res = await h.invoke(inputs);
@@ -74,6 +130,19 @@ test("Assistant route roundtrips a bounded image set and records its plan withou
   assert.equal(res.body.prompt, "");
   assert.deepEqual(h.history[0].settings.imageJobs, imageJobs);
   assert.equal(h.history[0].cost.total, 0.02);
+});
+
+test("an unrelated subject can start fresh in one vision turn, including in History", async () => {
+  const h = harness({ runMediaDescriptionLlm: async ({ systemPrompt }) => {
+    assert.match(systemPrompt, /standalone visual prompt about an unrelated subject/);
+    return { text: JSON.stringify({ reply: "A new cityscape.", prompt: "City skyline at sunset.", brief: "Cityscape",
+      imageAction: "generate", freshImage: true, imageJobs: [] }) };
+  } });
+  const result = await h.invoke({ message: "Now a city skyline", abilities: { autoRevise: true, generate: true },
+    imageInputs: [{ url: "/outputs/portrait.png" }], currentPrompt: "A portrait" });
+  assert.equal(result.body.imageAction, "generate");
+  assert.equal(result.body.freshImage, true);
+  assert.equal(h.history[0].settings.freshImage, true);
 });
 
 test("Assistant route rejects dropped references and invalid payloads before billing", async () => {

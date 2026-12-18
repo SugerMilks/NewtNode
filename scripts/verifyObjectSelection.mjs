@@ -71,6 +71,10 @@ try {
   assert.ok(await page.getByText("Variable cost", { exact: true }).isVisible());
   pending = true; await button("Find Objects").click(); await page.getByRole("status").filter({ hasText: "Finding objects" }).waitFor();
   assert.ok(await page.locator(".raster-object-controls .layers-export-spinner").isVisible());
+  await button("Close Image Editor").click();
+  await page.locator(".image-editor-node-actions [role=status]").filter({ hasText: "Finding objects" }).waitFor();
+  await button("Open Editor").click();
+  await page.getByRole("status").filter({ hasText: "Finding objects" }).waitFor();
   await button("Close mask tools").click(); pending = false; await open(); await ready(); assert.equal(submits, 1);
   await clickObject({ x: 22, y: 37 }); await ready();
   const hover = await point({ x: 30, y: 50 }); await page.mouse.move(hover.x, hover.y); await tick();
@@ -107,8 +111,19 @@ try {
   assert.equal(submits, 1); assert.equal(posts.length, 1, "hover, selection, masks, extraction and Undo are local");
   console.log("Rotation, pan, cache after reload and saving recovery");
   await button("Close Image Editor").click();
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(key => key.startsWith("newtnode-object-selection:"));
+    const { requestId } = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ requestId, noSubmission: false }));
+  });
   await page.evaluate(() => { const data = JSON.parse(localStorage.getItem("qa-image-editor")); data.imageEditorDocument.layers[1].rotation = 25; localStorage.setItem("qa-image-editor", JSON.stringify(data)); });
   await page.reload(); await button("Open Editor").click(); await open(); await ready(); await zoomImageEditor(page);
+  const restored = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(key => key.startsWith("newtnode-object-selection:"));
+    return JSON.parse(localStorage.getItem(key)).completed;
+  });
+  assert.equal(restored.requestId, posts[0].requestId, "older receipts upgrade without resubmission");
+  assert.equal(restored.result.ids, undefined, "decoded pixel data must not enter browser storage");
   const center = await point({ x: 100, y: 140 }); await page.getByLabel("Layers image viewport", { exact: true }).focus(); await page.mouse.move(center.x, center.y); await page.keyboard.down("Space"); await page.mouse.down(); await page.mouse.move(center.x + 20, center.y + 10); await page.mouse.up(); await page.keyboard.up("Space");
   await clickObject({ x: 130, y: 100 }); await page.getByText("2 objects / 1 selected", { exact: true }).waitFor(); await button("Make Mask").click(); await tick(); assert.equal(await alpha(130, 100), 255); assert.equal(await alpha(30, 50), 0);
   const discard = page.getByRole("alertdialog", { name: "Discard mask changes?" });
@@ -124,7 +139,13 @@ try {
   downloadsFail = true; await button("Find Objects Again").click();
   await page.getByRole("alertdialog", { name: "Find objects again?" }).getByRole("button", { name: "Analyze Again", exact: true }).click();
   await button("Check Request").waitFor(); assert.equal(submits, 2);
-  downloadsFail = false; await button("Check Request").click(); await ready(); assert.equal(submits, 2, "recovering local saving never repeats detection");
+  await ready(); assert.ok(await button("Find Objects Again").isDisabled());
+  await clickObject({ x: 30, y: 50 }); assert.ok(await button("Make Mask").isEnabled(), "a failed refresh preserves the working map");
+  await button("Close mask tools").click(); await open(); await button("Check Request").waitFor(); await ready();
+  downloadsFail = false; await button("Check Request").click();
+  await button("Check Request").waitFor({ state: "detached" });
+  await page.waitForFunction(() => !document.querySelector('[aria-label="Find Objects Again"]')?.disabled);
+  await ready(); assert.equal(submits, 2, "recovering local saving never repeats detection");
   await page.setViewportSize({ width: 390, height: 844 }); await tick(); await button("Object Select").scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(directory, "object-select-mobile.png") });
   assert.equal(await page.locator(".image-editor-dialog").evaluate(el => el.scrollWidth > el.clientWidth + 1), false);

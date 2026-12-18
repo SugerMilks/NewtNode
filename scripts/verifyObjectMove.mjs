@@ -21,6 +21,7 @@ const map = await sharp({ create: { width: 200, height: 280, channels: 4, backgr
 ]).png().toBuffer();
 let sequence = 0, detects = 0, moves = 0, pending = false, downloadFail = false;
 const posts = [], errors = [], unexpected = [], histories = [];
+const analysisChecks = [], mapLoads = [];
 const shared = { getKey: () => "fake-key", resolveAsset: async url => ({ filePath: path.join(directory, path.basename(url)) }), recordHistory: async entry => histories.push(entry),
   createTarget: async () => { const name = `editor-asset-${++sequence}.png`; return { filePath: path.join(directory, name), publicPath: `/outputs/${name}` }; },
   sleep: ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, 50))) };
@@ -40,7 +41,12 @@ let browser;
 try {
   await server.listen(); browser = await chromium.launch({ headless: true, channel: "chrome" });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(12000);
-  page.on("pageerror", error => errors.push(error.message)); page.on("dialog", dialog => dialog.accept());
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/node/object-selection/")) analysisChecks.push(path);
+    if (path === "/outputs/editor-asset-1.png") mapLoads.push(path);
+  });
   await page.route("**/editor-*.png", async route => route.fulfill({ contentType: "image/png", body: await readFile(path.join(directory, path.basename(new URL(route.request().url()).pathname))) }));
   await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
     const url = new URL(route.request().url()), reply = (data, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
@@ -68,7 +74,22 @@ try {
   const previewPixel = () => page.locator("canvas.raster-stamp-preview").evaluate(el => [...el.getContext("2d").getImageData(40, 60, 1, 1).data]);
   await page.goto(url); await button("Open Editor").click(); await open(); assert.equal(detects, 0); assert.equal(moves, 0);
   assert.equal(await button("Generate Move").isDisabled(), true); await button("Find Objects").click(); await ready();
+  const checks = analysisChecks.length, loads = mapLoads.length;
+  assert.ok(loads > 0);
+  await button("Close Move Object").click();
+  await button("Layer Mask").click(); await button("Object Select").click();
+  await page.getByText("2 objects / 0 selected", { exact: true }).waitFor();
+  await clickObject({ x: 30, y: 50 });
+  await page.getByText("2 objects / 1 selected", { exact: true }).waitFor();
+  await button("Close mask tools").click();
+  await open(); await ready();
+  assert.equal(analysisChecks.length, checks, "switching tools should not recheck a completed analysis");
+  assert.equal(mapLoads.length, loads, "switching tools should reuse the decoded map");
+  assert.equal(await button("Find Objects").count(), 0);
   const original = await layer(); await drag({ x: 30, y: 50 }, { x: 90, y: 80 }); assert.equal(await displacement(), "X 60 px / Y 30 px");
+  await button("Find Objects Again").click();
+  await page.getByRole("alertdialog", { name: "Find objects again?" }).getByRole("button", { name: "Cancel" }).click();
+  assert.equal(detects, 1); assert.equal(await displacement(), "X 60 px / Y 30 px");
   const movedPixel = await previewPixel(); assert.ok(movedPixel[3] < 100, "old location is ghosted in the preview");
   await undoImageEditor(page); assert.equal(await button("Generate Move").isDisabled(), true); await undoImageEditor(page, true); assert.equal(await displacement(), "X 60 px / Y 30 px");
   await button("Reset object position").click(); await drag({ x: 30, y: 50 }, { x: 70, y: 60 }, "Shift"); assert.equal(await displacement(), "X 40 px / Y 0 px");
@@ -92,19 +113,33 @@ try {
   await undoImageEditor(page); assert.equal(await displacement(), "X 20 px / Y 15 px");
   await page.screenshot({ path: path.join(directory, "move-desktop-placement.png") });
   pending = true; await button("Generate Move").click(); await button("Generating Move...").waitFor(); assert.equal(await button("AI Edit Layer").isDisabled(), true);
-  assert.equal((await layer()).url, original.url); await button("Close Move Object").click(); await open(); await button("Generating Move...").waitFor();
+  assert.equal((await layer()).url, original.url); await button("Close Move Object").click();
+  await page.getByRole("alertdialog", { name: "Close Move Object?" }).getByRole("button", { name: "Close", exact: true }).click();
+  await open(); await button("Generating Move...").waitFor();
   await selected(2); assert.equal(await displacement(), "X 20 px / Y 15 px", "reopened request restores group placement");
-  pending = false; await button("Apply Move").waitFor(); await page.waitForFunction(() => !document.querySelector('.raster-object-move-panel button.layers-save')?.disabled);
+  await button("Close Image Editor").click();
+  await page.getByText("Generating object move...", { exact: true }).waitFor();
+  pending = false; await page.getByText("Move ready to review", { exact: true }).waitFor();
+  assert.equal((await layer()).url, original.url);
+  await button("Open Editor").click();
+  await button("Apply Move").waitFor(); await page.waitForFunction(() => !document.querySelector('.raster-object-move-panel button.layers-save')?.disabled);
   assert.equal(moves, 1); assert.equal(posts.length, 1); assert.equal(posts[0].dx, 20); assert.equal(posts[0].dy, 15); assert.deepEqual(posts[0].objectIds, [1, 2]); assert.equal(detects, 1);
   await button("Original").click(); await tick(); const beforePixel = await previewPixel(); await button("Result").click(); await tick(); assert.notDeepEqual(await previewPixel(), beforePixel);
   await undoImageEditor(page); await button("Generate Move").waitFor(); await undoImageEditor(page, true); await button("Apply Move").waitFor();
+  await button("Close Move Object").click(); await open(); await button("Apply Move").waitFor();
+  assert.equal(moves, 1, "reopening a finished move restores the result without submitting");
   await button("Apply Move").click(); await page.locator(".raster-object-move-panel").waitFor({ state: "detached" });
   const moved = await layer(); assert.notEqual(moved.url, original.url); assert.equal(moved.x, original.x); assert.equal(moved.width, original.width);
+  await open(); await button("Find Objects").waitFor();
+  assert.equal(await button("Find Objects Again").count(), 0, "a changed image must not inherit old object positions");
+  await button("Close Move Object").click();
   await undoImageEditor(page); assert.deepEqual(await layer(), original); await undoImageEditor(page, true); assert.deepEqual(await layer(), moved); await undoImageEditor(page);
   console.log("Checking rotation, pan, interrupted saving and mobile");
   await button("Close Image Editor").click();
   await page.evaluate(() => { const data = JSON.parse(localStorage.getItem("qa-image-editor")); data.imageEditorDocument.layers[1].rotation = 25; localStorage.setItem("qa-image-editor", JSON.stringify(data)); });
   await page.reload(); await button("Open Editor").click(); await open(); await ready(); await zoomImageEditor(page);
+  assert.equal(analysisChecks.length, checks, "a saved map restores after reload without polling the provider");
+  assert.equal(detects, 1);
   const center = await point({ x: 100, y: 140 }); await page.getByLabel("Layers image viewport", { exact: true }).focus(); await page.mouse.move(center.x, center.y); await page.keyboard.down("Space"); await page.mouse.down(); await page.mouse.move(center.x + 20, center.y + 10); await page.mouse.up(); await page.keyboard.up("Space");
   await drag({ x: 30, y: 50 }, { x: 80, y: 70 }); assert.equal(await displacement(), "X 50 px / Y 20 px");
   await clickObject({ x: 140, y: 120 }, "Shift"); await selected(2); assert.equal(await displacement(), "X 0 px / Y 0 px", "new selection starts a fresh group placement");
@@ -133,14 +168,23 @@ try {
   const baked = await layer(); assert.equal(baked.maskUrl, undefined); assert.equal(baked.adjustments, undefined); assert.equal(baked.rotation, 25); assert.equal(baked.opacity, .8); assert.equal(baked.blendMode, "screen");
   assert.equal(posts.at(-1).maskUrl, masked.maskUrl); assert.equal(posts.at(-1).sourceAppearance.adjustments.brightness, 15);
   await undoImageEditor(page); assert.deepEqual(await layer(), masked);
-  await open(); await ready(); await drag({ x: 30, y: 50 }, { x: 80, y: 70 }); pending = true;
+  await open(); await ready(); await drag({ x: 30, y: 50 }, { x: 80, y: 70 });
+  assert.equal(detects, 1, "mask edits, three moves and Undo all reuse the same detection on the original");
+  assert.ok(posts.every(body => body.analysisRequestId === posts[0].analysisRequestId));
+  await button("Find Objects Again").click();
+  await page.getByRole("alertdialog", { name: "Find objects again?" }).getByRole("button", { name: "Analyze Again", exact: true }).click();
+  await ready(); assert.equal(detects, 2);
+  assert.ok(await button("Generate Move").isDisabled(), "refresh clears stale placements");
+  await undoImageEditor(page); await ready(); assert.equal(await page.getByLabel("Object displacement").count(), 0);
+  await drag({ x: 30, y: 50 }, { x: 80, y: 70 }); pending = true;
   const submission = page.waitForResponse(response => new URL(response.url()).pathname === "/api/node/object-move" && response.request().method() === "POST");
   await button("Generate Move").click(); await submission; await button("Generating Move...").waitFor();
   await page.evaluate(() => window.editorQa.project()); pending = false;
   await page.locator(".raster-object-move-panel").waitFor({ state: "detached" });
   for (let i = 0; i < 100; i++) { if ((await service.inspect(posts.at(-1).requestId)).status === "completed") break; await new Promise(resolve => setTimeout(resolve, 30)); }
   await tick(); assert.equal((await state()).imageEditorDocument, null, "late completion cannot enter a different project");
-  assert.deepEqual(errors, []); assert.deepEqual(unexpected, []); assert.equal(detects, 1);
+  assert.notEqual(posts.at(-1).analysisRequestId, posts[0].analysisRequestId);
+  assert.deepEqual(errors, []); assert.deepEqual(unexpected, []); assert.equal(detects, 2);
   console.log(JSON.stringify({ ok: true, detections: detects, moveSubmissions: moves, paidCalls: 0, screenshots: directory }));
 } catch (error) {
   console.error({ directory, errors, unexpected, requests: posts.length, histories: histories.map(({ status, mode, error }) => ({ status, mode, error })) }); throw error;

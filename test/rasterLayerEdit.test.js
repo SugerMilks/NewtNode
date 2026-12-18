@@ -14,6 +14,8 @@ const sourceBytes = Array.from({ length: 256 }, (_, i) => [20, 80, 160, i]).flat
 for (const model of imageEditModels) test(`${model}: layer edits preserve all alpha values and invisible pixels exactly`, async () => {
   const source = await rgba(sourceBytes);
   const prepared = await prepareImageEdit({ source, model, prompt: "Make the dress red", mode: "edit", preserveAlpha: true });
+  assert.equal(prepared.mask, null);
+  assert.doesNotMatch(prepared.submittedPrompt, /provided edit mask|arrowhead/);
   assert.match(prepared.submittedPrompt, /isolated layer/);
   assert.match(prepared.submittedPrompt, /exact silhouette/);
   const output = await finishImageEdit(prepared, await rgba(solid(240, 20, 40, 100)));
@@ -44,8 +46,9 @@ test("empty and transparent-only selections are rejected rather than editing the
   await assert.rejects(prepareImageEdit({ source: await rgba(solid(30, 40, 50, 0)), prompt: "Red", preserveAlpha: true }), /visible part/);
 });
 
-test("opaque whole-layer Ideogram edits omit the unusable all-edit provider mask but retain local alpha protection", async () => {
-  const prepared = await prepareImageEdit({ source: await rgba(solid(30, 40, 50, 255)), prompt: "Blue", model: imageEditModels[0], preserveAlpha: true });
+for (const model of imageEditModels) test(`${model}: opaque whole-layer edits omit an all-edit provider mask but retain local alpha protection`, async () => {
+  const source = await rgba(solid(30, 40, 50, 255));
+  const prepared = await prepareImageEdit({ source, selection: source, prompt: "Blue", model, preserveAlpha: true });
   assert.equal(prepared.mask, null); assert.ok(prepared.selection);
   assert.doesNotMatch(prepared.submittedPrompt, /provided edit mask/);
   for (const args of [{ mode: "edit", blank: true }, { mode: "sketch", blank: true, hasDrawing: true }])
@@ -57,6 +60,8 @@ for (const model of imageEditModels) for (const mode of ["sketch", "remove"]) te
   const prepared = await prepareImageEdit({ source: await rgba(sourceBytes), model, mode, preserveAlpha: true,
     ...(mode === "remove" ? { selection: await rgba(marks) } : { drawing: await rgba(marks) }) });
   assert.match(prepared.submittedPrompt, /exact silhouette/);
+  assert.doesNotMatch(prepared.submittedPrompt, /arrowhead/);
+  assert.equal(Boolean(prepared.mask), mode === "remove");
   const bytes = await sharp(await finishImageEdit(prepared, await rgba(solid(240, 20, 40, 0)))).raw().toBuffer();
   for (let p = 0; p < 256; p++) {
     assert.equal(bytes[p * 4 + 3], p);

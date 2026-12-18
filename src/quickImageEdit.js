@@ -15,8 +15,8 @@ export function quickEditPrompt(prompt, markers) {
   return `${brief}\n\nLOCATION GUIDE ONLY:\nThe numbered dots in image 2 identify locations in the clean original, image 1. They are not masks and do not limit edits to the dots. Interpret references to these marker numbers using the locations below. Preserve the clean image wherever no change is requested. Do not draw the dots, numbers, labels, or other guide graphics in the finished image.\n${locations.join("\n")}`;
 }
 
-export function drawQuickEditMarkers(context, markers, width, height) {
-  context.clearRect(0, 0, width, height);
+export function drawQuickEditMarkers(context, markers, width, height, { overlay = false } = {}) {
+  if (!overlay) context.clearRect(0, 0, width, height);
   const radius = Math.max(4, Math.min(width, height) * .014);
   context.save();
   context.textAlign = "center"; context.textBaseline = "middle";

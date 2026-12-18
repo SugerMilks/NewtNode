@@ -110,6 +110,56 @@ async function editor(overrides = {}) {
   return { ...data, calls, reads, histories, saves, post };
 }
 
+test("AI Edit Layer sends the original and arrow guide without an automatic Fal mask, preserving soft alpha locally", async () => {
+  const uploads = [], submissions = [];
+  const state = await editor({ generate: request => generateFalImageEdit(request, {
+    uploadImage: async image => { uploads.push(image); return `https://fixture.invalid/${image.fileName}`; },
+    subscribe: async (name, { input }) => { submissions.push(input); return { data: { images: [{ url: "fixture-result" }] } }; },
+    firstImage: data => data.images[0]
+  }) });
+  const response = await state.post({ preserveAlpha: "true", prompt: "bird", arrowTips: '[{"x":0.73,"y":0.28}]' }, { drawing: state.selection });
+  assert.equal(response.status, 200);
+  assert.equal(submissions.length, 1);
+  const [input] = submissions;
+  assert.equal("mask_url" in input, false);
+  assert.deepEqual(uploads.map(image => image.fileName), ["edit-reference-1.png", "edit-reference-2.png"]);
+  assert.deepEqual(await rgba(uploads[0].buffer), await rgba(state.source));
+  assert.notDeepEqual(await rgba(uploads[1].buffer), await rgba(state.source));
+  assert.match(input.prompt, /73\.0%, 28\.0%/);
+  assert.match(input.prompt, /add that object at the tip/);
+  assert.match(input.prompt, /USER EDIT BRIEF:\nbird/);
+  assert.doesNotMatch(input.prompt, /provided edit mask|existing silhouette/);
+  assert.equal(state.histories[0].prompt, "bird");
+  assert.equal(state.histories[0].settings.maskedEdit, false);
+  const after = await rgba(state.saves[0].buffer), before = await rgba(state.source);
+  assert.deepEqual([...after.subarray(0, 4)], [255, 0, 0, before[3]]);
+});
+
+test("AI Edit Layer keeps an existing layer mask local but sends painted selections to the provider", async () => {
+  const state = await editor();
+  const layers = { selection: state.selection };
+  const edit = { preserveAlpha: "true", selectionSource: "layerMask" };
+  assert.equal((await state.post(edit, layers)).status, 200);
+  assert.equal(state.calls[0].mask, null);
+  assert.doesNotMatch(state.calls[0].prompt, /provided edit mask|arrowhead/);
+  const after = await rgba(state.saves[0].buffer), before = await rgba(state.source);
+  assert.deepEqual(after.subarray(0, 8), before.subarray(0, 8));
+  assert.deepEqual([...after.subarray(12, 16)], [255, 0, 0, before[15]]);
+  assert.equal((await state.post({ ...edit, mode: "remove" }, layers)).status, 400);
+  assert.equal((await state.post({ preserveAlpha: "true", mode: "remove" }, layers)).status, 200);
+  assert.ok(state.calls[1].mask);
+  assert.match(state.calls[1].prompt, /white area of the provided edit mask/);
+  assert.equal(state.histories[1].settings.maskedEdit, true);
+});
+
+test("invalid arrow metadata never reaches the provider", async () => {
+  const state = await editor();
+  for (const arrowTips of ["invalid", '[{"x":1.5,"y":0}]', '[{"x":0,"y":"note"}]', JSON.stringify(Array(17).fill({ x: 0, y: 0 }))]) {
+    assert.equal((await state.post({ preserveAlpha: "true", arrowTips }, { drawing: state.selection })).status, 400);
+  }
+  assert.equal(state.calls.length, 0);
+});
+
 test("Nano Banana route deduplicates edits and records native output, selection, resolution and honest cost", async () => {
   const state = await editor(), requestId = randomUUID();
   const response = await state.post({ requestId, model: "Nano Banana 2.1" }, { selection: state.selection });

@@ -475,6 +475,36 @@ try {
   await page.screenshot({ path: path.join(directory, "restored-workflow.png") });
   await page.keyboard.press("ControlOrMeta+z");
   await page.waitForFunction(() => document.querySelectorAll("[data-node-card-id]").length === 1);
+
+  const transferImages = [
+    { id: "first", fileName: "First.png", localUrl: "/uploads/first.png" },
+    { id: "second", fileName: "Second.png", localUrl: "/outputs/second.png", thumbnailUrl: "/outputs/thumbnails/second.webp" }
+  ];
+  await page.evaluate(graph => sessionStorage.setItem("qa-editor", JSON.stringify(graph)), { ...graph, edges: [], nodes: [
+    { id: "board", type: "transfer", x: 30, y: 60, data: { title: "Mood Board", locked: false, transferImages } },
+    { id: "target", type: "transfer", x: 620, y: 60, data: { title: "Other Board", locked: false, transferImages: [] } }
+  ] });
+  await page.reload();
+  const thumbnails = card("board").locator(".style-collage-cell img");
+  await thumbnails.nth(1).waitFor();
+  const beforeDrag = await draft();
+  await thumbnails.nth(1).dragTo(page.locator(".node-canvas"), { targetPosition: { x: 930, y: 470 } });
+  await page.locator(".node-type-image").waitFor();
+  const copied = await draft();
+  assert.equal(copied.nodes.length, 3);
+  const imageCopy = copied.nodes.find(n => n.type === "image").data;
+  assert.equal(imageCopy.resultUrl, transferImages[1].localUrl);
+  assert.equal(imageCopy.fileName, transferImages[1].fileName);
+  assert.deepEqual(copied.nodes.find(n => n.id === "board"), beforeDrag.nodes.find(n => n.id === "board"));
+  await page.locator(".node-canvas").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.locator(".node-type-image").waitFor({ state: "detached" });
+  await thumbnails.first().dragTo(thumbnails.nth(1));
+  assert.equal(await thumbnails.count(), 2, "Dropping back on the same board must not duplicate a reference");
+  await thumbnails.first().dragTo(card("target").locator(".style-collage"));
+  await card("target").locator(".style-collage-cell img").waitFor();
+  assert.equal((await draft()).nodes.find(n => n.id === "target").data.transferImages[0].localUrl, transferImages[0].localUrl);
+  assert.equal(await thumbnails.count(), 2);
   assert.deepEqual(errors, []);
   console.log({ ok: true, directory, mockRequests: requests.length });
 } catch (error) {

@@ -1,4 +1,5 @@
 import { enabledEdges } from "./nodeAvailability.js";
+import { isRunnableNode } from "./nodeRunner.js";
 
 const kinds = ["prompt", "image", "video", "audio", "character", "style", "camera", "transfer", "director"];
 
@@ -52,6 +53,47 @@ export function moveBatchSlot(slots, from, to) {
 
 export function hasBatchInputs(incoming) {
   return Object.values(incoming || {}).some(items => items.some(item => item.source.type === "batch"));
+}
+
+// Several slots can expose different outputs of the same runnable node.
+export function batchRunSources(slots, incoming) {
+  const sources = new Map();
+  for (const slot of slots) {
+    const source = incoming[slot.id]?.[0]?.source;
+    if (source && isRunnableNode(source) && !sources.has(source.id)) sources.set(source.id, source);
+  }
+  return [...sources.values()];
+}
+
+// Preview reads one lane, not a generation plan. A missing or muted row must
+// not hide completed results from other rows or pull in unrelated lanes.
+export function batchPreviewSources(batch, port, inputs, resolve) {
+  const lane = batchLanes(batch.data.batchSlots).find(item => item.id === port);
+  if (!lane) return [];
+  const id = `${batch.id}:${port}`;
+  const kind = lane.kind === "transfer" ? "Mood Board" : lane.kind[0].toUpperCase() + lane.kind.slice(1);
+  const label = `${batch.data.title || "Batch"} / ${kind}`;
+  const items = [], timelines = [];
+  for (const [row, slot] of lane.slots.entries()) {
+    const wire = inputs?.[slot.id]?.[0];
+    if (!wire || wire.source.type === "batch") continue;
+    const { data } = wire.source;
+    if (["character", "transfer"].includes(lane.kind) && !(data.locked && data.activated)) continue;
+    const group = resolve(wire);
+    if (!group) continue;
+    // A live editor timeline uses its own monitor rather than a media URL.
+    if (group.editorTimeline) {
+      timelines.push({ ...group, id: id + ":" + slot.id, label: `${label} / ${row + 1}. ${data.title || group.label}` });
+      continue;
+    }
+    for (const [index, item] of group.items.entries()) {
+      const name = item.model || data.model || data.title || group.label;
+      const caption = `${row + 1}. ${name}${group.items.length > 1 ? " / " + (index + 1) : ""}`;
+      items.push({ ...item, batchSlotId: slot.id, label: caption, comparisonLabel: caption });
+    }
+  }
+  if (!items.length && timelines.length) return timelines;
+  return [{ id, sourceNodeId: batch.id, sourceNodeType: "batch", sourcePort: port, label, type: items[0]?.type, items }, ...timelines];
 }
 
 export function batchPlan(incoming, byNode) {

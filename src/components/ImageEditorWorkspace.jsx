@@ -11,7 +11,7 @@ import { validateLayerDocument } from "../imageLayers.js";
 import { imageEditorSignature, imageEditorOutput, prepareEditorLayerMerge, editorSavedPatch, imageEditorLayerImages } from "../imageEditor.js";
 import { resultDownloadFileName } from "../mediaResults.js";
 
-export default function ImageEditorWorkspace({ node, workflowContext, provider, showApiCosts, onUpdate, onClose, onAddImage, historySession, onWorkspaceReady, importError, onRetryImport, api = imageLayersApi }) {
+export default function ImageEditorWorkspace({ node, workflowContext, provider, showApiCosts, onUpdate, onClose, onAddImage, historySession, onWorkspaceReady, importError, onRetryImport, background, generating, api = imageLayersApi }) {
   const root = React.useRef(null), token = React.useRef(null);
   const [source] = React.useState(() => structuredClone(node.data.imageEditorDocument));
   const [workspace, setWorkspace] = React.useState(null);
@@ -23,11 +23,15 @@ export default function ImageEditorWorkspace({ node, workflowContext, provider, 
   const update = patch => current.current.onUpdate(current.current.node.id, patch);
   const psd = useLayersPsdExport({ node, workflowContext, onUpdate, api });
   const blocked = busy || toolBusy || psd.busy;
+  const closeBlocked = busy || psd.busy || (toolBusy && !generating);
   const blockedRef = React.useRef(blocked); blockedRef.current = blocked;
-  React.useEffect(() => {
-    root.current.showModal();
-    return () => { token.current = null; root.current?.close(); };
-  }, []);
+  React.useEffect(() => () => { token.current = null; }, []);
+  React.useLayoutEffect(() => {
+    if (background) return;
+    const dialog = root.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [background]);
   const context = () => ({ ...workflowContextPayload(workflowContext), nodeId: node.id, nodeTitle: node.data.title || "Image Editor" });
   async function operation(run) {
     if (token.current || blockedRef.current) return;
@@ -80,7 +84,11 @@ export default function ImageEditorWorkspace({ node, workflowContext, provider, 
     const next = validateLayerDocument(saved);
     workspace?.replaceDocument(next);
   }
-  const content = <dialog ref={root} className="image-editor-dialog" aria-label="Image Editor" onCancel={event => { event.preventDefault(); if (!blockedRef.current) onClose(); }} onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+  const content = <dialog ref={root} className="image-editor-dialog" aria-label="Image Editor" onCancel={event => { event.preventDefault(); if (!closeBlocked) onClose(); }}
+    onKeyDownCapture={event => {
+      if (event.key !== "Escape" || event.isComposing || !generating || closeBlocked || event.target.closest("dialog") !== root.current) return;
+      event.preventDefault(); event.stopPropagation(); onClose();
+    }} onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
     {confirmation}
     <header className="image-editor-header">
       <div className="image-editor-heading"><Pencil size={19} aria-hidden="true" /><strong title={node.data.title || "Image Editor"}>{node.data.title || "Image Editor"}</strong></div>
@@ -101,7 +109,7 @@ export default function ImageEditorWorkspace({ node, workflowContext, provider, 
           <ChevronDown className="image-editor-select-chevron" size={14} aria-hidden="true" />
         </span>
       </div>
-      <button type="button" className="image-editor-close" title="Close Image Editor" aria-label="Close Image Editor" disabled={blocked} onClick={onClose}><X size={20} /></button>
+      <button type="button" className="image-editor-close" title={generating ? "Close Image Editor and continue in the background" : "Close Image Editor"} aria-label="Close Image Editor" disabled={closeBlocked} onClick={onClose}><X size={20} /></button>
     </header>
     <ImageLayersWorkspace embedded creationTools showHistoryAndZoomButtons={false} document={source} historySession={historySession} onWorkspaceReady={actions => { setWorkspace(actions); onWorkspaceReady?.(actions); }} originalSeparation={node.data.imageEditorOriginal} persistentDraft workflowContext={workflowContext} nodeId={node.id} provider={provider} showApiCosts={showApiCosts}
       originalLayerImages={imageEditorLayerImages(node.data)}

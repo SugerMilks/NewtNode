@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { batchDependencyEdges, batchLanes, batchPlan, createBatchInputs, moveBatchSlot, normalizeBatchSlots, runBatchRows } from "../src/batchNode.js";
+import { batchDependencyEdges, batchLanes, batchPlan, batchPreviewSources, batchRunSources, createBatchInputs, moveBatchSlot, normalizeBatchSlots, runBatchRows } from "../src/batchNode.js";
 import { runRunnableNodesByDependencyOrder } from "../src/nodeRunner.js";
 
 const source = (id, kind = "image") => ({ id, type: kind, data: { title: id } });
@@ -20,6 +20,44 @@ function setup(kinds) {
   });
   return { batch, ports, inputs, plan: () => batchPlan(inputs, { sequence: ports }) };
 }
+
+test("Batch Run All targets distinct runnable inputs, not static, missing, muted or unrelated sources", () => {
+  const { batch, ports } = setup(["image", "image", "image", "image", "image", "video", "audio"]);
+  const slots = batch.data.batchSlots;
+  assert.deepEqual(batchRunSources(slots, ports), []);
+  const board = source("board", "storyboard"), video = source("film", "videoModel");
+  ports.batchIn0 = [wire(board, "frameOut:first", batch.id, "batchIn0")];
+  ports.batchIn1 = [wire({ ...board }, "frameOut:last", batch.id, "batchIn1")];
+  ports.batchIn2[0].source = { ...source("disabled", "imageModel"), data: { nodeDisabled: true } };
+  delete ports.batchIn3;
+  ports.batchIn5[0].source = video;
+  ports.mutedInputs = [wire(source("muted", "audioModel"), "audioOut", batch.id, "batchIn6")];
+  delete ports.batchIn6;
+  ports.batchIn7 = [wire(source("extra", "imageModel"), "imageOut", batch.id, "batchIn7")];
+  assert.deepEqual(batchRunSources(slots, ports), [board, video]);
+});
+
+test("Preview follows only the selected lane in slot order, preserving full history and skipping unavailable rows", () => {
+  const { batch, ports } = setup(["image", "prompt", "image", "image", "image", "image"]);
+  batch.data.batchSlots = moveBatchSlot(batch.data.batchSlots, "batchIn5", "batchIn0");
+  ports.mutedInputs = ports.batchIn2;
+  delete ports.batchIn2;
+  delete ports.batchIn3;
+  ports.batchIn5[0].edge.from.port = "frameOut:opening";
+  const seen = [];
+  const [group] = batchPreviewSources(batch, "imageOut", ports, ({ source, edge }) => {
+    seen.push(edge.from.port);
+    if (source.id === "source4") return null;
+    const urls = source.id === "source0" ? ["one", "two"] : ["opening"];
+    return { items: urls.map(url => ({ url, type: "image", sourceNodeId: source.id })) };
+  });
+  assert.deepEqual(seen, ["frameOut:opening", "imageOut", "imageOut"]);
+  assert.deepEqual(group.items.map(i => [i.url, i.batchSlotId, i.sourceNodeId]), [
+    ["opening", "batchIn5", "source5"], ["one", "batchIn0", "source0"], ["two", "batchIn0", "source0"]
+  ]);
+  assert.equal(group.id, "sequence:imageOut");
+  assert.deepEqual(batchPreviewSources(batch, "videoOut", ports, assert.fail), []);
+});
 
 test("Batch selects live source ports and ready storyboard frames, never the composite", () => {
   const board = source("board", "storyboard");

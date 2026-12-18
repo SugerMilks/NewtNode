@@ -10,6 +10,7 @@ import { nodeApi } from "../api/newtApi.js";
 import { loadLayerMask, maskedRasterImage } from "../rasterMaskCanvas.js";
 import { adjustedRasterImage } from "../rasterAdjustmentCanvas.js";
 import { useEditorToolHistory } from "./useEditorUndo.js";
+import { editorPointerSamples, useEditorPointer } from "./useEditorPointer.js";
 
 function loadImage(url) {
   return new Promise((resolve, reject) => {
@@ -97,7 +98,10 @@ export default function RasterCloneStampPanel({ layer, document: doc, previewRef
   function finish(cancel = false) {
     const gesture = drag.current; if (!gesture) return;
     drag.current = null;
-    cancel ? engine.current?.cancel() : engine.current?.finish(); flush();
+    const pixels = engine.current;
+    if (cancel) pixels?.cancel();
+    else pixels?.finish();
+    flush();
     if (gesture.element.hasPointerCapture(gesture.pointerId)) gesture.element.releasePointerCapture(gesture.pointerId);
     onPainting(false); setPainting(false); refresh();
   }
@@ -112,9 +116,10 @@ export default function RasterCloneStampPanel({ layer, document: doc, previewRef
     engine.current?.undo(redo); flush(); refresh();
   }
   useEditorToolHistory(undo, engine.current?.past.length || painting, engine.current?.future.length, !ready || saving);
+  useEditorPointer(drag, move, finish);
   events.current = { finish, discard, undo };
   React.useEffect(() => {
-    const cancel = () => { events.current.finish(true); setOptionHeld(false); setCursor(null); };
+    const cancel = () => { setOptionHeld(false); setCursor(null); };
     const visibility = () => { if (document.hidden) cancel(); };
     const root = keyboardRoot.current.closest(".image-layers-dialog");
     const modifiers = event => setOptionHeld(event.altKey && !event.ctrlKey && !event.metaKey);
@@ -134,8 +139,7 @@ export default function RasterCloneStampPanel({ layer, document: doc, previewRef
     };
   }, []);
 
-  function worldPoint(event) {
-    const rect = artboardRef.current.getBoundingClientRect();
+  function worldPoint(event, rect = artboardRef.current.getBoundingClientRect()) {
     return { x: (event.clientX - rect.left) / scale, y: (event.clientY - rect.top) / scale };
   }
   function snapshot() {
@@ -187,10 +191,14 @@ export default function RasterCloneStampPanel({ layer, document: doc, previewRef
   function move(event) {
     if (event.pointerType !== "touch") setOptionHeld(event.altKey && !event.ctrlKey && !event.metaKey);
     if (handActive) return;
-    const point = worldPoint(event); setCursor(point);
-    if (drag.current?.pointerId !== event.pointerId) return;
-    event.preventDefault(); event.stopPropagation();
-    engine.current.paint(stampWorldToPixel(point, layer, engine.current.image)); flush();
+    const rect = artboardRef.current.getBoundingClientRect();
+    setCursor(worldPoint(event, rect));
+    if (drag.current?.pointerId !== event.pointerId || event.type === "pointerenter") return;
+    if (event.type === "pointermove") { event.preventDefault(); event.stopPropagation(); }
+    for (const sample of editorPointerSamples(event)) {
+      engine.current.paint(stampWorldToPixel(worldPoint(sample, rect), layer, engine.current.image));
+    }
+    if (event.type !== "pointerup") flush();
   }
   async function apply() {
     if (submitting.current || drag.current || !engine.current?.changed) return;
@@ -227,7 +235,7 @@ export default function RasterCloneStampPanel({ layer, document: doc, previewRef
     {error && <p role="alert" className="layers-error">{error}</p>}
     <button type="button" className="layers-save" disabled={disabled || !engine.current?.changed} onClick={apply}>{saving ? <LoaderCircle size={17} className="layers-export-spinner" /> : <Check size={17} />}Apply Stamp</button>
     {overlay && createPortal(<div className={`raster-stamp-surface ${sourcePicking ? "picking" : ""}`} role="img" aria-label="Clone Stamp image" tabIndex={0} style={{ pointerEvents: handActive || saving || !ready ? "none" : "auto" }}
-      onPointerDown={begin} onPointerEnter={move} onPointerMove={move} onPointerUp={event => { if (drag.current?.pointerId === event.pointerId) finish(); }} onPointerCancel={() => finish(true)} onLostPointerCapture={() => finish(true)} onPointerLeave={() => { if (!drag.current) setCursor(null); }}>
+      onPointerDown={begin} onPointerEnter={move} onPointerMove={move} onPointerLeave={() => { if (!drag.current) setCursor(null); }}>
       {!handActive && !saving && cursor && dimensions && !sourcePicking && <span className="raster-stamp-brush" style={{ left: cursor.x * scale, top: cursor.y * scale, width: size / dimensions.width * layer.width * scale, height: size / dimensions.height * layer.height * scale, transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)` }} />}
       {!handActive && !saving && sourcePoint && <Crosshair className={`raster-stamp-source ${sourcePicking ? "raster-stamp-target" : ""}`} size={20} style={{ left: sourcePoint.x * scale, top: sourcePoint.y * scale }} />}
     </div>, overlay)}

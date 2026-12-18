@@ -20,9 +20,11 @@ export function registerAssistantRoutes(app, deps) {
         provider: result.provider, modelName: result.model, endpoint: result.endpoint,
         mode: "Assistant conversation", prompt: req.body.message, submittedPrompt: result.submittedPrompt,
         project: deps.projectFromBody(req.body), node: deps.nodeFromBody(req.body), cost, usage,
-        text: result.reply, settings: { action: "conversation", proposedPrompt: result.prompt || "", imageAction: result.imageAction || "none",
+        text: result.reply, settings: { action: "conversation", proposedPrompt: result.prompt || "", imageAction: result.imageAction || "none", freshImage: result.freshImage === true,
+          ...(result.settingChanges?.length ? { proposedSettings: result.settingChanges } : {}),
           imageJobs: result.imageJobs || [], imageInputCount: imageInputs.length, videoInputCount: videoInputs.length, videoReview: result.videoReview || [] } });
-      res.json({ reply: result.reply, prompt: result.prompt, brief: result.brief, imageAction: result.imageAction || "none", imageJobs: result.imageJobs || [], model: result.model, provider: result.provider, cost, usage });
+      res.json({ reply: result.reply, prompt: result.prompt, brief: result.brief, imageAction: result.imageAction || "none", freshImage: result.freshImage === true, imageJobs: result.imageJobs || [],
+        ...(result.settingChanges?.length ? { settingChanges: result.settingChanges } : {}), model: result.model, provider: result.provider, cost, usage });
     } catch (error) {
       if (error.llmResult) {
         const result = error.llmResult;

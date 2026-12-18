@@ -29,7 +29,8 @@ test("real canvas selected output and Preview collection preserve distinct shot 
   assert.equal(preview.items[1].sourceSelectedResult, true);
   assert.equal(preview.sourceNodeType, "cameraCoverage");
   const updates = [];
-  const selectPreview = isolated("selectPreviewItem", "startPreviewThumbDrag", { previewSource: preview, previewItems: preview.items,
+  const previewSelectionPatch = isolated("previewSelectionPatch", "previewSelectedItemIndexForSource");
+  const selectPreview = isolated("selectPreviewItem", "startPreviewThumbDrag", { previewSelectionPatch, previewSource: preview, previewItems: preview.items,
     node: { id: "preview" }, incoming: { sourceIn: [{ source: node, edge }] }, normalizeCameraCoverageData, selectCoverageVersion, onUpdate: (id, patch) => updates.push({ id, patch }) });
   selectPreview(0);
   assert.equal(updates[0].patch.coverageShotId, "a");
@@ -38,7 +39,7 @@ test("real canvas selected output and Preview collection preserve distinct shot 
   const expanded = previews([{ source: node, edge }])[0];
   assert.equal(expanded.items.length, 3);
   assert.deepEqual(expanded.items.map(item => item.sourceSelectedResult), [false, false, true]);
-  const chooseOriginal = isolated("selectPreviewItem", "startPreviewThumbDrag", { previewSource: expanded, previewItems: expanded.items,
+  const chooseOriginal = isolated("selectPreviewItem", "startPreviewThumbDrag", { previewSelectionPatch, previewSource: expanded, previewItems: expanded.items,
     node: { id: "preview" }, incoming: { sourceIn: [{ source: node, edge }] }, normalizeCameraCoverageData, selectCoverageVersion, onUpdate: (id, patch) => updates.push({ id, patch }) });
   chooseOriginal(1);
   const patch = updates.at(-2).patch;

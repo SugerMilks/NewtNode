@@ -11,7 +11,7 @@ import {
 
 const restoreDelayMs = 60_000;
 
-export function ContextActions({ menu, close, children }) {
+export function ContextActions({ menu, close, children, label }) {
   const ref = React.useRef(null);
   const returnFocus = React.useRef(document.activeElement);
   const [busy, setBusy] = React.useState(false);
@@ -56,7 +56,7 @@ export function ContextActions({ menu, close, children }) {
     }
   }
   return createPortal(<div className="node-context-menu node-actions-menu" ref={ref} role="group"
-    aria-label={children ? "Node actions" : "Image actions"} onPointerDown={e => e.stopPropagation()}
+    aria-label={label || (children ? "Node actions" : "Image actions")} onPointerDown={e => e.stopPropagation()}
     onContextMenu={e => e.preventDefault()} onWheel={e => e.stopPropagation()}>
     {children}
     {menu.image && <>

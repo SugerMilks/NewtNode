@@ -3,8 +3,10 @@ import { useConfirmation } from "./ConfirmationDialog.jsx";
 import { createPortal } from "react-dom";
 import { MoveRight, ScanSearch, RefreshCw, RotateCcw, LoaderCircle, Check, X } from "lucide-react";
 import useObjectSelection from "./useObjectSelection.js";
+import { useEditorGeneration } from "./useEditorGeneration.js";
 import useObjectMove from "./useObjectMove.js";
 import { useEditorToolHistory } from "./useEditorUndo.js";
+import { useEditorPointer } from "./useEditorPointer.js";
 import { loadRasterImage, loadLayerMask } from "../rasterMaskCanvas.js";
 import { adjustedRasterImage } from "../rasterAdjustmentCanvas.js";
 import { stampWorldToPixel } from "../rasterCloneStamp.js";
@@ -24,7 +26,11 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
   const [dragging, setDragging] = React.useState(false), [resultReady, setResultReady] = React.useState(false);
   const root = React.useRef(null), preview = React.useRef(null), outline = React.useRef(null), assets = React.useRef(null), drag = React.useRef(null), frame = React.useRef(null), events = React.useRef(null), live = React.useRef(false);
   const history = React.useRef({ past: [], future: [] }), received = React.useRef(""), recovered = React.useRef("");
+  const analysisId = React.useRef(null);
   const busy = objects.busy || moveJob.busy, active = React.useRef(onGeneratingChange); active.current = onGeneratingChange;
+  useEditorGeneration(busy, moveJob.busy ? "Generating object move..." : objects.busy ? objects.progress
+    : resultReady ? "Move ready to review" : moveJob.job || error ? "Check object move"
+    : objects.map && !objects.error ? "Objects ready" : "Check object analysis");
   React.useEffect(() => { active.current?.(moveJob.busy); return () => active.current?.(false); }, [moveJob.busy]);
   const schedule = () => { if (!frame.current) frame.current = requestAnimationFrame(() => events.current.render()); };
   function commit(next, before = value) {
@@ -53,20 +59,33 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
     load().catch(failure => { if (!cancelled) setError(failure.message); });
     return () => { cancelled = true; live.current = false; cancelAnimationFrame(frame.current); view.remove(); view.width = view.height = 1; if (assets.current) { assets.current.base.width = assets.current.cutout.width = 1; } assets.current = null; onReady(false); onPainting(false); };
   }, []);
-  React.useEffect(() => {
-    const request = moveJob.job?.request;
-    if (request && recovered.current !== moveJob.job.requestId) {
-      recovered.current = moveJob.job.requestId;
-      setValue({ ...empty, ids: objectMoveIds(request), dx: request.dx, dy: request.dy });
+  React.useLayoutEffect(() => {
+    const id = objects.map?.requestId;
+    if (!id) return;
+    // Object numbers and placement undo steps belong to one specific scan.
+    if (analysisId.current && analysisId.current !== id) {
+      history.current = { past: [], future: [] };
+      setValue(empty); setHover(0); setError("");
     }
-  }, [moveJob.job?.requestId, moveJob.job?.request]);
+    analysisId.current = id;
+  }, [objects.map]);
   React.useEffect(() => {
-    const result = moveJob.job?.result;
-    if (moveJob.job?.status === "completed" && result && received.current !== result.url) {
-      const request = moveJob.job.request, placed = { ...empty, ids: objectMoveIds(request), dx: request.dx, dy: request.dy };
-      received.current = result.url; commit({ ...placed, result }, placed); notifyGenerationTaskComplete();
+    const job = moveJob.job, request = job?.request;
+    if (!request || objects.busy) return;
+    // A completed render is still reviewable after a rescan, but its old IDs
+    // must not select different objects or return through Undo.
+    const matches = request.analysisRequestId === objects.map?.requestId;
+    const placed = matches ? { ...empty, ids: objectMoveIds(request), dx: request.dx, dy: request.dy } : empty;
+    if (job.status === "completed" && job.result) {
+      if (received.current === job.result.url) return;
+      received.current = job.result.url;
+      commit({ ...placed, result: job.result }, placed);
+      notifyGenerationTaskComplete();
+    } else if (matches && recovered.current !== job.requestId) {
+      recovered.current = job.requestId;
+      setValue(placed);
     }
-  }, [moveJob.job?.status, moveJob.job?.result?.url]);
+  }, [moveJob.job, objects.busy, objects.map]);
   React.useEffect(() => {
     let cancelled = false; setResultReady(false); if (assets.current) assets.current.result = null;
     if (!value.result || !ready) { if (assets.current) assets.current.result = null; schedule(); return; }
@@ -132,15 +151,15 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
     if (!id) { if (!event.shiftKey) commit({ ...empty }); return; }
     // A changed selection starts a fresh placement; dragging an existing member keeps the group.
     const next = value.ids.includes(id) ? value : { ...empty, ids: event.shiftKey ? [...value.ids, id].sort((a, b) => a - b) : [id] };
-    drag.current = { id: event.pointerId, element: event.currentTarget, start: p, screen: { x: event.clientX, y: event.clientY }, moved: false, clickedId: id, additive: event.shiftKey,
+    drag.current = { pointerId: event.pointerId, element: event.currentTarget, start: p, screen: { x: event.clientX, y: event.clientY }, moved: false, clickedId: id, additive: event.shiftKey,
       before: value, initial: next, next, bounds: objectMoveBounds(objects.map, next.ids, assets.current.width, assets.current.height) };
     event.currentTarget.setPointerCapture(event.pointerId); setValue(next); setDragging(true); onPainting(true);
   }
   function move(event) {
     if (!ready || handActive || busy || value.result) return;
     const p = point(event), g = drag.current; setHover(hit(p));
-    if (!g || g.id !== event.pointerId) return;
-    event.preventDefault(); event.stopPropagation();
+    if (!g || g.pointerId !== event.pointerId) return;
+    if (event.type === "pointermove") { event.preventDefault(); event.stopPropagation(); }
     if (!g.moved && Math.hypot(event.clientX - g.screen.x, event.clientY - g.screen.y) < 4) return;
     g.moved = true;
     const delta = clampObjectMove(g.bounds, g.initial.dx + p.x - g.start.x, g.initial.dy + p.y - g.start.y, assets.current.width, assets.current.height, event.shiftKey);
@@ -148,7 +167,7 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
   }
   function finish(cancel = false) {
     const g = drag.current; if (!g) return; drag.current = null;
-    if (g.element.hasPointerCapture(g.id)) g.element.releasePointerCapture(g.id);
+    if (g.element.hasPointerCapture(g.pointerId)) g.element.releasePointerCapture(g.pointerId);
     const next = !g.moved && !g.additive ? { ...g.next, ids: [g.clickedId] } : g.next;
     cancel ? setValue(g.before) : commit(next, g.before); setDragging(false); onPainting(false);
   }
@@ -158,6 +177,7 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
     const from = redo ? history.current.future : history.current.past, to = redo ? history.current.past : history.current.future, entry = from.pop();
     if (entry) { to.push(entry); setValue(redo ? entry.after : entry.before); setError(""); }
   }
+  useEditorPointer(drag, move, finish);
   useEditorToolHistory(undo, history.current.past.length || dragging, history.current.future.length, busy);
   async function close() {
     finish(true);
@@ -166,14 +186,14 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
   }
   events.current = { render, finish, close };
   React.useEffect(() => {
-    const cancel = () => events.current.finish(true), visibility = () => { if (document.hidden) cancel(); };
+    const cancel = () => events.current.finish(true);
     const key = event => { if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); drag.current ? cancel() : events.current.close(); } };
-    const host = root.current.closest(".image-layers-dialog"); host.addEventListener("keydown", key, true); window.addEventListener("blur", cancel); document.addEventListener("visibilitychange", visibility);
-    return () => { host.removeEventListener("keydown", key, true); window.removeEventListener("blur", cancel); document.removeEventListener("visibilitychange", visibility); };
+    const host = root.current.closest(".image-layers-dialog"); host.addEventListener("keydown", key, true);
+    return () => host.removeEventListener("keydown", key, true);
   }, []);
   async function generate() {
-    if (busy || dragging || !ready || !value.ids.length || !objects.map || !objects.job?.requestId || !value.dx && !value.dy) return;
-    setError(""); await moveJob.start({ analysisRequestId: objects.job.requestId,
+    if (busy || dragging || !ready || !value.ids.length || !objects.map?.requestId || !value.dx && !value.dy) return;
+    setError(""); await moveJob.start({ analysisRequestId: objects.map.requestId,
       ...(value.ids.length === 1 ? { objectId: value.ids[0] } : { objectIds: value.ids }), dx: value.dx, dy: value.dy });
   }
   function apply() { try { onApply(value.result); moveJob.clear(); } catch (failure) { setError(failure.message); } }
@@ -185,9 +205,15 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
     {!value.result ? <>
       <div className="raster-object-status"><span>Nano Banana 3 / Fal</span><small>Variable cost</small></div>
       {!ready && !error && <span role="status"><LoaderCircle className="layers-export-spinner" size={17} />Loading image...</span>}
-      {objects.busy && <span role="status"><LoaderCircle className="layers-export-spinner" size={17} />Finding objects...</span>}
-      {!objects.map && !objects.busy && <button type="button" disabled={!ready || moveJob.busy} onClick={objects.canStart ? objects.start : objects.check}><ScanSearch size={17} />{objects.canStart ? "Find Objects" : "Check Analysis"}</button>}
-      {objects.map && <div className="raster-object-status"><span>{value.ids.length ? `${value.ids.length} object${value.ids.length === 1 ? "" : "s"} selected` : `${objects.map.objects.length} objects`}</span><Icon label="Reset object position" disabled={!value.dx && !value.dy || busy || dragging} onClick={() => commit({ ...value, dx: 0, dy: 0 })}><RotateCcw size={17} /></Icon></div>}
+      {objects.busy && <span role="status"><LoaderCircle className="layers-export-spinner" size={17} />{objects.progress}</span>}
+      {(!objects.map || !objects.canStart) && !objects.busy && <button type="button" disabled={!ready || moveJob.busy} onClick={objects.canStart ? objects.start : objects.check}><ScanSearch size={17} />{objects.canStart ? "Find Objects" : "Check Analysis"}</button>}
+      {objects.map && <div className="raster-object-status">
+        <span>{value.ids.length ? `${value.ids.length} object${value.ids.length === 1 ? "" : "s"} selected` : `${objects.map.objects.length} objects`}</span>
+        <div className="layers-actions">
+          <Icon label="Reset object position" disabled={!value.dx && !value.dy || busy || dragging} onClick={() => commit({ ...value, dx: 0, dy: 0 })}><RotateCcw size={17} /></Icon>
+          <Icon label="Find Objects Again" title="Find objects again (new paid analysis)" disabled={!ready || busy || dragging || !objects.canStart || !moveJob.canStart} onClick={objects.start}><RefreshCw size={17} /></Icon>
+        </div>
+      </div>}
       {value.ids.length > 0 && <output className="raster-object-offset" aria-label="Object displacement">X {value.dx} px / Y {value.dy} px</output>}
       <button type="button" className="layers-save" disabled={!ready || busy || dragging || !objects.map || !value.ids.length || !moveJob.canStart || !value.dx && !value.dy} onClick={generate}>{moveJob.busy ? <LoaderCircle className="layers-export-spinner" size={17} /> : <MoveRight size={17} />}{moveJob.busy ? "Generating Move..." : "Generate Move"}</button>
       {!moveJob.busy && moveJob.job && !moveJob.canStart && <button type="button" onClick={moveJob.check}><RefreshCw size={17} />Check Move</button>}
@@ -198,7 +224,7 @@ export default function RasterObjectMovePanel({ layer, nodeId, workflowContext, 
     </>}
     {[error, objects.error, moveJob.error].filter(Boolean).map((message, index) => <p key={index} className="layers-error" role="alert">{message}</p>)}
     {overlay && createPortal(<div className="raster-mask-surface raster-object-move-surface" role="img" aria-label="Object move area" tabIndex={0} style={{ pointerEvents: handActive || !ready ? "none" : "auto", cursor: busy ? "wait" : value.result ? "default" : dragging ? "grabbing" : hover ? "grab" : "crosshair" }}
-      onPointerDown={begin} onPointerMove={move} onPointerLeave={() => setHover(0)} onPointerUp={event => { if (drag.current?.id === event.pointerId) { move(event); finish(); } }} onPointerCancel={() => finish(true)} onLostPointerCapture={() => finish(true)}>
+      onPointerDown={begin} onPointerMove={move} onPointerLeave={() => setHover(0)}>
       {ready && <canvas ref={outline} className="raster-mask-shape-preview" aria-hidden="true" width={preview.current.width} height={preview.current.height} />}
     </div>, overlay)}
   </div>;

@@ -1,5 +1,7 @@
 import React from "react";
 import { useConfirmation } from "./ConfirmationDialog.jsx";
+import { ContextActions } from "./FullResolutionImageContextMenu.jsx";
+import "./nodeActions.css";
 import { ComparisonDivider, useComparisonWipe } from "./ComparisonDivider.jsx";
 import { createPortal } from "react-dom";
 import { Eye, EyeOff, Lock, Unlock, Trash2, Undo2, Redo2, X, Save, ZoomIn, ZoomOut, GripVertical, ScanEye, Download, LoaderCircle, Move, Hand, Copy, Plus, AlignHorizontalJustifyCenter, AlignVerticalJustifyCenter, RotateCcw, ChevronUp, ChevronRight, ChevronDown, Pencil, Folder, FolderPlus, FolderMinus, FolderOutput, Layers, Stamp, ChartSpline } from "lucide-react";
@@ -32,6 +34,7 @@ import "../imageLayers.css";
 import { RasterEditorHistory, editorHistorySnapshot } from "../rasterEditorHistory.js";
 import { importEditorSources, rememberEditorLayerImages, resetEditorLayerImage } from "../imageEditor.js";
 import { useEditorUndoScope, EditorToolHistory } from "./useEditorUndo.js";
+import { useEditorPointer } from "./useEditorPointer.js";
 import { canvasPng } from "../rasterMaskCanvas.js";
 import { appendWorkflowContextFormFields } from "../workflowContext.js";
 import { nodeApi } from "../api/newtApi.js";
@@ -83,9 +86,11 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   const [separationTarget, setSeparationTarget] = React.useState(recovered?.target || null);
   const [separationBaseline, setSeparationBaseline] = React.useState(recovered?.baseline || null);
   const [separating, setSeparating] = React.useState(false);
-  const initialLayers = recovered?.baseline.layers || initialDraft || source.layers;
+  // A background separation receipt must not roll a saved editor draft back after canvas Undo.
+  const recoveredDraft = persistentDraft ? null : recovered?.baseline;
+  const initialLayers = recoveredDraft?.layers || initialDraft || source.layers;
   const history = React.useRef(historySession || new RasterEditorHistory());
-  const [initial] = React.useState(() => history.current.resume(editorHistorySnapshot(source, initialLayers, recovered?.baseline.folders || initialFolders || source.folders || [], [recovered?.target.id || initialLayers.at(-1)?.id].filter(Boolean))));
+  const [initial] = React.useState(() => history.current.resume(editorHistorySnapshot(source, initialLayers, recoveredDraft?.folders || initialFolders || source.folders || [], [recovered?.target.id || initialLayers.at(-1)?.id].filter(Boolean))));
   const layerImages = React.useRef(null);
   if (!layerImages.current && originalLayerImages) layerImages.current = rememberEditorLayerImages(originalLayerImages, originalSeparation?.layers, initial.layers);
   const [layers, setLayers] = React.useState(initial.layers), [selected, setSelected] = React.useState(initial.selected);
@@ -102,6 +107,8 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   const [snapGuides, setSnapGuides] = React.useState(null);
   const [draggingLayer, setDraggingLayer] = React.useState(false), [rootDropMarker, setRootDropMarker] = React.useState("");
   const [propertiesOpen, setPropertiesOpen] = React.useState(false);
+  const [resetMenu, setResetMenu] = React.useState(null);
+  React.useEffect(() => { setResetMenu(null); }, [layers, selected, propertiesOpen]);
   const [sidePanel, setSidePanel] = React.useState(""), [scaleLinked, setScaleLinked] = React.useState(true);
   const transformOpen = sidePanel === "transform";
   const curveDrag = React.useRef(null), curvesId = React.useId();
@@ -180,17 +187,24 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
     return editorHistorySnapshot(nextSource, nextLayers, nextFolders, selection.ids, selection.folderId);
   }
   function restore(next) {
+    if (next.originals) layerImages.current = rememberEditorLayerImages(next.originals, layerImages.current);
     setSource(next.source); setLayers(next.layers); current.current = next.layers; setFolders(next.folders); folderRef.current = next.folders;
     setSelected(next.selected); setSelectedFolder(next.selectedFolder); setRevision(value => value + 1); setLocalError("");
   }
-  function commit(next, before = current.current, applyingEdit = false, nextFolders = folderRef.current, selection, nextSource = source) {
+  function commit(next, before = current.current, applyingEdit = false, nextFolders = folderRef.current, selection, nextSource = source, replacements = []) {
     nextFolders = pruneRasterFolders(next, nextFolders);
     if (saving || ((blankRequest.current || creationActive || canvasTool || editTarget || separationTarget || stampTarget || maskTarget) && !applyingEdit) || (nextSource === source && sameRasterLayers(next, before) && sameRasterFolders(nextFolders, folderRef.current))) return false;
     try { validateLayerDocument({ ...nextSource, layers: next, folders: nextFolders }); }
     catch (error) { setLocalError(error.message); return false; }
-    if (layerImages.current) layerImages.current = rememberEditorLayerImages(layerImages.current, next);
     const after = snapshot(next, nextFolders, selection, nextSource);
-    if (!sliderGesture.current && !nameGesture.current) history.current.record(snapshot(before), after);
+    if (replacements.length) {
+      const previous = { ...snapshot(before), originals: layerImages.current };
+      after.originals = rememberEditorLayerImages(replacements, layerImages.current, next);
+      history.current.record(previous, after);
+    } else {
+      if (layerImages.current) layerImages.current = rememberEditorLayerImages(layerImages.current, next);
+      if (!sliderGesture.current && !nameGesture.current) history.current.record(snapshot(before), after);
+    }
     restore(after);
     return true;
   }
@@ -235,8 +249,9 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
     appendSources: (images, bindings) => {
       if (blocked || transforming || gesture.current || sliderGesture.current || renaming || nameGesture.current) return null;
       const imported = importEditorSources({ ...source, layers: current.current, folders: folderRef.current }, bindings, images);
-      const added = imported.document.layers.filter(layer => !current.current.some(existing => existing.id === layer.id)).map(layer => layer.id);
-      return commit(imported.document.layers, current.current, false, imported.document.folders || [], { ids: added, folderId: "" }) ? imported : null;
+      const selection = imported.addedIds.length ? { ids: imported.addedIds, folderId: "" } : undefined;
+      if (sameRasterLayers(imported.document.layers, current.current)) return imported;
+      return commit(imported.document.layers, current.current, false, imported.document.folders || [], selection, source, imported.replacements) ? imported : null;
     }
   };
   React.useEffect(() => {
@@ -273,6 +288,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   }
   function move(event) {
     const g = gesture.current; if (!g || event.pointerId !== g.pointerId) return;
+    if (event.type === "pointerup" && event.clientX === g.clientX && event.clientY === g.clientY) return;
     g.clientX = event.clientX; g.clientY = event.clientY;
     if ((!g.resize || g.rotate) && !g.dragged && Math.hypot(event.clientX - g.startX, event.clientY - g.startY) < 3) return;
     g.dragged = true;
@@ -299,6 +315,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
     else if (!g.dragged && g.clickSelection) { setSelected(g.clickSelection); setSelectedFolder(""); }
     else commit(current.current, g.before);
   }
+  useEditorPointer(gesture, move, end);
   const updateGesture = React.useRef(move); updateGesture.current = move;
   React.useEffect(() => {
     const modifierChanged = event => {
@@ -326,8 +343,13 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
     setTransforming(false);
     if (cancel) { current.current = g.before; setLayers(g.before); } else commit(current.current, g.before);
   }
+  useEditorPointer(sliderGesture, null, endSlider);
   const sliderEvents = {
-    onPointerDown: beginSlider, onPointerUp: () => endSlider(), onPointerCancel: () => endSlider(true), onLostPointerCapture: () => endSlider(true), onBlur: () => endSlider(),
+    onPointerDown: event => {
+      if (event.button !== 0 || event.ctrlKey) return;
+      beginSlider(event);
+    },
+    onBlur: () => endSlider(),
     onKeyDown: event => {
       if (event.key === "Escape" && sliderGesture.current) { event.stopPropagation(); event.preventDefault(); endSlider(true); }
       else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) beginSlider();
@@ -570,7 +592,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
   const canRedo = !historyBlocked && (toolActive ? toolHistory?.canRedo : history.current.future.length);
   const content = <Container data-editor-history-root className={`image-layers-dialog ${embedded ? "ies-layer-workspace" : ""}`} ref={dialog} tabIndex={-1} aria-label="Edit Layers" onCancel={event => { event.preventDefault(); if (canvasTool) canvasController.current?.cancel(); else if (wipeGesture.current) endWipe(true); else if (gesture.current) end(true); else if (!imageViewport.cancelPan()) close(); }}
     onKeyDownCapture={event => {
-      if (event.target.closest(".newt-confirmation")) return;
+      if (event.target.closest(".newt-confirmation, .node-actions-menu")) return;
       if ((event.code !== "Space" && event.key !== " ") || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input,textarea,select,summary,.raster-layer-edit button,.raster-paint-panel button,.raster-text-panel button,.raster-canvas-panel button,.layers-transform-panel button,.layers-curves-panel button,[contenteditable="true"],[role="textbox"],.layers-adjustments-toggle')) return;
       event.preventDefault(); event.stopPropagation();
       if (!gesture.current && !wipeGesture.current && !sliderGesture.current && !paintingRef.current) { spaceHeldRef.current = true; setSpaceHeld(true); }
@@ -665,7 +687,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
               const displayLayer = canvasPreview ? { ...layer, x: layer.x - canvasPreview.x, y: layer.y - canvasPreview.y } : layer;
               return <div key={layer.id} className={`layers-object ${selected.includes(layer.id) ? "selected" : ""} ${locked(layer) ? "locked" : ""}`}
               style={{ left: layer.x * scale, top: layer.y * scale, width: layer.width * scale, height: layer.height * scale, transform: rasterLayerTransform(layer), mixBlendMode: rasterBlendMode(layer) }}
-              aria-label={layer.name} data-layer-id={layer.id} onPointerDown={event => begin(event, layer)} onPointerMove={move} onPointerUp={() => end()} onPointerCancel={() => end(true)} onLostPointerCapture={() => end(true)}>
+              aria-label={layer.name} data-layer-id={layer.id} onPointerDown={event => begin(event, layer)} onPointerMove={move}>
               <RasterLayerImage canvasSize={canvasPreview || source} layer={editTarget?.id === layer.id && editPreview ? { ...displayLayer, adjustments: undefined } : displayLayer} src={editTarget?.id === layer.id && editPreview ? editPreview.url : layer.url} style={{ ...layerMaskStyle(layer), opacity: layer.opacity, visibility: stampTarget?.id === layer.id && stampReady || maskTarget?.id === layer.id && maskReady || paintTarget?.layer.id === layer.id && paintReady || objectMoveActive && editTarget.id === layer.id && moveReady ? "hidden" : undefined }} alt="" draggable={false} />
               {objectMoveActive && editTarget.id === layer.id && <div ref={objectMovePreview} className="raster-stamp-preview-host" style={{ opacity: layer.opacity }} />}
               {stampTarget?.id === layer.id && <div ref={stampPreview} className="raster-stamp-preview-host" style={{ ...layerMaskStyle(layer), opacity: layer.opacity }} />}
@@ -678,7 +700,7 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
             {paintTarget && <div ref={paintOverlay} className="raster-stamp-overlay" />}
             {maskTarget && <div ref={maskOverlay} className="raster-edit-overlay" style={{ left: maskTarget.x * scale, top: maskTarget.y * scale, width: maskTarget.width * scale, height: maskTarget.height * scale, transform: rasterLayerTransform(maskTarget) }} />}
             {selectionBox && !canvasTool && !creationActive && !editTarget && !separationTarget && !stampTarget && !maskTarget && !comparing && !handActive && <div className="layers-selection-box" style={{ left: selectionBox.x * scale, top: selectionBox.y * scale, width: selectionBox.width * scale, height: selectionBox.height * scale, transform: `rotate(${selectionBox.rotation || 0}deg)` }}
-              onPointerMove={move} onPointerUp={() => end()} onPointerCancel={() => end(true)} onLostPointerCapture={() => end(true)}>
+              onPointerMove={move}>
               <button type="button" className="layers-rotate" aria-label="Rotate selected layers" title="Drag to rotate; hold Shift for 15-degree steps" disabled={saving} onPointerDown={event => begin(event, null, "rotate")}
                 onKeyDown={event => {
                   if (gesture.current) return;
@@ -755,21 +777,35 @@ export default function ImageLayersDialog({ document: initialSource, originalSep
           onDrop={event => { if (event.target === event.currentTarget) dropAtRoot(event, { edge: "bottom" }); }}>{renderEntries()}{rootDropZone()}</div>
         {selectedLayers.length > 0 && <div className="layers-adjustments">
           <div id={propertiesId} className={`layers-properties-reveal ${propertiesOpen ? "open" : ""}`} aria-hidden={!propertiesOpen} inert={!propertiesOpen}>
-            <div className="layers-properties-clip"><div className="layers-properties">
+            <div className="layers-properties-clip"><div className="layers-properties" onScroll={() => setResetMenu(null)}>
               <div className="layers-sliders">{[{ key: "opacity", label: "Opacity", min: 0, max: 1, step: .01, unit: "%", title: "Adjust the layer's transparency" }, ...rasterAdjustmentControls].map(({ key, label, min, max, step, unit, title }) => {
                 const isOpacity = key === "opacity", read = layer => isOpacity ? layer?.opacity ?? 1 : layer?.adjustments?.[key] || 0;
                 const value = read(editable.at(-1) || active), mixed = editable.some(layer => read(layer) !== value);
                 const valueText = mixed ? "Mixed" : `${isOpacity ? Math.round(value * 100) : value}${unit ? ` ${unit}` : ""}`;
                 const change = value => isOpacity ? patchSelection({ opacity: value }) : patchAdjustment(key, value);
                 const disabled = !propertiesOpen || blocked || !editable.length;
+                const neutral = isOpacity ? 1 : 0;
+                const canReset = !disabled && !transforming && (mixed || value !== neutral);
+                const reset = () => change(neutral);
                 const displayValue = isOpacity ? Math.round(value * 100) : value;
-                return <div className="layers-slider-row" key={key} title={title}>
+                return <div className="layers-slider-row" key={key} title={title} onContextMenu={event => {
+                  event.stopPropagation();
+                  if (event.defaultPrevented || !canReset) return;
+                  event.preventDefault();
+                  const row = event.currentTarget;
+                  setResetMenu({ key, x: event.clientX, y: event.clientY, dialog: row.closest("dialog[open]"), slider: row.querySelector('input[type="range"]') });
+                }}>
                   <span>{label}</span>
-                  <input type="range" aria-label={`Layer ${label.toLowerCase()}`} aria-valuetext={valueText} value={value} min={min} max={max} step={step} disabled={disabled} {...sliderEvents} onDoubleClick={() => change(isOpacity ? 1 : 0)} onChange={event => change(Number(event.target.value))} />
+                  <input type="range" aria-label={`Layer ${label.toLowerCase()}`} aria-valuetext={valueText} value={value} min={min} max={max} step={step} disabled={disabled} {...sliderEvents} onDoubleClick={reset} onChange={event => change(Number(event.target.value))} />
                   <AdjustmentValueField key={JSON.stringify([source.id, editable.map(layer => layer.id)])}
                     label={label} value={displayValue} mixed={mixed} unit={unit} min={isOpacity ? 0 : min}
                     max={isOpacity ? 100 : max} step={isOpacity ? 1 : step} disabled={disabled || transforming}
                     onCommit={next => change(isOpacity ? next / 100 : next)} />
+                  {canReset && resetMenu?.key === key && <ContextActions label="Adjustment actions" menu={resetMenu} close={() => setResetMenu(null)}>
+                    <button type="button" onKeyDown={event => event.stopPropagation()} onClick={() => {
+                      reset(); setResetMenu(null); resetMenu.slider.focus({ preventScroll: true });
+                    }}><RotateCcw size={15} />Reset {label}</button>
+                  </ContextActions>}
                 </div>;
               })}</div>
             </div></div>

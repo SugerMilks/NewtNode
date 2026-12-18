@@ -9,7 +9,9 @@ import { stampWorldToPixel } from "../rasterCloneStamp.js";
 import { appendWorkflowContextFormFields } from "../workflowContext.js";
 import { nodeApi } from "../api/newtApi.js";
 import { useEditorToolHistory } from "./useEditorUndo.js";
+import { editorPointerSamples, useEditorPointer } from "./useEditorPointer.js";
 import useObjectSelection from "./useObjectSelection.js";
+import { useEditorGeneration } from "./useEditorGeneration.js";
 import { objectAt, selectObject, objectSelectionMask } from "../rasterObjectSelection.js";
 import { RasterMaskPen, maskPenPointLimit, traceMaskPen } from "../rasterMaskPen.js";
 
@@ -27,6 +29,7 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
   const state = engine.current?.state;
   const [ask, confirmation] = useConfirmation(layer.id);
   const objects = useObjectSelection({ ask, layer, nodeId, workflowContext, enabled: tool === "object" });
+  useEditorGeneration(objects.busy, objects.busy ? objects.progress : objects.map && !objects.error ? "Objects ready" : "Check object analysis");
   const [hovered, setHovered] = React.useState(0);
   const selected = objects.map && state?.objectMapUrl === objects.map.url ? state.objectIds || [] : [];
   function render() {
@@ -110,18 +113,17 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
   }, []);
   React.useEffect(schedule, [maskView, overlay, ready]);
   React.useEffect(() => { schedule(false); }, [tool, objects.map, hovered, handActive, scale]);
-  function point(event) {
-    const rect = artboardRef.current.getBoundingClientRect();
+  function point(event, rect = artboardRef.current.getBoundingClientRect()) {
     return stampWorldToPixel({ x: (event.clientX - rect.left) / scale, y: (event.clientY - rect.top) / scale }, layer, engine.current);
   }
   function finish(cancel = false) {
     if (cancel && pen.current.active) {
       const g = drag.current; drag.current = null; pen.current.cancel(); penHover.current = null;
-      if (g?.element.hasPointerCapture(g.id)) g.element.releasePointerCapture(g.id);
+      if (g?.element.hasPointerCapture(g.pointerId)) g.element.releasePointerCapture(g.pointerId);
       setPainting(false); onPainting(false); refresh(); schedule(false); return;
     }
     const g = drag.current; if (!g) return; drag.current = null;
-    if (g.element.hasPointerCapture(g.id)) g.element.releasePointerCapture(g.id);
+    if (g.element.hasPointerCapture(g.pointerId)) g.element.releasePointerCapture(g.pointerId);
     try {
       if (g.tool === "pen") pen.current.finish();
       else if (g.tool === "brush") cancel ? engine.current.cancel() : engine.current.finish();
@@ -150,7 +152,7 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
       if (first && pen.current.points.length >= 3 && Math.hypot(first.x - p.x, first.y - p.y) <= distance) { closePen(); return; }
       try {
         if (!pen.current.begin(p)) return;
-        drag.current = { id: event.pointerId, element: event.currentTarget, tool, startX: event.clientX, startY: event.clientY };
+        drag.current = { pointerId: event.pointerId, element: event.currentTarget, tool, startX: event.clientX, startY: event.clientY };
         event.currentTarget.setPointerCapture(event.pointerId); setPainting(true); onPainting(true); setError(""); penHover.current = null; refresh(); schedule(false);
       } catch (failure) { setError(failure.message); }
       return;
@@ -164,18 +166,19 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
       if (JSON.stringify(ids) !== JSON.stringify(selected)) change(() => engine.current.commit({ ...state, objectIds: ids, objectMapUrl: objects.map.url }));
       return;
     }
-    drag.current = { id: event.pointerId, element: event.currentTarget, tool, points: [p], constrain: event.shiftKey, opacity: opacity / 100, reveal };
+    drag.current = { pointerId: event.pointerId, element: event.currentTarget, tool, points: [p], constrain: event.shiftKey, opacity: opacity / 100, reveal };
     event.currentTarget.setPointerCapture(event.pointerId); setPainting(true); onPainting(true); setError("");
     if (tool === "brush") { engine.current.begin({ size, hardness: hardness / 100, opacity: opacity / 100, reveal }); engine.current.paint(p); }
     schedule(tool === "brush");
   }
   function move(event) {
     if (!ready || handActive) return;
-    const p = point(event), cursor = brushCursor.current;
+    const rect = artboardRef.current.getBoundingClientRect();
+    const p = point(event, rect), cursor = brushCursor.current;
     if (tool === "pen") {
       const g = drag.current;
-      if (g?.id === event.pointerId) {
-        event.preventDefault(); event.stopPropagation();
+      if (g?.pointerId === event.pointerId) {
+        if (event.type === "pointermove") { event.preventDefault(); event.stopPropagation(); }
         if (Math.hypot(event.clientX - g.startX, event.clientY - g.startY) >= 3) {
           try { pen.current.curve(p); } catch (failure) { finish(true); setError(failure.message); }
         }
@@ -184,19 +187,22 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
     }
     if (tool === "object") { setHovered(objectAt(objects.map, p, engine.current.width, engine.current.height)); return; }
     if (cursor) { cursor.style.left = `${p.x / engine.current.width * 100}%`; cursor.style.top = `${p.y / engine.current.height * 100}%`; }
-    const g = drag.current; if (g?.id !== event.pointerId) return;
-    event.preventDefault(); event.stopPropagation();
-    if (g.tool === "brush") engine.current.paint(p);
-    else if (g.tool === "lasso") {
-      const last = g.points.at(-1);
-      if (Math.hypot(p.x - last.x, p.y - last.y) >= 1) {
+    const g = drag.current; if (g?.pointerId !== event.pointerId) return;
+    if (event.type === "pointermove") { event.preventDefault(); event.stopPropagation(); }
+    if (g.tool === "brush" || g.tool === "lasso") {
+      for (const sample of editorPointerSamples(event)) {
+        const at = point(sample, rect);
+        if (g.tool === "brush") { engine.current.paint(at); continue; }
+        const last = g.points.at(-1);
+        if (Math.hypot(at.x - last.x, at.y - last.y) < 1) continue;
         if (g.points.length >= maskShapePointLimit) { finish(true); setError("This lasso is too long. Draw a smaller area or use several shapes."); return; }
-        g.points.push(p);
+        g.points.push(at);
       }
     } else g.points = [g.points[0], p];
     g.constrain = event.shiftKey;
     schedule(g.tool === "brush");
   }
+  useEditorPointer(drag, move, finish);
   function change(run) { if (!ready || submitting.current || drag.current || pen.current.active) return; run(); setError(""); refresh(); schedule(); }
   function undo(redo = false) {
     if (!ready || submitting.current) return;
@@ -229,9 +235,7 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
       setTool("brush"); setHovered(0); setMaskView(false);
     } catch (failure) { setError(failure.message); }
   }
-  async function findObjects() {
-    if (await objects.start() && live.current && engine.current?.state.objectIds?.length) change(() => engine.current.commit({ ...engine.current.state, objectIds: [] }));
-  }
+  React.useEffect(() => { setHovered(0); }, [objects.map]);
   async function accept(extract = false) {
     if (submitting.current || !ready || drag.current || pen.current.active || (extract ? !selected.length || !objects.map : !state.changed)) return;
     submitting.current = true; setBusy(true); setError("");
@@ -266,10 +270,10 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
         {tool !== "object" && <div className="raster-mask-segment raster-mask-behavior" role="group" aria-label="Mask behavior"><Icon label="Hide" disabled={pen.current.active} aria-pressed={!reveal} onClick={() => setReveal(false)}><EyeOff size={17} /></Icon><Icon label="Reveal" disabled={pen.current.active} aria-pressed={reveal} onClick={() => setReveal(true)}><Eye size={17} /></Icon></div>}
       </div>
       {tool === "object" && <div className="raster-object-controls">
-        <div className="raster-object-status"><span>{objects.map ? `${objects.map.objects.length} objects / ${selected.length} selected` : "Nano Banana 3 / Fal"}</span>{objects.map ? <Icon label="Find Objects Again" title="Find objects again (new paid analysis)" disabled={objects.busy} onClick={findObjects}><RefreshCw size={17} /></Icon> : <small>Variable cost</small>}</div>
-        {objects.busy ? <span role="status"><LoaderCircle className="layers-export-spinner" size={17} />Finding objects...</span>
-          : objects.map ? null : objects.canStart ? <button type="button" title="Analyze this layer once; variable Fal usage charge" onClick={findObjects}><ScanSearch size={17} />Find Objects</button>
-          : <button type="button" onClick={objects.check}><RefreshCw size={17} />Check Request</button>}
+        <div className="raster-object-status"><span>{objects.map ? `${objects.map.objects.length} objects / ${selected.length} selected` : "Nano Banana 3 / Fal"}</span>{objects.map ? <Icon label="Find Objects Again" title="Find objects again (new paid analysis)" disabled={objects.busy || !objects.canStart} onClick={objects.start}><RefreshCw size={17} /></Icon> : <small>Variable cost</small>}</div>
+        {objects.busy ? <span role="status"><LoaderCircle className="layers-export-spinner" size={17} />{objects.progress}</span>
+          : !objects.canStart ? <button type="button" onClick={objects.check}><RefreshCw size={17} />Check Request</button>
+          : !objects.map && <button type="button" title="Analyze this layer once; variable Fal usage charge" onClick={objects.start}><ScanSearch size={17} />Find Objects</button>}
         {objects.map && <div className="raster-object-actions"><button type="button" disabled={!selected.length || objects.busy} onClick={makeObjectMask}><Scan size={17} />Make Mask</button><button type="button" disabled={!selected.length || objects.busy || !onExtract} title="Copy the selected pixels into a new masked layer; keep the original unchanged" onClick={() => accept(true)}><Layers2 size={17} />Extract to Layer</button></div>}
         {objects.error && <p className="layers-error" role="alert">{objects.error}</p>}
       </div>}
@@ -285,7 +289,7 @@ export default function RasterMaskPanel({ layer, previewRef, overlayRef, artboar
     {!ready && !error && <span role="status"><LoaderCircle className="layers-export-spinner" size={17} />Loading layer...</span>}
     {error && <p className="layers-error" role="alert">{error}</p>}
     {(tool !== "object" || state?.changed) && <button type="button" className="layers-save" disabled={disabled || pen.current.active || !state?.changed} onClick={() => accept()}>{busy ? <LoaderCircle className="layers-export-spinner" size={17} /> : <Check size={17} />}Apply Mask</button>}
-    {overlay && createPortal(<div className="raster-mask-surface" role="img" aria-label="Layer mask painting area" tabIndex={0} style={{ pointerEvents: handActive || busy || !ready ? "none" : "auto", cursor: tool === "object" ? "crosshair" : undefined }} onPointerDown={begin} onPointerMove={move} onPointerLeave={() => { setHovered(0); penHover.current = null; schedule(false); }} onPointerUp={event => { if (drag.current?.id === event.pointerId) { move(event); finish(); } }} onPointerCancel={() => finish(true)} onLostPointerCapture={() => { if (drag.current) finish(true); }}>
+    {overlay && createPortal(<div className="raster-mask-surface" role="img" aria-label="Layer mask painting area" tabIndex={0} style={{ pointerEvents: handActive || busy || !ready ? "none" : "auto", cursor: tool === "object" ? "crosshair" : undefined }} onPointerDown={begin} onPointerMove={move} onPointerLeave={() => { setHovered(0); penHover.current = null; schedule(false); }}>
       {ready && <canvas ref={shapePreview} className="raster-mask-shape-preview" aria-hidden="true" width={preview.current.width} height={preview.current.height} />}
       {tool === "brush" && !handActive && ready && <span ref={brushCursor} className="raster-mask-cursor" style={{ width: `${size / engine.current.width * 100}%`, height: `${size / engine.current.height * 100}%` }} />}
     </div>, overlay)}

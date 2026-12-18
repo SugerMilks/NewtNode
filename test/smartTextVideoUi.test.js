@@ -11,12 +11,16 @@ import { resetCopiedNodeRuntime, remapImportedGraph } from "../src/workflowState
 import { copyCanvasGraph } from "../src/projectCanvases.js";
 import { nodeApi } from "../src/api/newtApi.js";
 import { runImageModelGeneration } from "../src/nodeRunners/mediaModels.js";
+import { runAssistantConversation } from "../src/nodeRunners/assistant.js";
 import { hasBatchInputs } from "../src/batchNode.js";
 
 const source = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
 const helpers = ["assistantWorkspace", "assistantRevisionSource", "normalizeEditorGraph", "buildIncomingByNode", "connectedAssetItems", "outputPortIdsForNode", "inputPortIdsForNode", "isVideoModelUnsupportedInput", "getPortCompatibilityError", "isReframeNode", "isCoverageNode", "isModel3DNode", "utilityOutputType", "connectedOutputItem",
   "getNodeConfig", "createDefaultNodeData", "nodeTypeLabel", "connectedText", "AssistantNodeBody", "assistantCompletionPatch", "isAssistantQuickAction", "prepareAssistantQuickAction", "assistantQuickActionCompletionPatch", "smartTextGenerationContext", "assistantImageTargets", "assistantTarget", "assistantSelectedImage", "assistantImageCompletionPatch", "assistantCanAutoRevise", "assistantEditedImagePatch", "syncConnectedPreviewNodes",
   "assistantLookContext", "assistantModelContext", "assistantRevisionPrompt", "assistantLinkedImages", "assistantLinkedImagePatch", "assistantCanGenerate", "assistantCanCreateSet", "assistantGenerationSignature", "runAssistantImageSet", "isSam3ImageModel", "imageModelRunIssue", "imageReferenceConnectionsForModel", "assertCharacterOutputReferences", "connectedOutputUrl", "uniqueAssetItems", "connectedImagePromptItems", "buildEffectiveImagePrompt", "imageInstructionSourcesForModel", "nodeBatchCount", "settleSequential", "nodeRunIndexes", "fulfilledRunValues", "rejectedRunResults", "ensureRunSuccesses", "batchRunError", "appendedNodeResultState", "existingResultItemsForNode", "resultTextFromItems"];
+helpers.push("assistantModelCommand", "assistantRenderInputs", "imageModelSelectionPatch", "isAutoImageAspectRatio", "imageModelAutoAspectInputUrls");
+helpers.push("assistantControlScope", "validatedSettingChanges", "planAssistantSettings", "syncDirectorWardrobes", "hasCameraPreset", "styleOutputEnabled");
+helpers.push("assistantControlAdditions", "estimatedNodeRect", "isPaletteGrade", "normalizeStyleGradePresetName", "gradePromptPiece", "libraryLookPrompt");
 const previewSyncSource = source.slice(source.indexOf("  function syncConnectedPreviewNodes("), source.indexOf("  function captureEditorStill("));
 const compiled = buildSync({ stdin: { contents: `${source}\n${previewSyncSource}\nexport { ${helpers.join(", ")} };`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "jsx" },
   bundle: true, write: false, platform: "node", format: "cjs", packages: "external", jsx: "automatic", define: { "import.meta.env": "{}" }, external: ["/newt-mark.png"], loader: { ".css": "empty" } });
@@ -230,13 +234,14 @@ function coordinator(nodes, edges = [], overrides = {}) {
   const pendingUpdates = [];
   const flushUpdates = () => { for (const apply of pendingUpdates.splice(0)) apply(); };
   let historyLoads = 0;
-  const deps = { ...editor, hasBatchInputs, nodesRef, edgesRef, assistantScopeRef: scope, assistantRunsRef: runs,
+  const deps = { ...editor, hasBatchInputs, nodesRef, edgesRef, assistantScopeRef: scope, assistantRunsRef: runs, groupView: { lockedIds: new Set() },
     crypto: { randomUUID: () => "request-1" }, workflowRequestContext: () => context,
     updateNode(id, patch) {
       patches.push({ id, patch });
       const apply = () => { nodesRef.current = nodesRef.current.map(node => node.id === id ? { ...node, data: { ...node.data, ...patch } } : node); };
       if (overrides.deferUpdates) pendingUpdates.push(apply); else apply();
     },
+    setEdges(next) { edgesRef.current = next; },
     setNodes(next) {
       const apply = () => { nodesRef.current = next; };
       if (overrides.deferUpdates) pendingUpdates.push(apply); else apply();
@@ -245,6 +250,10 @@ function coordinator(nodes, edges = [], overrides = {}) {
     resolveImageModelAspectRatio: async () => "1:1", runAssistantConversation: async () => assert.fail("Unexpected chat request"),
     runImageModelGeneration: async () => assert.fail("Unexpected image request"), ...overrides
   };
+  deps.assistantSettingsRef = { current: { lockedIds: deps.groupView.lockedIds, models: deps.enabledImageModels, provider: deps.generationProvider,
+    placementRect: editor.estimatedNodeRect, occupiedPlacementRects: () => nodesRef.current.map(n => editor.estimatedNodeRect(n)),
+    settleNewNodePlacement: async () => {}, getConnectionError: validate,
+    pushUndoSnapshot: overrides.pushUndoSnapshot || (() => {}) } };
   return { run: new Function(...Object.keys(deps), `${updateAssistantSource}\n${runSource};return runAssistantNode;`)(...Object.values(deps)), nodesRef, edgesRef, scope, runs, patches, flushUpdates,
     get: id => nodesRef.current.find(node => node.id === id), historyLoads: () => historyLoads };
 }
@@ -906,6 +915,249 @@ test("automatic revision failure keeps the reply and prior image without retryin
 
 const generateReply = { reply: "I will create a new image.", prompt: "A futuristic glass pavilion at sunrise.", brief: "", imageAction: "generate", imageJobs: [] };
 
+const addedControls = [
+  { target: "camera1", field: "typePreset", value: "Low Angle", quote: "low angle" },
+  { target: "camera1", field: "lensPreset", value: "35mm", quote: "35mm" },
+  { target: "style1", field: "stylePreset", value: "Anime", quote: "Anime" },
+  { target: "style1", field: "gradePreset", value: "Warm Grade", quote: "warm grade" }
+];
+const newControlsMessage = "Change the camera to low angle and 35mm, set the style to Anime with a warm grade.";
+
+for (const render of [false, true]) test("Chat creates one Camera and Style on the selected model, persists, then reuses them" + (render ? " with an immediate render" : ""), async t => {
+  const target = { ...revisionTarget, canvasId: "canvas", x: 1250, y: 20 };
+  const other = { ...target, id: "other", x: 1900 };
+  const original = assistantNode({ assistantTargetId: "model", assistantMessage: newControlsMessage + (render ? " Regenerate." : ""), assistantProposal: "" });
+  const wires = [controlWires[0], wire("smart", "other", "promptIn")];
+  const snapshots = [], renders = [];
+  t.mock.method(nodeApi, "assistantChat", async request => {
+    const { targets } = request.generationContext.settings;
+    assert.equal(targets.camera1.create, snapshots.length ? undefined : true);
+    assert.equal(targets.style1.create, snapshots.length ? undefined : true);
+    assert.equal(targets.character1, undefined);
+    if (!snapshots.length) {
+      assert.ok(!targets.style1.options.gradePreset.includes("Custom"));
+      assert.ok(!targets.camera1.options.shotPreset.includes("None"));
+    }
+    const settingChanges = snapshots.length ? [{ target: "camera1", field: "typePreset", value: "High Angle", quote: "high angle" }] : addedControls;
+    return { response: { ok: true }, data: { ...(render && !snapshots.length ? revisionReply : { reply: "OK", prompt: "", brief: "", imageAction: "none" }), settingChanges } };
+  });
+  const h = coordinator([original, target, other], wires, {
+    runAssistantConversation,
+    pushUndoSnapshot: (owner, nodes) => snapshots.push({ nodes, edges: h.edgesRef.current }),
+    runImageModelGeneration: async request => { renders.push(request); return [{ url: "/outputs/mocked.png", type: "image" }]; }
+  });
+  const run = () => h.run(h.get("smart"), "assistant-chat");
+  const result = await run();
+  assert.equal(result.status, "complete", result.error?.stack);
+  assert.deepEqual(snapshots, [{ nodes: [original, target, other], edges: wires }]);
+  assert.equal(h.nodesRef.current.length, 5);
+  assert.equal(h.edgesRef.current.length, 4);
+  const [camera, style] = h.nodesRef.current.slice(3);
+  assert.equal(camera.data.title, "Camera");
+  assert.equal(camera.data.lensPreset, "35mm");
+  assert.equal(camera.data.typePreset, "Low Angle");
+  assert.equal(style.data.title, "Style");
+  assert.equal(style.data.stylePreset, "Anime");
+  assert.equal(style.data.gradePreset, "Warm Grade");
+  assert.equal(style.data.styleGradeVersion, 1);
+  assert.ok(camera.x < target.x && style.x < target.x);
+  assert.ok(editor.estimatedNodeRect(camera).bottom <= style.y);
+  for (const node of [camera, style]) {
+    assert.equal(node.canvasId, "canvas");
+    const edge = h.edgesRef.current.find(e => e.from.nodeId === node.id);
+    assert.deepEqual(edge.to, { nodeId: target.id, port: node.type + "In" });
+    assert.equal(edge.from.port, node.type + "Out");
+    assert.equal(edge.color, editor.getNodeConfig(node.type).output[0].color);
+    assert.equal(validate(edge.from, edge.to, h.nodesRef.current), "");
+  }
+  const restored = editor.normalizeEditorGraph(...roundtrip([h.nodesRef.current, h.edgesRef.current, []]));
+  const inputs = editor.buildIncomingByNode(restored.nodes, restored.edges);
+  assert.equal(inputs.model.cameraIn[0].source.id, camera.id);
+  assert.equal(inputs.model.styleIn[0].source.id, style.id);
+  assert.equal(inputs.other.cameraIn, undefined);
+  assert.equal(renders.length, render ? 1 : 0);
+  if (render) {
+    assert.match(renders[0].prompt, /35mm.*low angle/is);
+    assert.match(renders[0].prompt, /Stylized anime illustration/i);
+  } else {
+    assert.match(h.get("smart").data.assistantConversation.at(-1).content, /Created and connected Camera and Style/);
+    assert.equal(h.get("smart").data.resultText, original.data.resultText);
+  }
+  h.get("smart").data.assistantMessage = "Change to a high angle";
+  assert.equal((await run()).status, "complete");
+  assert.equal(h.nodesRef.current.length, 5);
+  assert.equal(h.edgesRef.current.length, 4);
+  assert.equal(h.get(camera.id).data.typePreset, "High Angle");
+  assert.equal(h.get(camera.id).data.lensPreset, "35mm");
+});
+
+for (const state of ["locked", "disabled", "attached during chat", "invalid preset", "description"]) test("Chat won't create duplicate or unauthorized controls: " + state, async () => {
+  const camera = cameraNode();
+  if (state === "disabled") camera.data.nodeDisabled = true;
+  const wired = ["locked", "disabled"].includes(state);
+  const message = state === "description" ? "A low angle 35mm portrait, Anime with a warm grade" : newControlsMessage;
+  const h = coordinator([assistantNode({ assistantMessage: message }), revisionTarget, camera], controlWires.slice(0, wired ? 2 : 1), {
+    groupView: { lockedIds: new Set(state === "locked" ? ["camera"] : []) },
+    runAssistantConversation: async request => {
+      assert.equal(request.generationContext.settings.targets.camera1?.create, wired ? undefined : true);
+      if (state === "attached during chat") h.edgesRef.current = controlWires.slice(0, 2);
+      const changes = roundtrip(addedControls);
+      if (state === "invalid preset") changes[3].value = "Custom";
+      return { reply: "OK", prompt: "", brief: "", imageAction: "none", settingChanges: changes };
+    }
+  });
+  const result = await h.run(h.get("smart"), "assistant-chat");
+  assert.equal(result.status, "error");
+  assert.equal(h.nodesRef.current.length, 3);
+  assert.deepEqual(h.get("camera"), camera);
+  assert.deepEqual(h.edgesRef.current, controlWires.slice(0, wired || state === "attached during chat" ? 2 : 1));
+});
+
+for (const provider of ["fal", "krea", "atlas"]) test("Chat switches model and validates destination options on " + provider, async t => {
+  const sunburst = "OpenAI Image 2.6 Sunburst";
+  const message = "Use Sunburst with max quality and 4K" + (provider === "krea" ? "" : ", low planning and a transparent background");
+  const node = assistantNode({ assistantMessage: message });
+  const changes = [
+    { target: "image", field: "quality", value: "max", quote: "max quality" },
+    { target: "image", field: "resolution", value: "4K", quote: "4K" },
+    { target: "image", field: "model", value: sunburst, quote: "Sunburst" }
+  ];
+  if (provider !== "krea") changes.push({ target: "image", field: "planningEffort", value: "low", quote: "low planning" },
+    { target: "image", field: "background", value: "transparent", quote: "transparent background" });
+  t.mock.method(nodeApi, "assistantChat", async request => {
+    const { models } = request.generationContext.settings;
+    assert.ok(models[sunburst].quality.includes("max"));
+    assert.equal(!!models[sunburst].planningEffort, provider !== "krea");
+    assert.equal(!!models[sunburst].background, provider !== "krea");
+    assert.equal(!!models["Nano Banana 3"]?.thinkingLevel, provider !== "atlas");
+    assert.equal(!!models["Seedream 5.5"], provider !== "krea");
+    assert.equal(request.abilities.generate, false);
+    return { response: { ok: true }, data: { ...generateReply, settingChanges: changes } };
+  });
+  const h = coordinator([node, revisionTarget], [controlWires[0]], {
+    enabledImageModels: ["Nano Banana Pro", "Nano Banana 3", sunburst, "Seedream 5.5"],
+    generationProvider: provider, runAssistantConversation
+  });
+  const result = await h.run(h.get("smart"), "assistant-chat");
+  assert.equal(result.status, "complete", result.error?.stack);
+  for (const { field, value } of changes) assert.equal(h.get("model").data[field], value);
+  assert.equal(h.get("smart").data.resultText, node.data.resultText);
+});
+
+const settingsMessage = "Set 4K, 9:16 and 3 generations. Use a wide shot, 35mm low angle, Anime style, warm grade and put @Alex in sheet 2.";
+const settingsReply = { reply: "Settings", imageAction: "none", prompt: "", brief: "", imageJobs: [], settingChanges: [
+  ["image", "resolution", "4K"], ["image", "aspectRatio", "9:16"], ["image", "batchCount", "3"],
+  ["camera1", "shotPreset", "WS"], ["camera1", "lensPreset", "35mm"], ["camera1", "typePreset", "Low Angle"],
+  ["style1", "stylePreset", "Anime"], ["style1", "gradePreset", "Warm Grade"], ["character1", "sheet", "Sheet 2: Custom character sheet"]
+].map(([target, field, value]) => ({ target, field, value, quote: settingsMessage })) };
+
+for (const render of [false, true]) test("Chat updates the actual connected nodes together " + (render ? "before one revision" : "without publishing or rendering"), async () => {
+  const message = settingsMessage + (render ? " Regenerate." : "");
+  const original = assistantNode({ assistantMessage: message, assistantProposal: "" });
+  const snapshots = [], renders = [];
+  const other = { ...revisionTarget, id: "other" };
+  original.data.assistantTargetId = "model";
+  const h = coordinator([original, revisionTarget, cameraNode(), lookNode({ stylePreset: "Photography Film" }), characterNode(),
+    characterNode("jo", "Jo"), other], [...controlWires.filter(edge => edge.from.nodeId !== "board"), lookWires[1],
+    wire("jo", "model", "characterIn", "characterOut"), wire("smart", "other", "promptIn")], {
+    pushUndoSnapshot: (owner, nodes) => snapshots.push(nodes),
+    resolveImageModelAspectRatio: async node => node.data.aspectRatio,
+    runAssistantConversation: async ({ generationContext }) => {
+      const { settings } = generationContext;
+      assert.equal(settings.targets.character1.tag, "@Alex");
+      assert.ok(settings.targets.character1.options.sheet.includes(settingsReply.settingChanges.at(-1).value));
+      assert.doesNotMatch(JSON.stringify(settings), /uploads|outputs|custom:first/);
+      return render ? { ...revisionReply, settingChanges: settingsReply.settingChanges } : settingsReply;
+    },
+    runImageModelGeneration: async input => { renders.push(input); return [{ url: "/outputs/new.png", type: "image" }]; }
+  });
+  const result = await h.run(h.get("smart"), "assistant-chat");
+  assert.equal(result.status, "complete", result.error?.stack);
+  assert.equal(snapshots.length, 1);
+  assert.deepEqual(snapshots[0][0].data, original.data);
+  assert.equal(snapshots[0][1].data.batchCount, 6);
+  assert.equal(h.get("model").data.batchCount, "3");
+  assert.equal(h.get("model").data.resolution, "4K");
+  assert.equal(h.get("model").data.aspectRatio, "9:16");
+  assert.deepEqual(h.get("other").data, other.data);
+  assert.deepEqual(h.get("camera").data, { shotPreset: "WS", lensPreset: "35mm", typePreset: "Low Angle" });
+  assert.equal(h.get("look").data.stylePreset, "Anime");
+  assert.equal(h.get("look").data.gradePreset, "Warm Grade");
+  assert.equal(h.get("alex").data.activeCharacterSheetId, "custom:second");
+  assert.equal(h.get("alex").data.resultUrl, "/uploads/alex-second.png");
+  assert.equal(h.get("jo").data.activeCharacterSheetId, "custom:first");
+  assert.equal(renders.length, render ? 1 : 0);
+  if (render) {
+    assert.equal(renders[0].aspectRatio, "9:16");
+    assert.equal(renders[0].node.data.resolution, "4K");
+    assert.match(renders[0].prompt, /wide shot.*35mm.*low angle/is);
+    assert.ok(renders[0].imagePromptItems.some(item => item.url === "/uploads/alex-second.png"));
+    assert.ok(!renders[0].imagePromptItems.some(item => item.url === "/uploads/alex-first.png"));
+  } else {
+    const data = h.get("smart").data;
+    assert.equal(data.resultText, original.data.resultText);
+    assert.equal(data.assistantBrief, original.data.assistantBrief);
+    assert.deepEqual(data.assistantImages, original.data.assistantImages);
+    assert.match(data.assistantConversation.at(-1).content, /4K.*35mm.*@Alex Sheet 2/);
+    assert.equal(data.assistantConversation.at(-2).imageUrl, undefined);
+  }
+});
+
+for (const scenario of ["lock", "busy", "rewire", "manual", "unsupported", "disconnect", "unrelated"]) test("Chat never partially applies settings: " + scenario, async () => {
+  const groupView = { lockedIds: new Set() };
+  const node = assistantNode({ assistantMessage: "Use Seedream 5.5 and change the lens to 35mm and set 2K" });
+  const h = coordinator([node, revisionTarget, cameraNode()], controlWires.slice(0, 2), {
+    groupView, enabledImageModels: ["Nano Banana Pro", "Seedream 5.5"],
+    runAssistantConversation: async () => {
+      if (scenario === "lock") groupView.lockedIds.add("camera");
+      if (scenario === "busy") h.get("model").data.status = "running";
+      if (scenario === "rewire") h.edgesRef.current = controlWires.slice(0, 1);
+      if (scenario === "manual") h.get("model").data.resolution = "1K";
+      const changes = [{ target: "image", field: "resolution", value: scenario === "unsupported" ? "4K" : "2K", quote: "set 2K" },
+        { target: scenario === "unrelated" ? "camera2" : "camera1", field: "lensPreset", value: "35mm", quote: "lens to 35mm" }];
+      if (scenario === "disconnect") changes.splice(1, 1, ...["shotPreset", "lensPreset", "typePreset"].map(field =>
+        ({ target: "camera1", field, value: "None", quote: "lens to 35mm" })));
+      return { ...settingsReply, settingChanges: changes };
+    }
+  });
+  assert.equal((await h.run(h.get("smart"), "assistant-chat")).status, "error");
+  assert.equal(h.get("model").data.model, "Nano Banana Pro");
+  assert.equal(h.get("model").data.resolution, scenario === "manual" ? "1K" : undefined);
+  assert.deepEqual(h.get("camera").data, cameraNode().data);
+  assert.equal(h.get("smart").data.assistantMessage, node.data.assistantMessage);
+});
+
+for (const standalone of [true, false]) test("dictation switches the actual attached Image Model " + (standalone ? "without billing" : "before chat and rendering"), async () => {
+  const target = { ...revisionTarget, data: { model: "Nano Banana 3", aspectRatio: "16:9", resolution: "1K", batchCount: "1" } };
+  const node = assistantNode({ assistantMessage: "", assistantProposal: "" });
+  const request = "Create a completely new image, something totally different";
+  const voiceDraft = standalone ? "Switch to CDream 5.5." : request + ". And then let's use SeaDance 5.5 for this generation.";
+  const calls = [];
+  const h = coordinator([node, target], [wire("smart", "model", "promptIn")], {
+    enabledImageModels: ["Nano Banana 3", "Seedream 5.5"],
+    runAssistantConversation: async input => {
+      calls.push("chat");
+      assert.equal(input.node.data.assistantMessage, request);
+      assert.equal(input.workspace.destinations.find(item => item.selected).settings.model, "Seedream 5.5");
+      return { ...generateReply, freshImage: true };
+    },
+    runImageModelGeneration: async input => {
+      calls.push(input.node.data.model);
+      return [{ url: "/outputs/new.png", type: "image" }];
+    }
+  });
+  const result = await h.run(h.get("smart"), "assistant-chat", voiceDraft);
+  assert.equal(result.status, "complete", result.error?.stack);
+  assert.equal(h.get("model").data.model, "Seedream 5.5");
+  assert.deepEqual(calls, standalone ? [] : ["chat", "Seedream 5.5"]);
+  const data = h.get("smart").data;
+  assert.equal(data.assistantConversation.findLast(turn => turn.role === "user").content, voiceDraft);
+  if (standalone) {
+    assert.equal(data.resultText, node.data.resultText);
+    assert.deepEqual(data.assistantImages, node.data.assistantImages);
+  } else assert.equal(data.assistantImages.at(-1).model, "Seedream 5.5");
+});
+
 for (const hasImage of [false, true]) test(`chat generates one new image with prior result=${hasImage}, without reusing old pixels`, async () => {
   const node = assistantNode({ assistantProposal: "", assistantImages: hasImage ? assistantNode().data.assistantImages : [],
     assistantSelectedImageId: hasImage ? "version-1" : "", assistantMessage: "A futuristic glass pavilion at sunrise." });
@@ -1015,6 +1267,29 @@ for (const timing of ["chat", "aspect"]) test(`a connected model selection chang
 
 const setReply = { reply: "I will create three distinct portraits.", prompt: "", brief: "Keep identities and outfits consistent.", imageAction: "create_set",
   imageJobs: ["Alex", "Sam", "Chris"].map(name => ({ label: `${name} close-up`, prompt: `Solo close-up of @${name}, no other people, preserve wardrobe and lighting.` })) };
+
+test("Chat uses newly connected Camera and Style for every shot in the same image set", async () => {
+  const node = assistantNode({ assistantMessage: newControlsMessage + " Create three separate portraits.", assistantProposal: "" });
+  const target = { ...revisionTarget, canvasId: "canvas", x: 1250, y: 20 };
+  const prompts = [];
+  const h = coordinator([node, target], [controlWires[0]], {
+    runAssistantConversation: async () => ({ ...setReply, settingChanges: addedControls }),
+    runImageModelGeneration: async ({ prompt, index }) => {
+      prompts.push(prompt);
+      return [{ type: "image", url: `/outputs/portrait-${index}.png` }];
+    }
+  });
+  const result = await h.run(h.get("smart"), "assistant-chat");
+  assert.equal(result.status, "complete", result.error?.stack);
+  assert.equal(h.nodesRef.current.length, 4);
+  assert.equal(h.edgesRef.current.length, 3);
+  assert.equal(prompts.length, setReply.imageJobs.length);
+  for (const [index, prompt] of prompts.entries()) {
+    assert.ok(prompt.includes(setReply.imageJobs[index].prompt));
+    assert.match(prompt, /35mm.*low angle/is);
+    assert.match(prompt, /Stylized anime illustration/i);
+  }
+});
 
 for (const sourceType of ["selected", "attachment", "text-only"]) test(`distinct-image set uses independent prompts and shared ${sourceType} source, not prior set outputs`, async () => {
   const node = assistantNode({ assistantMessage: "Create three separate solo portraits", assistantAutoRevise: false,

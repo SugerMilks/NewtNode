@@ -5,7 +5,7 @@ import { applyCanvasPositions, groupCollapsePositions, groupExpansionPositions }
 import { GroupPorts, PortMatches } from "./components/NodePorts.jsx";
 import { BatchNodeBody } from "./components/BatchNodeBody.jsx";
 import { useCanvasCallbacks, useCanvasCardInputs } from "./useCanvasInteractions.js";
-import { batchDependencyEdges, batchLanes, batchPlan, createBatchInputs, hasBatchInputs, normalizeBatchSlots, runBatchRows } from "./batchNode.js";
+import { batchDependencyEdges, batchLanes, batchPlan, batchPreviewSources, batchRunSources, createBatchInputs, hasBatchInputs, normalizeBatchSlots, runBatchRows } from "./batchNode.js";
 import { inputMuted, remapDirectorInputs } from "./nodeAvailability.js";
 import { ActionMenu, AskNodeDialog, RecipeDialog } from "./components/NodeActions.jsx";
 import { alternativeGraph, connectionPath, nodeMediaResult, nodeQuestionContext, publishedSource } from "./nodeActions.js";
@@ -294,6 +294,9 @@ import {
   seedanceVideoResolutionOptions,
   shotPresetNames,
   shotPresetPrompts,
+  imageCameraInstruction,
+  transferPromptSuffix,
+  moodBoardAspectInstruction,
   stylePresetNames,
   normalizeStylePresetName,
   stylePresetPrompts,
@@ -329,6 +332,7 @@ import {
   clamp,
   clampContextMenuPosition,
   estimatedNodeHeight,
+  batchFooterHeight,
   estimatedNodeRect,
   estimatedNodeWidth,
   graphBoundsForNodes,
@@ -397,7 +401,11 @@ import {
 } from "./filmDirectorAudio.js";
 import { runTextNodeProcessing, smartTextCompletionPatch } from "./nodeRunners/textModels.js";
 import { AssistantNodeBody } from "./components/AssistantNodeBody.jsx";
-import { assistantTitle, assistantImageTargets, assistantTarget, assistantSelectedImage, assistantRevisionSource, assistantLinkedImages, assistantLinkedImagePatch, assistantImageCompletionPatch, assistantCanAutoRevise, assistantCanGenerate, assistantCanCreateSet, assistantGenerationSignature, assistantEditedImagePatch, assistantRevisionPrompt } from "./assistantGraph.js";
+import { assistantTitle, assistantImageTargets, assistantTarget, assistantSelectedImage, assistantRevisionSource,
+  assistantLinkedImages, assistantLinkedImagePatch, assistantImageCompletionPatch, assistantCanAutoRevise, assistantCanGenerate,
+  assistantCanCreateSet, assistantGenerationSignature, assistantEditedImagePatch, assistantRevisionPrompt,
+  assistantModelCommand, assistantRenderInputs } from "./assistantGraph.js";
+import { assistantSettingsScope, planAssistantSettings, validatedSettingChanges } from "./assistantSettings.js";
 import { runAssistantImageSet } from "./nodeRunners/assistantImageSet.js";
 import { runAssistantConversation } from "./nodeRunners/assistant.js";
 import { assistantWorkspace } from "./assistantWorkspace.js";
@@ -484,6 +492,8 @@ const nodeHelpContent = {
   batch: {
     title: "Batch",
     lines: ["Connect a colored output to an Image, Video or Audio Model. Run the model once for each row.",
+      "Run All runs each listed runnable node once with its own settings. It does not start models connected to Batch outputs.",
+      "Connect a media output to Preview to review all available results in row order without generating.",
       "Drag rows to pair inputs by number. A single input is reused for every row."]
   },
   imageEditor: {
@@ -895,8 +905,6 @@ ${cleanWrittenPrompt || "No additional written prompt was provided."}
 
 Generate the final image as a fully rendered interpretation of the written prompt, locked to the composition, pose, camera, framing, silhouette, scale, occlusion, and negative space of the input guide image.`;
 };
-const transferPromptSuffix =
-  "Use the connected visual style reference only for overall style, color grading, texture, contrast, and image qualities. Do not take elements, subjects, or compositional framing from that reference directly; transfer only the abstract visual style to the generation.";
 const storyboardDefaultFrameCount = 6;
 const storyboardAutoFrameCount = "Auto";
 const storyboardMaxFrameCount = 35;
@@ -1183,6 +1191,9 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     () => (modelPreferencesReady ? enabledImageModelOptions(modelPreferences) : imageModelOptions),
     [modelPreferences, modelPreferencesReady]
   );
+  const assistantSettingsRef = React.useRef(null);
+  assistantSettingsRef.current = { lockedIds: groupView.lockedIds, provider: generationProvider, models: enabledImageModels, activeCanvasId,
+    pushUndoSnapshot, placementRect, occupiedPlacementRects, settleNewNodePlacement, getConnectionError };
   const enabledCoverageModels = React.useMemo(
     () => coverageModelOptions.filter((model) => enabledImageModels.includes(model)),
     [enabledImageModels]
@@ -2223,8 +2234,9 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     if (batch.issue) return setSaveStatus(batch.issue);
     const node = { id, type: "batch", canvasId: activeCanvasId, x: 0, y: 0, data: { title: "Batch", batchSlots: batch.slots } };
     const size = estimatedNodeRect(node);
+    const rowsHeight = size.bottom - batchFooterHeight;
     const position = nearbyNodePosition({ width: size.right, height: size.bottom },
-      { x: bounds.right + 100, y: bounds.top + (bounds.height - size.bottom) / 2 }, occupiedPlacementRects());
+      { x: bounds.right + 100, y: bounds.top + (bounds.height - rowsHeight) / 2 }, occupiedPlacementRects());
     addActionGraph({ nodes: [{ ...node, ...position }], edges: batch.edges });
     focusCanvasSelection(canvasRef.current);
   }
@@ -2584,29 +2596,27 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
   }
 
   function syncConnectedPreviewNodes(nextNodes, sourceNodeId, currentEdges) {
-    const hasPreviewConnection = currentEdges.some((edge) => edge.from.nodeId === sourceNodeId && edge.to.port === "sourceIn");
+    const routes = new Set([sourceNodeId]);
+    for (const edge of currentEdges) {
+      if (edge.from.nodeId === sourceNodeId && edge.to.port.startsWith("batchIn")) routes.add(edge.to.nodeId);
+    }
+    const hasPreviewConnection = currentEdges.some((edge) => routes.has(edge.from.nodeId) && edge.to.port === "sourceIn");
     if (!hasPreviewConnection) return nextNodes;
 
     const incomingByPreview = buildIncomingByNode(nextNodes, currentEdges);
     return nextNodes.map((node) => {
       if (node.type !== "preview") return node;
       const incomingSources = incomingByPreview[node.id]?.sourceIn || [];
-      if (!incomingSources.some(({ edge }) => edge.from.nodeId === sourceNodeId)) return node;
+      if (!incomingSources.some(({ source }) => routes.has(source.id))) return node;
 
-      const previewSources = connectedPreviewSources(incomingSources);
-      const sourceGroup = previewSources.find((source) => source.sourceNodeId === sourceNodeId);
+      const previewSources = connectedPreviewSources(incomingSources, incomingByPreview);
+      const sourceGroup = previewSources.find(source => source.sourceNodeId === sourceNodeId)
+        || previewSources.find(source => source.items.some(item => item.sourceNodeId === sourceNodeId));
       if (!sourceGroup) return node;
-      const selectedItemIndex = sourceGroup.items.findIndex((item) => item.sourceSelectedResult);
-      const previewItemIndex = selectedItemIndex >= 0 ? selectedItemIndex : Math.max(0, sourceGroup.items.length - 1);
-
-      return {
-        ...node,
-        data: {
-          ...node.data,
-          previewSourceId: sourceGroup.id,
-          previewItemIndex
-        }
-      };
+      const matches = item => item.sourceNodeId === sourceNodeId;
+      const selected = sourceGroup.items.findIndex(item => matches(item) && item.sourceSelectedResult);
+      const index = selected >= 0 ? selected : Math.max(0, sourceGroup.items.findLastIndex(matches));
+      return { ...node, data: { ...node.data, ...previewSelectionPatch(sourceGroup, index) } };
     });
   }
 
@@ -6143,15 +6153,15 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     setSelectedEdgeId(snapshot.selectedEdgeId);
   }
 
-  function pushUndoSnapshot(owner = activeCanvasRef.current) {
+  function pushUndoSnapshot(owner = activeCanvasRef.current, snapshotNodes = nodesRef.current) {
     if (owner !== activeCanvasRef.current) {
       const history = canvasHistoryRef.current.get(owner) || { undo: [], redo: [] };
-      canvasHistoryRef.current.set(owner, { undo: [...history.undo.slice(-39), cloneGraphState({ ...canvasGraph({ nodes: nodesRef.current, edges: edgesRef.current, groups }, owner), viewport: canvases.find(item => item.id === owner)?.viewport || defaultCanvasViewport, selectedNodeIds: [], selectedEdgeId: null })], redo: [] });
+      canvasHistoryRef.current.set(owner, { undo: [...history.undo.slice(-39), cloneGraphState({ ...canvasGraph({ nodes: snapshotNodes, edges: edgesRef.current, groups }, owner), viewport: canvases.find(item => item.id === owner)?.viewport || defaultCanvasViewport, selectedNodeIds: [], selectedEdgeId: null })], redo: [] });
       return;
     }
     undoStackRef.current = [
       ...undoStackRef.current.slice(-39),
-      cloneGraphState({ ...canvasGraph({ nodes: nodesRef.current, edges: edgesRef.current, groups }, activeCanvasRef.current), viewport, selectedNodeIds, selectedEdgeId })
+      cloneGraphState({ ...canvasGraph({ nodes: snapshotNodes, edges: edgesRef.current, groups }, activeCanvasRef.current), viewport, selectedNodeIds, selectedEdgeId })
     ];
     redoStackRef.current = [];
   }
@@ -6351,6 +6361,35 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       updateAssistantNode(current.id, { assistantMessage: voiceDraft });
       current = nodesRef.current.find(item => item.id === node.id);
     }
+    const beforeRequest = current;
+    const command = action === "assistant-chat" && assistantModelCommand(current.data.assistantMessage);
+    let requestedModelPatch;
+    if (command) {
+      const model = assistantTarget(current, assistantImageTargets(current.id, nodesRef.current, edgesRef.current));
+      const reject = error => {
+        updateAssistantNode(current.id, { status: "error", error });
+        return { status: "error" };
+      };
+      if (!model) return reject("Connect and select one Image Model in Chat Settings > Image Actions first.");
+      if (groupView.lockedIds.has(model.id)) return reject("Unlock the Image Model's group before switching models.");
+      if (model.data.status === "running" || model.data.outpaintBusy) return reject("Wait for the Image Model to finish before switching models.");
+      if (!enabledImageModels.includes(command.model)) return reject(`Enable ${command.model} in Settings before switching models.`);
+      const patch = imageModelSelectionPatch(model.data, command.model, generationProvider);
+      const issue = imageModelRunIssue(command.model, {}, generationProvider, patch);
+      if (issue) return reject(issue);
+      if (!command.request) {
+        if (model.data.model !== command.model) {
+          assistantSettingsRef.current.pushUndoSnapshot();
+          updateAssistantNode(model.id, patch);
+        }
+        updateAssistantNode(current.id, { status: "complete", error: "", assistantMessage: "",
+          assistantConversation: [...(current.data.assistantConversation || []),
+            { role: "user", content: current.data.assistantMessage },
+            { role: "assistant", content: `The connected Image Model is set to ${command.model}.` }] });
+        return { status: "complete" };
+      }
+      if (model.data.model !== command.model) requestedModelPatch = patch;
+    }
     if (!isAssistantQuickAction(action)) {
       const linked = assistantLinkedImagePatch(current, assistantImageTargets(current.id, nodesRef.current, edgesRef.current));
       if (Object.keys(linked).length) { updateAssistantNode(current.id, linked); current = nodesRef.current.find(item => item.id === current.id); }
@@ -6360,12 +6399,12 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     const context = workflowRequestContext();
     let byNode = buildIncomingByNode(nodesRef.current, edgesRef.current);
     const incoming = byNode[current.id] || {};
-    let target, revisionSource, autoRevision = false, autoGeneration = false, generationSignature = "", imageJobs = [], setSignature = "";
-    const currentRevisionSource = sourceNode => {
-      const targets = assistantImageTargets(sourceNode.id, nodesRef.current, edgesRef.current);
+    let target, revisionSource, autoRevision = false, autoGeneration = false, freshImage = false, generationSignature = "", imageJobs = [];
+    let selectedSheets = [];
+    const currentRevisionSource = (sourceNode, graph, targets = assistantImageTargets(sourceNode.id, nodesRef.current, edgesRef.current)) => {
       const selected = assistantLinkedImages(sourceNode, targets).selected;
       if (selected) return selected;
-      const graph = buildIncomingByNode(nodesRef.current, edgesRef.current);
+      graph ??= buildIncomingByNode(nodesRef.current, edgesRef.current);
       const model = assistantTarget(sourceNode, targets);
       return assistantRevisionSource(sourceNode, connectedAssetItems(graph[sourceNode.id]?.imageIn).filter(item => item.type === "image"),
         model ? connectedImagePromptItems(graph[model.id]?.imagePromptIn, graph) : []);
@@ -6376,59 +6415,103 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       if (action === "assistant-generate-prompt") current = { ...current, data: { ...current.data, assistantUseResult: false } };
       if (action === "assistant-chat" || isAssistantQuickAction(action)) {
         const quickAction = isAssistantQuickAction(action) ? prepareAssistantQuickAction(current, action, incoming) : null;
-        const requestIncoming = quickAction?.incoming || incoming;
-        const submittedTarget = assistantTarget(current, assistantImageTargets(current.id, nodesRef.current, edgesRef.current));
+        const submittedTargets = assistantImageTargets(current.id, nodesRef.current, edgesRef.current);
+        const submittedTarget = assistantTarget(current, submittedTargets);
+        // Stage compound commands. A later unsupported setting must not leave a model switch behind.
+        const plannedTarget = requestedModelPatch ? { ...submittedTarget, data: { ...submittedTarget.data, ...requestedModelPatch } } : submittedTarget;
+        const plannedNodes = requestedModelPatch ? nodesRef.current.map(n => n.id === submittedTarget.id ? plannedTarget : n) : nodesRef.current;
+        const controls = !quickAction && plannedTarget && assistantControlScope(plannedTarget, byNode, edgesRef.current, assistantSettingsRef.current);
+        const submittedSource = assistantSelectedImage(current.data);
+        const scoped = assistantRenderInputs(incoming, byNode[submittedTarget?.id] || {}, false, quickAction ? null : submittedSource, connectedOutputUrl);
+        const requestIncoming = quickAction?.incoming || scoped.chatInputs;
+        const requestGraph = scoped.omittedSubjectUrls && submittedTarget
+          ? { ...byNode, [current.id]: requestIncoming, [submittedTarget.id]: scoped.modelInputs } : byNode;
         const submittedModelContext = !quickAction && submittedTarget ? assistantModelContext(submittedTarget, byNode) : undefined;
+        const submittedImageModel = submittedTarget?.data.model;
         const submittedSignature = submittedTarget ? assistantGenerationSignature(current, submittedTarget, nodesRef.current, edgesRef.current) : "";
-        const modelImageConnections = !quickAction && submittedTarget ? byNode[submittedTarget.id]?.imagePromptIn || [] : [];
+        const modelImageConnections = !quickAction && submittedTarget ? scoped.modelInputs.imagePromptIn || [] : [];
         assertCharacterOutputReferences(modelImageConnections);
         if (modelImageConnections.some(connection => !connectedImagePromptItems([connection], byNode).some(item => item.url))) throw new Error("A connected Image Model reference is not ready. No Assistant request was submitted.");
-        revisionSource = quickAction ? null : currentRevisionSource(current);
-        const processed = await runAssistantConversation({ node: quickAction?.node || current, quickAction: quickAction?.action, incoming: requestIncoming,
+        revisionSource = quickAction ? null : currentRevisionSource(current, byNode, submittedTargets);
+        const chatNode = command ? { ...current, data: { ...current.data, assistantMessage: command.request } } : current;
+        let processed = await runAssistantConversation({ node: quickAction?.node || chatNode, quickAction: quickAction?.action, incoming: requestIncoming,
           imageInputs: connectedAssetItems(requestIncoming.imageIn).filter(item => item.type === "image"),
           videoInputs: connectedAssetItems(requestIncoming.videoIn).filter(item => item.type === "video"),
           modelImageInputs: connectedImagePromptItems(modelImageConnections, byNode),
-          workspace: quickAction ? undefined : assistantWorkspace(current, nodesRef.current, edgesRef.current, byNode, submittedTarget, revisionSource, enabledImageModels),
-          generationContext: { ...smartTextGenerationContext(current.id, nodesRef.current, edgesRef.current),
-            ...submittedModelContext }, workflowContext: context,
+          workspace: quickAction ? undefined : assistantWorkspace(current, plannedNodes, edgesRef.current, requestGraph, plannedTarget, revisionSource, enabledImageModels),
+          generationContext: { ...smartTextGenerationContext(current.id, plannedNodes, edgesRef.current),
+            ...(controls ? { settings: controls.catalog } : {}),
+            ...(requestGraph === byNode ? submittedModelContext : assistantModelContext(submittedTarget, requestGraph)) }, workflowContext: context,
           canRevise: !quickAction && Boolean(submittedTarget && revisionSource?.url),
           canCreateSet: !quickAction && Boolean(submittedTarget),
           canGenerate: !quickAction && Boolean(submittedTarget) });
         if (!isCurrent(current.id)) return { status: "skipped" };
         const live = nodesRef.current.find(item => item.id === current.id);
-        const liveTarget = assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current));
-        const liveSource = assistantLinkedImages(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current)).selected;
-        const submittedSource = assistantSelectedImage(current.data);
+        const liveTargets = assistantImageTargets(live.id, nodesRef.current, edgesRef.current);
+        const liveTarget = assistantTarget(live, liveTargets);
+        const liveSource = assistantLinkedImages(live, liveTargets).selected;
         if (!quickAction && ["generate", "revise", "create_set"].includes(processed.imageAction)
           && (liveSource?.id !== submittedSource?.id || liveSource?.url !== submittedSource?.url)) {
           throw new Error("The selected connected image changed while Assistant was replying. No image generation was submitted. Send your request again to use the current image.");
         }
-        if (submittedModelContext && liveTarget?.id === submittedTarget.id
-          && JSON.stringify(submittedModelContext) !== JSON.stringify(assistantModelContext(liveTarget, buildIncomingByNode(nodesRef.current, edgesRef.current)))) {
+        // Validate the reply against one live snapshot. Rendering uses a fresh one after settings are applied.
+        const sameTarget = submittedTarget && liveTarget?.id === submittedTarget.id;
+        const liveGraph = !quickAction && sameTarget ? buildIncomingByNode(nodesRef.current, edgesRef.current) : null;
+        let liveSignature;
+        const generationChanged = () => {
+          liveSignature ??= assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current);
+          return liveSignature !== submittedSignature;
+        };
+        if (submittedModelContext && sameTarget
+          && JSON.stringify(submittedModelContext) !== JSON.stringify(assistantModelContext(liveTarget, liveGraph))) {
           throw new Error("Connected Image Model inputs changed while Assistant was replying. Send your request again to use the current settings. No image revision was submitted.");
         }
-        autoRevision = !quickAction && Boolean(submittedTarget && liveTarget?.id === submittedTarget.id
-          && assistantCanAutoRevise(current, live, processed, revisionSource, currentRevisionSource(live)));
+        autoRevision = !quickAction && Boolean(sameTarget
+          && assistantCanAutoRevise(current, live, processed, revisionSource, liveSource || currentRevisionSource(live, liveGraph, liveTargets)));
+        if (autoRevision && liveTarget.data.model !== submittedImageModel) {
+          throw new Error("The Image Model changed during chat. Send the edit again to use the current model.");
+        }
         if (!quickAction && processed.imageAction === "revise" && revisionSource?.revisionReference
           && current.data.assistantAutoRevise !== false && current.data.assistantProposePrompt !== false) {
-          if (!autoRevision || submittedSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
+          if (!autoRevision || generationChanged()) {
             throw new Error("The image, connected inputs or revision settings changed. No image revision was submitted. Check Revise images under Settings > Image Actions and send your request again with one editable source.");
           }
         }
         if (!quickAction && processed.imageAction === "generate") {
-          if (!submittedTarget || liveTarget?.id !== submittedTarget.id || !assistantCanGenerate(current, live, processed)
-            || submittedSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
+          if (!sameTarget || !assistantCanGenerate(current, live, processed) || generationChanged()) {
             throw new Error("Assistant generation context changed or generation from chat is disabled. No image was submitted. Send your request again with the intended inputs.");
           }
           autoGeneration = true;
         }
         if (!quickAction && processed.imageAction === "create_set") {
-          if (!submittedTarget || liveTarget?.id !== submittedTarget.id || !assistantCanCreateSet(current, live, processed)
-            || submittedSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
+          if (!sameTarget || !assistantCanCreateSet(current, live, processed) || generationChanged()) {
             throw new Error("Assistant image-set context changed or image sets are disabled. No images were submitted. Send your request again with the intended inputs.");
           }
           imageJobs = processed.imageJobs;
-          setSignature = submittedSignature;
+        }
+        let edits;
+        if (!quickAction && (processed.settingChanges?.length || (requestedModelPatch && (autoRevision || autoGeneration || imageJobs.length)))) {
+          const env = assistantSettingsRef.current;
+          if (!controls || !sameTarget || env.provider !== generationProvider
+            || env.lockedIds.has(live.id) || live.data.nodeDisabled || generationChanged()) {
+            throw new Error("The connected workflow changed or is locked. No settings were changed or images submitted.");
+          }
+          const nextTarget = requestedModelPatch ? { ...liveTarget, data: { ...liveTarget.data, ...requestedModelPatch } } : liveTarget;
+          const available = assistantControlScope(nextTarget, liveGraph, edgesRef.current, env);
+          if (!available || JSON.stringify(controls.catalog) !== JSON.stringify(available.catalog)) {
+            throw new Error("The available settings changed. Send your request again. No changes were made.");
+          }
+          const changes = validatedSettingChanges(processed.settingChanges, { message: chatNode.data.assistantMessage, generationContext: { settings: available.catalog } });
+          if (requestedModelPatch) {
+            if (changes.some(change => change.field === "model")) throw new Error("Please request only one Image Model. No changes were made.");
+            changes.unshift({ target: "image", field: "model", value: command.model });
+            available.bindings.set("image", { node: liveTarget });
+          }
+          edits = planAssistantSettings(available, changes, { provider: env.provider, selectModel: imageModelSelectionPatch,
+            validCamera: hasCameraPreset, validStyle: styleOutputEnabled, modelIssue: imageModelRunIssue });
+          selectedSheets = edits.sheets.map(node => edits.patches.get(node.id).resultUrl);
+          processed = { ...processed, settingChanges: changes, reply: edits.summary,
+            ...(edits.sheets.length ? { freshImage: false } : {}) };
         }
         const patch = quickAction ? assistantQuickActionCompletionPatch(quickAction, live, processed) : assistantCompletionPatch(current, live, processed);
         if (autoRevision && revisionSource?.revisionReference) {
@@ -6436,12 +6519,33 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         }
         if (imageJobs.length) patch.assistantConversation.push({ role: "assistant", content: `Creating ${imageJobs.length} separate images (each billed individually):\n${imageJobs.map((job, index) => `${index + 1}. ${job.label}`).join("\n")}` });
         const rendering = autoGeneration || autoRevision || imageJobs.length > 0;
+        if (edits) {
+          let next = nodesRef.current.map(n => edits.patches.has(n.id) ? { ...n, data: { ...n.data, ...edits.patches.get(n.id) } } : n);
+          for (const previous of edits.sheets) {
+            next = syncDirectorWardrobes(next, edgesRef.current, previous);
+            next = syncConnectedPreviewNodes(next, previous.id, edgesRef.current);
+          }
+          const env = assistantSettingsRef.current;
+          const added = assistantControlAdditions(edits.additions, liveTarget, env);
+          // Snapshot before publishing either half of the graph. A same-turn render reads both refs.
+          env.pushUndoSnapshot(current.canvasId, nodesRef.current.map(n => n.id === current.id ? beforeRequest : n));
+          nodesRef.current = added.nodes.length ? next.concat(added.nodes) : next;
+          if (added.nodes.length) {
+            edgesRef.current = edgesRef.current.concat(added.edges);
+            setEdges(edgesRef.current);
+            for (const node of added.nodes) void env.settleNewNodePlacement(node.id).catch(() => {});
+          }
+        }
         updateAssistantNode(current.id, { ...patch, status: rendering ? "running" : "complete", assistantRequestId: rendering ? requestId : "", assistantBusy: rendering });
         if (!rendering) { loadOutputHistory(); return { status: "complete" }; }
         // A chat image request authorizes its own render, independent of prompt-output publishing.
+        freshImage = processed.freshImage === true && !autoRevision;
         current = { ...live, data: { ...live.data, ...patch, resultText: imageJobs.length ? live.data.resultText : processed.prompt,
-          assistantProposal: "", assistantUseResult: imageJobs.length ? Boolean(assistantSelectedImage(live.data)?.url && live.data.assistantReviewResult !== false) : autoRevision } };
-        if (autoGeneration || (autoRevision && revisionSource?.revisionReference)) generationSignature = assistantGenerationSignature(nodesRef.current.find(item => item.id === current.id), liveTarget, nodesRef.current, edgesRef.current);
+          assistantProposal: "", assistantUseResult: imageJobs.length ? Boolean(!freshImage && assistantSelectedImage(live.data)?.url && live.data.assistantReviewResult !== false) : autoRevision } };
+        if (autoGeneration || (autoRevision && revisionSource?.revisionReference) || imageJobs.length || edits) {
+          const renderTarget = nodesRef.current.find(item => item.id === liveTarget.id);
+          generationSignature = assistantGenerationSignature(nodesRef.current.find(item => item.id === current.id), renderTarget, nodesRef.current, edgesRef.current);
+        }
         byNode = buildIncomingByNode(nodesRef.current.map(item => item.id === current.id ? current : item), edgesRef.current);
       }
 
@@ -6451,23 +6555,26 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       if (!target) throw new Error("Connect Assistant to an Image Model and choose it in Image controls.");
       if (target.data.status === "running" || target.data.outpaintBusy) throw new Error("The selected Image Model is already running.");
       if (!enabledImageModels.includes(target.data.model) || isSam3ImageModel(target.data.model)) throw new Error("Choose an enabled image generation model on the connected node.");
-      const targetIncoming = byNode[target.id] || {};
-      if (hasBatchInputs(targetIncoming)) throw new Error("Run the Batch from the connected Image Model, or disconnect Batch to generate in Chat.");
+      if (hasBatchInputs(byNode[target.id] || {})) throw new Error("Run the Batch from the connected Image Model, or disconnect Batch to generate in Chat.");
+      const selected = autoRevision ? revisionSource : assistantSelectedImage(current.data);
+      const { chatInputs, modelInputs: targetIncoming, omittedSubjectUrls } = assistantRenderInputs(
+        incoming, byNode[target.id] || {}, freshImage, action === "assistant-chat" ? selected : null, connectedOutputUrl, selectedSheets);
       if (action === "assistant-generate-prompt") {
-        generationSignature = assistantGenerationSignature(nodesRef.current.find(item => item.id === current.id), target, nodesRef.current, edgesRef.current);
         const live = nodesRef.current.find(item => item.id === current.id);
+        generationSignature = assistantGenerationSignature(live, target, nodesRef.current, edgesRef.current);
         updateAssistantNode(current.id, { assistantConversation: [...(live.data.assistantConversation || []),
           { role: "user", content: "Generate from Prompt output.", prompt: current.data.resultText }] });
       }
-      const modelContext = assistantModelContext(target, byNode);
+      const renderModel = target.data.model;
+      const fullModelContext = assistantModelContext(target, byNode);
+      const modelContext = omittedSubjectUrls ? assistantModelContext(target, { ...byNode, [target.id]: targetIncoming }) : fullModelContext;
       const issue = imageModelRunIssue(target.data.model, targetIncoming, generationProvider, target.data);
       if (issue) throw new Error(issue);
       const referenceConnections = imageReferenceConnectionsForModel(target.data.model, targetIncoming);
       assertCharacterOutputReferences(referenceConnections);
       if (referenceConnections.some(item => !connectedImagePromptItems([item], byNode).some(reference => reference.url))) throw new Error("A connected Image Model reference is not ready.");
-      const assistantImages = current.data.assistantUseReferences === false ? [] : connectedAssetItems(incoming.imageIn);
-      if (current.data.assistantUseReferences !== false && (incoming.imageIn || []).length !== assistantImages.length) throw new Error("An Assistant image reference is not ready.");
-      const selected = autoRevision ? revisionSource : assistantSelectedImage(current.data);
+      const assistantImages = current.data.assistantUseReferences === false ? [] : connectedAssetItems(chatInputs.imageIn);
+      if (current.data.assistantUseReferences !== false && (chatInputs.imageIn || []).length !== assistantImages.length) throw new Error("An Assistant image reference is not ready.");
       if (current.data.assistantUseResult && !selected?.url) throw new Error("Select a generated image before using it as the revision source.");
       const base = connectedText(targetIncoming.promptIn);
       const extraReferences = [
@@ -6485,7 +6592,8 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         ...(targetIncoming.imagePromptIn || [])
       ] } : targetIncoming;
       updateAssistantNode(target.id, { status: "running", error: "", assistantRequestId: requestId });
-      const aspectRatio = await resolveImageModelAspectRatio(target, ratioIncoming);
+      const aspectRatio = freshImage && isAutoImageAspectRatio(target.data.aspectRatio) && !imageModelAutoAspectInputUrls(ratioIncoming).length
+        ? "16:9" : await resolveImageModelAspectRatio(target, ratioIncoming);
       const instructions = imageInstructionSourcesForModel(target.data.model, targetIncoming);
       // Revisions place current look instructions last, overriding stale style in the source/prompt.
       const prompt = buildEffectiveImagePrompt(base, current.data.assistantUseResult
@@ -6496,18 +6604,20 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       if (!isCurrent(current.id) || !isCurrent(target.id)) return { status: "skipped" };
       if (imageJobs.length) {
         let expectedSelection = assistantSelectedImage(nodesRef.current.find(item => item.id === current.id).data);
-        const setPrompts = imageJobs.map(job => assistantRevisionPrompt(buildEffectiveImagePrompt(job.prompt,
+        const setPrompts = imageJobs.map(job => freshImage ? buildEffectiveImagePrompt(job.prompt, instructions, aspectRatio, byNode, imagePromptItems)
+          : assistantRevisionPrompt(buildEffectiveImagePrompt(job.prompt,
           instructions.filter(({ source }) => source.type !== "style"), aspectRatio, byNode, imagePromptItems), modelContext.look, modelContext.controls, "set"));
         const setWarnings = [];
         await runAssistantImageSet({ jobs: imageJobs,
           beforeEach: () => {
             if (!isCurrent(current.id) || !isCurrent(target.id)) throw new Error("The project or request changed.");
             const live = nodesRef.current.find(item => item.id === current.id), liveTarget = nodesRef.current.find(item => item.id === target.id);
-            const liveSelection = assistantLinkedImages(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current)).selected;
+            const liveTargets = assistantImageTargets(live.id, nodesRef.current, edgesRef.current);
+            const liveSelection = assistantLinkedImages(live, liveTargets).selected;
             if (live.data.assistantSetStop) throw new Error("Stopped after the current image.");
-            if (assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current))?.id !== target.id
+            if (assistantTarget(live, liveTargets)?.id !== target.id
               || liveSelection?.id !== expectedSelection?.id || liveSelection?.url !== expectedSelection?.url
-              || setSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
+              || generationSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
               throw new Error("The selected source, model or connected inputs changed. Send a new request for the remaining shots.");
             }
           },
@@ -6527,7 +6637,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
               selectedResultIndex: appended.firstNewIndex, resultText: resultTextFromItems(named) });
             const live = nodesRef.current.find(item => item.id === current.id), liveSelection = assistantSelectedImage(live.data);
             const patch = assistantImageCompletionPatch(live.data, named, { runId: `${requestId}-${index}`, imageSetId: requestId,
-              imageSetLabel: job.label, imageSetIndex: index, prompt, targetId: target.id, model: target.data.model,
+              imageSetLabel: job.label, imageSetIndex: index, prompt, targetId: target.id, model: target.data.model, omittedSubjectUrls,
               parentImageId: current.data.assistantUseResult ? selected?.id : undefined, createdAt: new Date().toISOString() });
             patch.assistantLinkedSelection = assistantLinkedImages(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current)).selection;
             if (liveSelection?.id !== expectedSelection?.id || liveSelection?.url !== expectedSelection?.url) patch.assistantSelectedImageId = live.data.assistantSelectedImageId;
@@ -6544,14 +6654,15 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       const count = autoRevision || autoGeneration ? 1 : nodeBatchCount(target, 9);
       const settled = await settleSequential(nodeRunIndexes(count), index => {
         if (!isCurrent(current.id) || !isCurrent(target.id)) throw new Error("Assistant context changed; remaining images were not submitted.");
-        if (JSON.stringify(modelContext) !== JSON.stringify(assistantModelContext(target, buildIncomingByNode(nodesRef.current, edgesRef.current)))) {
+        if (JSON.stringify(fullModelContext) !== JSON.stringify(assistantModelContext(target, buildIncomingByNode(nodesRef.current, edgesRef.current)))) {
           throw new Error("Connected Image Model inputs changed before image submission. Send your request again to use the current settings. No further images were submitted.");
         }
         if (autoRevision) {
           const live = nodesRef.current.find(item => item.id === current.id);
           const liveSource = currentRevisionSource(live);
+          const liveTarget = assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current));
           if (live.data.assistantAutoRevise === false || liveSource?.id !== selected?.id || liveSource?.url !== selected?.url
-            || assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current))?.id !== target.id) {
+            || liveTarget?.id !== target.id || liveTarget.data.model !== renderModel) {
             throw new Error("The selected image or connected model changed. No image revision was submitted.");
           }
         }
@@ -6577,7 +6688,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       }
       if (isCurrent(current.id)) {
         const live = nodesRef.current.find(item => item.id === current.id);
-        const patch = assistantImageCompletionPatch(live.data, successes, { runId: requestId, prompt: finalPrompt,
+        const patch = assistantImageCompletionPatch(live.data, successes, { runId: requestId, prompt: finalPrompt, omittedSubjectUrls,
           targetId: target.id, model: target.data.model, parentImageId: current.data.assistantUseResult && !selected?.revisionReference ? selected?.id : undefined,
           ...(autoRevision && selected?.revisionReference ? { sourceImageUrl: selected.url } : {}), createdAt: new Date().toISOString() });
         patch.assistantLinkedSelection = assistantLinkedImages(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current)).selection;
@@ -6631,7 +6742,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         const common = { node, workflowContext, index };
         let generate;
         if (type === "imageModel") {
-          const args = await prepareImageRun(node, incoming, byNode, text, generationProvider);
+          const args = await prepareImageRun(node, incoming, byNode, text, generationProvider, true);
           generate = () => runImageModelGeneration({ ...common, ...args });
         } else if (type === "videoModel") {
           const issue = videoDirectorRunIssue(node, incoming, byNode);
@@ -6672,6 +6783,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
 
   async function runNode(node, action, voiceDraft) {
     if (nodesRef.current.find(item => item.id === node.id)?.data.nodeDisabled) return { status: "skipped" };
+    if (node.type === "batch" && action === "batch-run-all") return runBatchSources(node.id);
     const runDirectorSteps = action === "director-plan";
     if (["assistant-chat", "assistant-generate-image", "assistant-generate-prompt"].includes(action) || isAssistantQuickAction(action)) return runAssistantNode(node, action, voiceDraft);
     if (action === "finish-seedance-draft") {
@@ -7237,7 +7349,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       }
 
       if (currentNode.type === "imageModel") {
-        const imageRun = await prepareImageRun(currentNode, incoming, currentIncomingByNode, basePrompt, generationProvider);
+        const imageRun = await prepareImageRun(currentNode, incoming, currentIncomingByNode, basePrompt, generationProvider, action === "batch-source");
         const runIndexes = nodeRunIndexes(batchCount);
         const settled = await settleSequential(runIndexes, (index) =>
           runImageModelGeneration({
@@ -7343,6 +7455,35 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     return Promise.allSettled(playRequests);
   }
 
+  async function runBatchSources(id) {
+    const batch = nodesRef.current.find(node => node.id === id);
+    if (!batch || batchRunsRef.current.has(id) || groupView.lockedIds.has(id)) return;
+    const incoming = buildIncomingByNode(nodesRef.current, edgesRef.current)[id] || {};
+    const sources = batchRunSources(batch.data.batchSlots, incoming);
+    if (!sources.length) return setSaveStatus("No runnable nodes connected to Batch");
+    if (sources.some(source => groupView.lockedIds.has(source.id))) return setSaveStatus("Unlock the connected group before running Batch");
+    if (sources.some(nodeBusyForToggle)) return setSaveStatus("Wait for connected nodes to finish before running Batch");
+
+    batchRunsRef.current.add(id);
+    try {
+      const result = await runNodesByDependencyOrder(sources, async source => {
+        // A later dependency may have been removed or disabled while earlier nodes ran.
+        const liveBatch = nodesRef.current.find(item => item.id === id);
+        const live = nodesRef.current.find(item => item.id === source.id);
+        if (!liveBatch || liveBatch.data.nodeDisabled || !live || !isRunnableNode(live) || nodeBusyForToggle(live) ||
+            !edgesRef.current.some(edge => edge.from.nodeId === source.id && edge.to.nodeId === id)) {
+          return { status: "error", error: new Error("Batch input no longer available.") };
+        }
+        const outcome = await runNode(live, live.type === "imageModel" ? "batch-source" : undefined);
+        return outcome?.status === "skipped" ? { status: "error", error: new Error("Batch input skipped.") } : outcome;
+      });
+      const blocked = result.failed + result.skipped;
+      setSaveStatus(`Batch: ${result.completed} of ${sources.length} finished${blocked ? "; " + blocked + " blocked or failed" : ""}`);
+    } finally {
+      batchRunsRef.current.delete(id);
+    }
+  }
+
   async function runSelectedNodes() {
     const selectedIds = new Set(selectedNodeIds);
     const currentIncomingByNode = buildIncomingByNode(nodesRef.current, edgesRef.current);
@@ -7379,7 +7520,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     );
   }
 
-  async function runNodesByDependencyOrder(runnableNodes) {
+  async function runNodesByDependencyOrder(runnableNodes, run = runNode) {
     const selectedVideos = new Set(runnableNodes.filter(node => node.type === "videoModel" && videoModelSupportsFilmDirector(node.data.model)).map(node => node.id));
     const dependencies = batchDependencyEdges(nodesRef.current, edgesRef.current);
     const selectedDirectors = new Set(dependencies.filter(edge => edge.to.port === "directorIn" && selectedVideos.has(edge.to.nodeId)).map(edge => edge.from.nodeId));
@@ -7391,7 +7532,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           const issue = directorPromptIssue(current, buildIncomingByNode(nodesRef.current, edgesRef.current));
           if (issue) return { status: "error", error: new Error(issue) };
         }
-        return runNode(node);
+        return run(node);
       },
       onStatus: setSaveStatus,
       onNodeSkipped: (nodeId, message) => updateNode(nodeId, { status: "error", error: message })
@@ -7926,7 +8067,8 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
               previewZoom={node.type === "preview" && ["layout", "compare"].includes(node.data.previewTab) ? viewport.scale : undefined}
               groupLocked={groupView.lockedIds.has(node.id)}
               myNewtController={node.type === "myNewt" ? myNewtController : undefined}
-              assistantTargets={node.type === "text" ? assistantImageTargets(node.id, nodes, edges) : undefined}
+              assistantTargets={node.type === "text" ? assistantImageTargets(node.id, nodes, edges)
+                .map(target => groupView.lockedIds.has(target.id) ? { ...target, modelLocked: true } : target) : undefined}
               node={node}
               workflowContext={cardContext}
               connectedPortKeys={connectedPortKeys}
@@ -8653,20 +8795,21 @@ function NodeBody({
   const paletteRequest = React.useRef(0);
   React.useEffect(() => () => { paletteRequest.current++; }, [node.id, workflowContext?.projectId]);
 
+  const previewSources = React.useMemo(() => node.type === "preview"
+    ? connectedPreviewSources(incoming.sourceIn, incomingByNode) : [], [node.type, incoming.sourceIn, incomingByNode]);
   React.useEffect(() => {
     if (node.type !== "preview" || node.data.previewTab !== "layout") return;
-    const previewSources = connectedPreviewSources(incoming.sourceIn || []);
     const { source } = previewSelectionForNode(node, previewSources);
     const currentItems = normalizedPreviewLayoutItems(node.data.previewLayoutItems);
     const hiddenUrls = normalizedPreviewLayoutHiddenUrls(node.data.previewLayoutHiddenUrls);
     const nextItems = mergePreviewImagesIntoLayout(currentItems, previewLayoutSourceItems(source), hiddenUrls);
     if (samePreviewLayoutItems(currentItems, nextItems)) return;
     onUpdate(node.id, { previewLayoutItems: nextItems });
-  }, [incoming.sourceIn, node, onUpdate]);
+  }, [previewSources, node, onUpdate]);
 
   if (node.type === "batch") {
     return <BatchNodeBody node={node} incoming={incoming} inputs={inputPortDefinitionsForNode(node)} outputs={outputPortDefinitionsForNode(node)}
-      onUpdate={onUpdate} onUndoSnapshot={onUndoSnapshot} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput}
+      onRun={onRun} onUpdate={onUpdate} onUndoSnapshot={onUndoSnapshot} onConnectStart={onConnectStart} onDisconnectInput={onDisconnectInput}
       connectedPortKeys={connectedPortKeys} sourcePort={portDefinitionForNode} />;
   }
   if (node.type === "myNewt") {
@@ -8777,6 +8920,10 @@ function NodeBody({
         running={running}
         sourceLabel={sourceLabel}
         targets={assistantTargets}
+        modelControl={{
+          options: (imageModelOptions || []).filter(model => !imageModelRunIssue(model, {}, generationProvider)),
+          change: (modelNode, model) => onUpdate(modelNode.id, imageModelSelectionPatch(modelNode.data, model, generationProvider))
+        }}
         onPreview={onPreviewOpen}
         onConnectStart={onConnectStart}
         onDisconnectInput={onDisconnectInput}
@@ -10312,7 +10459,6 @@ function NodeBody({
   }
 
   if (node.type === "preview") {
-    const previewSources = connectedPreviewSources(incoming.sourceIn);
     const { source: previewSource, item: previewItem, itemIndex: previewIndex } = previewSelectionForNode(node, previewSources);
     const previewItems = previewSource?.items || [];
     const activePreviewTab = ["layout", "compare"].includes(node.data.previewTab) ? node.data.previewTab : "preview";
@@ -10332,15 +10478,12 @@ function NodeBody({
       if (!item?.url) return;
       const sourceNode = incoming.sourceIn?.find(({ source }) => source.id === previewSource.sourceNodeId)?.source;
       const coverageSource = sourceNode && isReframeNode(sourceNode) ? sourceNode : null;
-      if (!sourceNode?.data.pinnedOutput) onUpdate(previewSource.sourceNodeId, {
+      if (!item.batchSlotId && !sourceNode?.data.pinnedOutput) onUpdate(previewSource.sourceNodeId, {
         selectedResultIndex: item.sourceResultIndex ?? nextIndex,
         resultUrl: item.url,
         ...(coverageSource ? selectCoverageVersion(normalizeCameraCoverageData(coverageSource.data), item.shotId, item.versionId) : {})
       });
-      onUpdate(node.id, {
-        previewSourceId: previewSource.id,
-        previewItemIndex: nextIndex
-      });
+      onUpdate(node.id, previewSelectionPatch(previewSource, nextIndex));
     }
 
     function startPreviewThumbDrag(event, item, index) {
@@ -10503,7 +10646,7 @@ function NodeBody({
 
         {activePreviewTab === "preview" && (
           <>
-            <div data-result-source={previewSource?.sourceNodeId} data-result-url={previewItem?.url} className={`preview-stage ${previewItem || previewSource?.editorTimeline ? "has-preview" : ""}`} onDragStart={(event) => event.preventDefault()}>
+            <div data-result-source={previewItem?.sourceNodeId} data-result-url={previewItem?.url} className={`preview-stage ${previewItem || previewSource?.editorTimeline ? "has-preview" : ""}`} onDragStart={(event) => event.preventDefault()}>
               {previewSource?.editorTimeline && <React.Suspense fallback={<span>Loading timeline...</span>}><EditorMonitor nodeId={previewSource.sourceNodeId} timeline={previewSource.editorTimeline} /></React.Suspense>}
               {previewItem?.type === "image" && fullResolutionImageUrl(previewItem) && <img {...fullResolutionImageProps(previewItem)} key={previewItem.url} src={fullResolutionImageUrl(previewItem)} alt={previewItem.label || previewSource.label} draggable={false} loading="lazy" decoding="async" onError={useNewtNodeImageFallback} />}
               {previewItem?.type === "image" && <PreviewImageDownload item={previewItem} label="Download image" className="result-download-button" />}
@@ -10530,7 +10673,7 @@ function NodeBody({
                     <button
                       key={`${previewSource.id}-${item.url}-${index}`}
                       type="button"
-                      data-result-source={previewSource.sourceNodeId} data-result-url={item.url}
+                      data-result-source={item.sourceNodeId} data-result-url={item.url}
                       className={index === previewIndex ? "active" : ""}
                       draggable
                       onClick={(event) => selectPreviewItem(index, event)}
@@ -13875,14 +14018,14 @@ function acceptedInputPortKinds(node, portId) {
 }
 
 function portsAreCompatible(source, fromPort, target, toPort) {
-  if (source?.type === "batch" && !["imageModel", "videoModel", "audioModel"].includes(target?.type)) return false;
+  if (source?.type === "batch" && !["imageModel", "videoModel", "audioModel", "preview"].includes(target?.type)) return false;
   const outputKind = portKindForNodePort(source, fromPort, "output");
   const acceptedKinds = acceptedInputPortKinds(target, toPort);
   return Boolean(outputKind && acceptedKinds.includes(outputKind));
 }
 
 function getPortCompatibilityError(source, fromPort, target, toPort) {
-  if (source?.type === "batch" && !["imageModel", "videoModel", "audioModel"].includes(target?.type)) return "Connect Batch to an Image, Video or Audio Model";
+  if (source?.type === "batch" && !["imageModel", "videoModel", "audioModel", "preview"].includes(target?.type)) return "Connect Batch to Preview or an Image, Video or Audio Model";
   if (portsAreCompatible(source, fromPort, target, toPort)) return "";
   if (target?.type === "output") return "Output accepts images, video, or audio";
   const outputKind = portKindForNodePort(source, fromPort, "output");
@@ -15042,7 +15185,7 @@ function matchesLegacyChatRecipe(saved, model, incoming, raw, byNode) {
   }
 }
 
-async function prepareImageRun(currentNode, incoming, currentIncomingByNode, basePrompt, generationProvider) {
+async function prepareImageRun(currentNode, incoming, currentIncomingByNode, basePrompt, generationProvider, batch = false) {
   const isSegmentation = isSam3ImageModel(currentNode.data.model);
   const referenceConnections = isSegmentation ? incoming.imagePromptIn || [] : imageReferenceConnectionsForModel(currentNode.data.model, incoming);
   assertCharacterOutputReferences(referenceConnections);
@@ -15058,7 +15201,7 @@ async function prepareImageRun(currentNode, incoming, currentIncomingByNode, bas
   const prompt = isSegmentation
     ? basePrompt
     : buildEffectiveImagePrompt(basePrompt, imageInstructionSources, aspectRatio, currentIncomingByNode, imagePromptItems);
-  return { prompt, aspectRatio, imagePromptItems, recipeContext: { incoming, provider: generationProvider, originalPrompt: basePrompt, readText: connectedText } };
+  return { prompt, aspectRatio, imagePromptItems, recipeContext: { incoming, batch, provider: generationProvider, originalPrompt: basePrompt, readText: connectedText } };
 }
 
 function prepareVideoRun(currentNode, incoming, currentIncomingByNode, basePrompt) {
@@ -15172,9 +15315,12 @@ async function runUtilityVideoGeneration({ node, prompt, incoming, projectId, pr
   return normalizeUtilityVideoGenerationResult(data, index);
 }
 
-function connectedPreviewSources(items = []) {
+function connectedPreviewSources(items = [], incomingByNode = {}) {
   return items
-    .map(({ source, edge }) => {
+    .flatMap(({ source, edge }) => {
+      if (source.type === "batch") {
+        return batchPreviewSources(source, edge.from.port, incomingByNode[source.id], wire => connectedPreviewSources([wire])[0]);
+      }
       if (source.type === "editor") return { id: `${source.id}:${edge.from.port}`, sourceNodeId: source.id, sourcePort: edge.from.port,
         label: sourceLabel(source), type: "video", items: [], editorTimeline: normalizeEditorTimeline(source.data.editorTimeline), editorStills: source.data.editorStills || [] };
       const sourceType = previewMediaType(source, edge);
@@ -15496,7 +15642,7 @@ function previewCropRectToPixels(rect, imageWidth, imageHeight) {
 
 function previewVideoSourceForNode(node, incomingByNode) {
   if (node?.type !== "preview" || node.data.previewTab === "compare") return null;
-  const previewSources = connectedPreviewSources(incomingByNode?.[node.id]?.sourceIn || []);
+  const previewSources = connectedPreviewSources(incomingByNode?.[node.id]?.sourceIn, incomingByNode);
   const { item } = previewSelectionForNode(node, previewSources);
   return item?.type === "video" ? item : null;
 }
@@ -15516,8 +15662,22 @@ function previewSelectionForNode(node, previewSources = []) {
   };
 }
 
+function previewSelectionPatch(source, index) {
+  const item = source.items[index];
+  return {
+    previewSourceId: source.id,
+    previewItemIndex: index,
+    previewBatchPick: item?.batchSlotId ? { slotId: item.batchSlotId, url: item.url } : undefined
+  };
+}
+
 function previewSelectedItemIndexForSource(node, source) {
   const items = source?.items || [];
+  const pick = node.data.previewBatchPick;
+  if (pick && source?.sourceNodeType === "batch" && node.data.previewSourceId === source.id) {
+    const index = items.findIndex(item => item.batchSlotId === pick.slotId && item.url === pick.url);
+    if (index >= 0) return index;
+  }
   const sourceSelectedIndex = items.findIndex((item) => item.sourceSelectedResult);
   return sourceSelectedIndex >= 0 ? sourceSelectedIndex : 0;
 }
@@ -15787,9 +15947,7 @@ function buildEffectiveImagePrompt(prompt, items = [], aspectRatio, incomingByNo
   if (!hasComposerGuide && !supportingInstructions.length && !cameraInstructions.length) return resolvedPrompt;
 
   const ratio = extractAspectRatio(aspectRatio);
-  const aspectInstruction = hasTransferReference && ratio
-    ? `Generate the final image in the Image Model node's selected ${ratio} aspect ratio. Do not copy ${moodBoardOutputFileName}'s collage layout or aspect ratio into the final image.`
-    : "";
+  const aspectInstruction = hasTransferReference && ratio ? moodBoardAspectInstruction(ratio, moodBoardOutputFileName) : "";
   const writtenPrompt = [resolvedPrompt, ...supportingInstructions, ...composerCharacterInstructions].filter(Boolean).join("\n\n");
   const finalPrompt = hasComposerGuide ? composerReferencePrompt(writtenPrompt) : writtenPrompt;
 
@@ -15845,6 +16003,42 @@ function assistantLookContext(target, incomingByNode = {}) {
     grade: connections.map(({ source }) => gradePromptPiece(source.data)).filter(Boolean).join("\n\n"),
     gradeReferenceUrls: filmStillGradeReferences(connections).map(item => item.url)
   });
+}
+
+function assistantControlScope(target, graph, edges, env) {
+  const inputs = graph[target.id] || {};
+  if ((env.activeCanvasId && target.canvasId !== env.activeCanvasId) || hasBatchInputs(inputs)) return null;
+  const models = env.models.filter(model => !isSam3ImageModel(model) && !imageModelRunIssue(model, {}, env.provider));
+  return assistantSettingsScope(target, inputs, { ...env, models, edges }, {
+    formats: (model, provider) => ({ resolution: imageModelResolutionOptions(model, provider), aspectRatio: imageModelAspectRatioOptions(model, provider) }),
+    tag: characterTag, usableGrade: gradePromptPiece
+  });
+}
+
+function assistantControlAdditions(additions, target, env) {
+  const nodes = [], edges = [];
+  if (!additions.size) return { nodes, edges };
+  const anchor = env.placementRect(target);
+  const occupied = env.occupiedPlacementRects(new Set(), target.canvasId);
+  let y = anchor.top;
+  for (const type of ["camera", "style"]) {
+    if (!additions.has(type)) continue;
+    const { port, patch } = additions.get(type);
+    const node = { id: createNodeId(type), type, canvasId: target.canvasId,
+      data: { ...createDefaultNodeData(type, nodeTypeLabel(type)), ...patch } };
+    const output = getNodeConfig(type).output[0];
+    const from = { nodeId: node.id, port: output.id }, to = { nodeId: target.id, port };
+    const issue = env.getConnectionError(from, to, [node, target]);
+    if (issue) throw new Error(issue + ". No changes were made.");
+    const size = estimatedNodeRect(node);
+    const width = size.right - size.left, height = size.bottom - size.top;
+    Object.assign(node, nearbyNodePosition({ width, height }, { x: anchor.left - width - 100, y }, occupied));
+    occupied.push(estimatedNodeRect(node));
+    y = node.y + height + 80;
+    nodes.push(node);
+    edges.push({ id: createNodeId("edge"), from, to, color: output.color });
+  }
+  return { nodes, edges };
 }
 
 function assistantModelContext(target, incomingByNode = {}) {
@@ -16240,20 +16434,8 @@ function characterReferenceLabel(node) {
 }
 
 function cameraPromptPieces(source) {
-  const selectedShot = source.data.shotPreset || "None";
-  const selectedLens = source.data.lensPreset || "None";
-  const selectedType = source.data.typePreset || "None";
-  const settings = [
-    shotPresetPrompts[selectedShot] || "",
-    lensPresetPrompts[selectedLens] || "",
-    typePresetPrompts[selectedType] || ""
-  ].filter(Boolean);
-
-  if (!settings.length) return [];
-
-  return [
-    `CAMERA COMPOSITION REQUIREMENT: Use the connected Camera node as the authority for final framing and lens perspective. ${settings.join(" ")} Apply these camera choices to the complete final scene, including any connected character. Identity, wardrobe, style, and mood board guidance must preserve this composition rather than replace or weaken it.`
-  ];
+  const instruction = imageCameraInstruction(source.data);
+  return instruction ? [instruction] : [];
 }
 
 function hasCameraPreset(source) {

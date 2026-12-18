@@ -1052,6 +1052,8 @@
 }
 
 .batch-body { display: grid; gap: 12px; }
+.batch-body .run-node-button { display: flex; align-items: center; justify-content: center; gap: 7px; margin: 0; }
+.batch-body .run-node-button:disabled[aria-busy="false"] { cursor: not-allowed; }
 .batch-lane + .batch-lane { border-top: 1px solid #393939; padding-top: 8px; }
 .batch-heading, .batch-row { display: flex; align-items: center; gap: 7px; min-height: 34px; font-size: 13px; }
 .batch-heading span, .batch-index { color: #aaa; font-variant-numeric: tabular-nums; }
@@ -3832,6 +3834,10 @@ video.newtnode-video-fallback {
   height: 100%;
   min-height: 82px;
   object-fit: cover;
+}
+
+.style-collage-cell img[draggable="true"] {
+  cursor: grab;
 }
 
 .style-collage-cell button {

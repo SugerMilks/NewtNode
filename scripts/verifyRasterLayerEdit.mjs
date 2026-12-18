@@ -110,23 +110,111 @@ try {
   const board = await page.locator(".layers-artboard").boundingBox(), scale = board.width / 800;
   const point = rotateLayerPoint(0, 56, 25);
   const x = board.x + (400 + point.x) * scale, y = board.y + (220 + point.y) * scale;
+  console.log("Fast strokes: release-only endpoints and back-to-back selections on a rotated layer");
+  const moveToLayer = async (u, v) => {
+    const p = rotateLayerPoint(u - 100, v - 140, 25);
+    await page.mouse.move(board.x + (400 + p.x) * scale, board.y + (220 + p.y) * scale);
+  };
+  const selected = (u, v) => canvas.evaluate((el, [u, v]) => el.getContext("2d").getImageData(u, v, 1, 1).data[3], [u, v]);
+  for (const v of [60, 90, 120]) {
+    await moveToLayer(40, v); await page.mouse.down();
+    await canvas.evaluate(el => el.addEventListener("pointermove", e => e.stopImmediatePropagation(), { once: true, capture: true }));
+    await moveToLayer(160, v); await page.mouse.up();
+  }
+  for (const v of [120, 90, 60]) {
+    assert.ok(await selected(145, v), "stroke reaches release even without the final pointermove");
+    await page.keyboard.press("Meta+z");
+    assert.equal(await selected(145, v), 0);
+  }
+  // Simulate a bend reported as two samples in one browser event.
+  await moveToLayer(40, 60); await page.mouse.down();
+  const bend = rotateLayerPoint(-60, 40, 25);
+  await canvas.evaluate((el, corner) => {
+    el.addEventListener("pointermove", event => {
+      Object.defineProperty(event, "getCoalescedEvents", { value: () => [corner, event] });
+    }, { capture: true, once: true });
+  }, { clientX: board.x + (400 + bend.x) * scale, clientY: board.y + (220 + bend.y) * scale });
+  await moveToLayer(160, 180); await page.mouse.up();
+  assert.ok(await selected(40, 110), "fast stroke follows the vertical segment");
+  assert.ok(await selected(110, 180), "fast stroke follows the horizontal segment");
+  assert.equal(await selected(100, 120), 0, "no shortcut across a coalesced bend");
+  await page.keyboard.press("Meta+z");
+  assert.equal(await selected(40, 110), 0);
+  // Lose capture, then drag and release outside the selected layer.
+  await moveToLayer(40, 140); await page.mouse.down(); await moveToLayer(60, 140);
+  await canvas.evaluate(el => el.releasePointerCapture(1));
+  await moveToLayer(240, 140);
+  assert.ok(await selected(180, 140), "preview follows the pointer beyond the surface");
+  await page.mouse.up();
+  assert.ok(await selected(180, 140), "release outside the surface preserves the stroke");
+  await page.keyboard.press("Meta+z");
+  assert.equal(await selected(180, 140), 0);
   await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 5, y + 5, { steps: 4 }); await page.mouse.up();
   const painted = await canvas.evaluate(canvas => canvas.getContext("2d").getImageData(100, 196, 1, 1).data[3]); assert.ok(painted > 0, "rotated layer selection maps to native pixels");
   await page.keyboard.press("Meta+z");
   assert.equal(await canvas.evaluate(canvas => canvas.getContext("2d").getImageData(100, 196, 1, 1).data[3]), 0);
   await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.up();
+  // Bend right, then down in layer pixels. Both arrow wings should be above the tip.
+  await button("Draw edit guide").click();
+  await button("Layer edit arrow").click();
+  await page.getByLabel("Layer edit brush size", { exact: true }).fill("2");
+  await moveToLayer(40, 130); await page.mouse.down();
+  await moveToLayer(140, 130); await moveToLayer(140, 180); await page.mouse.up();
+  const arrowPreview = await page.getByLabel("Layer edit drawing canvas", { exact: true }).evaluate(el => el.toDataURL());
+  const checkArrow = async png => {
+    const pixels = await sharp(png).ensureAlpha().raw().toBuffer();
+    for (const u of [132, 147]) assert.ok(pixels[(166 * 200 + u) * 4 + 3] > 0, "arrowhead follows the last segment on a rotated layer");
+  };
+  await checkArrow(Buffer.from(arrowPreview.split(",")[1], "base64"));
+  const markerTool = button("Place numbered markers");
+  const placeMarker = async (u, v) => { await moveToLayer(u, v); await page.mouse.down(); await page.mouse.up(); };
+  await markerTool.click(); await placeMarker(70, 70);
+  await button("Clear markers").click();
+  await button("Undo selection stroke").click();
+  await button("Remove marker 1").waitFor();
   await page.locator(".raster-edit-settings summary").click();
   await page.getByLabel("Layer edit model", { exact: true }).selectOption("Nano Banana 3");
   await button("Generate Edit").click(); while (!release) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(submissions[1].get("model"), "Nano Banana 3"); assert.equal(submissions[1].get("resolution"), "2K");
+  await checkArrow(Buffer.from(await submissions[1].get("drawing").arrayBuffer()));
+  assert.match(submissions[1].get("prompt"), /Marker 1:/);
+  const tips = JSON.parse(submissions[1].get("arrowTips"));
+  assert.equal(tips.length, 1);
+  assert.ok(Math.abs(tips[0].x * 200 - 140) < 2 && Math.abs(tips[0].y * 280 - 180) < 2, "arrow placement uses the tip in native layer coordinates");
   const mask = await sharp(Buffer.from(await submissions[1].get("selection").arrayBuffer())).ensureAlpha().raw().toBuffer();
   assert.ok(mask[(196 * 200 + 100) * 4 + 3] > 0); assert.equal(mask[3], 0);
   release(); release = null; await button("Discard").click();
   assert.equal(await subjectImage().getAttribute("src"), "/outputs/raster-edit-subject.png");
+  const method = page.getByLabel("Layer edit method", { exact: true });
+  await start();
+  assert.equal(await markerTool.evaluate(el => el.nextElementSibling.getAttribute("aria-label")), "Draw edit guide");
+  await markerTool.click();
+  assert.equal(await page.locator(".raster-edit-colors").count(), 0);
+  await placeMarker(50, 70); await placeMarker(100, 140); await placeMarker(150, 210);
+  await button("Remove marker 2").click();
+  assert.equal(await button("Remove marker 2").count(), 0);
+  await button("Undo selection stroke").click(); await button("Remove marker 2").waitFor();
+  await button("Redo edit stroke").click();
+  await method.selectOption("sketch");
+  assert.equal(await markerTool.count(), 0); assert.equal(await page.locator(".raster-edit-marker").count(), 0);
+  await method.selectOption("edit"); await markerTool.click();
+  await button("Remove marker 3").waitFor();
+  await page.getByLabel("Layer edit prompt", { exact: true }).fill("1. Lamp\n3. Vase");
+  await page.screenshot({ path: path.join(screenshots, "numbered-markers.png") });
+  await button("Generate Edit").click(); while (!release) await new Promise(resolve => setTimeout(resolve, 10));
+  const numbered = submissions.at(-1);
+  assert.match(numbered.get("prompt"), /1\. Lamp\r?\n3\. Vase/);
+  assert.match(numbered.get("prompt"), /Marker 1: 25% from the left, 25% from the top/);
+  assert.match(numbered.get("prompt"), /Marker 3: 75% from the left, 75% from the top/);
+  assert.doesNotMatch(numbered.get("prompt"), /Marker 2:/);
+  assert.equal(numbered.get("selection"), null); assert.equal(numbered.get("arrowTips"), null);
+  const guide = await sharp(Buffer.from(await numbered.get("drawing").arrayBuffer())).ensureAlpha().raw().toBuffer();
+  for (const [u, v, alpha] of [[50, 70, 255], [100, 140, 0], [150, 210, 255]]) assert.equal(guide[(v * 200 + u) * 4 + 3], alpha);
+  release(); release = null; await button("Discard").click();
   // Sketch and removal share the same selected layer, but send only their own marks.
   await start();
-  const method = page.getByLabel("Layer edit method", { exact: true });
   await method.selectOption("remove"); assert.ok(await button("Generate Edit").isDisabled());
+  assert.equal(await markerTool.count(), 0);
   assert.equal(await page.getByLabel("Layer edit brush size", { exact: true }).inputValue(), "6");
   assert.equal(await page.locator(".raster-edit-colors").count(), 0);
   await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.up();
@@ -145,6 +233,7 @@ try {
   await button("Generate Edit").click(); while (!release) await new Promise(resolve => setTimeout(resolve, 10));
   const removal = submissions.at(-1);
   assert.equal(removal.get("mode"), "remove"); assert.equal(removal.get("drawing"), null); assert.ok(removal.get("selection"));
+  assert.equal(removal.get("arrowTips"), null);
   assert.equal(removal.get("sourceUrl"), "/outputs/raster-edit-subject.png"); assert.equal(removal.get("preserveAlpha"), "true");
   release(); release = null; await button("Discard").click();
   await start(); await method.selectOption("sketch"); await page.getByLabel("Layer edit prompt", { exact: true }).fill("");
@@ -156,6 +245,7 @@ try {
   await button("Generate Edit").click(); while (!release) await new Promise(resolve => setTimeout(resolve, 10));
   const sketch = submissions.at(-1);
   assert.equal(sketch.get("mode"), "sketch"); assert.equal(sketch.get("selection"), null); assert.ok(sketch.get("drawing"));
+  assert.equal(sketch.get("arrowTips"), null);
   release(); release = null; await button("Discard").click();
   const prior = submissions.length; await start(); health = false;
   await button("Generate Edit").click(); await page.getByRole("alert").filter({ hasText: "Restart NewtNode" }).waitFor(); assert.equal(submissions.length, prior);
@@ -168,6 +258,7 @@ try {
   await page.getByRole("alert").filter({ hasText: "could not be verified" }).waitFor(); assert.equal(await button("Apply Layer Edit").count(), 0);
   alpha = true; await button("Discard layer edit").click();
   await page.setViewportSize({ width: 390, height: 844 }); await start();
+  await markerTool.click();
   await page.screenshot({ path: path.join(screenshots, "edit-mobile.png") });
   assert.ok(await button("Generate Edit").isVisible());
   assert.equal(await page.locator(".raster-layer-edit").evaluate(el => el.scrollWidth > el.clientWidth + 1), false);

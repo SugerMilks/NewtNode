@@ -1,5 +1,5 @@
 import multer from "multer";
-import { buildImageEditPrompt, imageEditModels } from "../../src/imageEdit.js";
+import { buildImageEditPrompt, imageEditModels, maxImageEditArrowTips } from "../../src/imageEdit.js";
 import { ideogramImageEditModel, ideogramImageEditCost, validateIdeogramImageEditRequest } from "../../src/ideogramImageEdit.js";
 import { createHash, randomUUID } from "node:crypto";
 import { prepareImageEdit, finishImageEdit } from "../image-edit.js";
@@ -10,7 +10,7 @@ import { openAiImage26Cost, openAiImage26Models, openAiImage26QualityOptions, op
 import { migrateNanoBananaModel, isNanoBanana3Model, nanoBanana3Cost, nanoBanana3EditResolutions, nanoBanana3ThinkingDefault, nanoBanana3ThinkingLevels } from "../../src/nanoBanana3.js";
 
 export function registerImageEditRoutes(app, { limiter, hasFal, getProvider, readSource, generate, readGenerated = readImageEditResult, save, recordHistory, sendError }) {
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 24 * 1024 * 1024, files: 2, fields: 16, fieldSize: 100000 } });
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 24 * 1024 * 1024, files: 2, fields: 18, fieldSize: 100000 } });
   const jobs = new Map();
   app.post("/api/node/edit-image", limiter, upload.fields([{ name: "drawing", maxCount: 1 }, { name: "selection", maxCount: 1 }]), async (req, res) => {
     try {
@@ -21,6 +21,16 @@ export function registerImageEditRoutes(app, { limiter, hasFal, getProvider, rea
       const nano3 = isNanoBanana3Model(model);
       if (req.body.preserveAlpha !== undefined && !["true", "false"].includes(req.body.preserveAlpha)) throw Object.assign(new Error("Invalid layer transparency option."), { status: 400 });
       const preserveAlpha = req.body.preserveAlpha === "true";
+      const layerMaskOnly = req.body.selectionSource === "layerMask";
+      if (req.body.selectionSource !== undefined && (!layerMaskOnly || !preserveAlpha || mode === "remove" || !req.files?.selection?.[0]))
+        throw Object.assign(new Error("Invalid layer mask selection."), { status: 400 });
+      let arrowTips = [];
+      if (req.body.arrowTips !== undefined) {
+        try { arrowTips = JSON.parse(req.body.arrowTips); } catch { arrowTips = null; }
+        if (!preserveAlpha || mode !== "edit" || !req.files?.drawing?.[0] || !Array.isArray(arrowTips) || arrowTips.length > maxImageEditArrowTips ||
+            !arrowTips.every(tip => [tip?.x, tip?.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)))
+          throw Object.assign(new Error("Invalid layer edit arrow locations."), { status: 400 });
+      }
       let sourceAppearance;
       if (req.body.sourceAppearance !== undefined) {
         if (!preserveAlpha) throw Object.assign(new Error("Image adjustments require a layer edit."), { status: 400 });
@@ -38,7 +48,7 @@ export function registerImageEditRoutes(app, { limiter, hasFal, getProvider, rea
       if (!/^[a-z0-9-]{16,80}$/i.test(requestId || "")) throw Object.assign(new Error("An edit request ID is required."), { status: 400 });
       if (ideogram) {
         const submittedPrompt = (() => {
-          try { return buildImageEditPrompt({ prompt, mode, model, preserveAlpha, blank: req.body.blank === "true", hasDrawing: Boolean(req.files?.drawing?.[0]), hasSelection: Boolean(req.files?.selection?.[0]) }); }
+          try { return buildImageEditPrompt({ prompt, mode, model, preserveAlpha, arrowTips, blank: req.body.blank === "true", hasDrawing: Boolean(req.files?.drawing?.[0]), hasSelection: !layerMaskOnly && Boolean(req.files?.selection?.[0]) }); }
           catch (error) { throw Object.assign(error, { status: 400 }); }
         })();
         validateIdeogramImageEditRequest({ prompt: submittedPrompt, quality, editPrecision });
@@ -55,7 +65,7 @@ export function registerImageEditRoutes(app, { limiter, hasFal, getProvider, rea
       if (!jobs.has(key)) {
         if (jobs.size >= 100) throw Object.assign(new Error("The image editor is busy. Try again later."), { status: 429 });
         const job = { fingerprint };
-        job.promise = run(req, { sourceUrl, prompt, mode, quality, provider, model, editPrecision, resolution, sourceAppearance }).finally(() => { job.finished = Date.now(); });
+        job.promise = run(req, { sourceUrl, prompt, mode, quality, provider, model, editPrecision, resolution, sourceAppearance, arrowTips, layerMaskOnly }).finally(() => { job.finished = Date.now(); });
         jobs.set(key, job);
       }
       if (jobs.get(key).fingerprint !== fingerprint) throw Object.assign(new Error("This edit request ID has already been used for a different edit."), { status: 409 });
@@ -63,12 +73,12 @@ export function registerImageEditRoutes(app, { limiter, hasFal, getProvider, rea
     } catch (error) { sendError(res, error, "Image edit failed."); }
   });
 
-  async function run(req, { sourceUrl, prompt, mode, quality, provider, model, editPrecision, resolution, sourceAppearance }) {
+  async function run(req, { sourceUrl, prompt, mode, quality, provider, model, editPrecision, resolution, sourceAppearance, arrowTips, layerMaskOnly }) {
     const nano3 = isNanoBanana3Model(model);
     let source = await readSource(sourceUrl);
     if (sourceAppearance) source = await applyLayerAdjustments(await raster(source.buffer), sourceAppearance);
     const prepared = await prepareImageEdit({ source: source.buffer, drawing: req.files?.drawing?.[0]?.buffer,
-      selection: req.files?.selection?.[0]?.buffer, prompt, mode, model, blank: req.body.blank === "true", preserveAlpha: req.body.preserveAlpha === "true" })
+      selection: req.files?.selection?.[0]?.buffer, prompt, mode, model, arrowTips, layerMaskOnly, blank: req.body.blank === "true", preserveAlpha: req.body.preserveAlpha === "true" })
       .catch((error) => { throw Object.assign(error, { status: 400 }); });
     let generation;
     let generationProvider = provider === "krea" ? "Krea" : provider === "atlas" ? "Atlas Cloud" : "fal.ai";
@@ -91,7 +101,7 @@ export function registerImageEditRoutes(app, { limiter, hasFal, getProvider, rea
           endpoint: generation.endpoint, mode: prepared.preserveAlpha ? "Layer Edit" : `Image Edit: ${mode}`, prompt, submittedPrompt: prepared.submittedPrompt,
           project: { id: req.body.projectId || "node-workspace", name: req.body.projectName || "Node workspace" },
           node: { id: req.body.nodeId, title: req.body.nodeTitle || "Image Edit" },
-          settings: { ...(!nano3 ? { quality } : {}), ...modelSettings, sourceUrl, ...(sourceAppearance ? { sourceAppearance } : {}), maskedEdit: Boolean(prepared.selection), ...(prepared.preserveAlpha ? { preserveAlpha: true, editMethod: mode } : {}), blank: req.body.blank === "true", imageSize: `${prepared.size.width}x${prepared.size.height}` },
+          settings: { ...(!nano3 ? { quality } : {}), ...modelSettings, sourceUrl, ...(sourceAppearance ? { sourceAppearance } : {}), maskedEdit: Boolean(prepared.mask), ...(prepared.preserveAlpha ? { preserveAlpha: true, editMethod: mode } : {}), blank: req.body.blank === "true", imageSize: `${prepared.size.width}x${prepared.size.height}` },
           localImage: item.url, localThumbnail: item.thumbnailUrl, outputFileName: item.fileName, cost });
       } catch { warning = "Image saved, but this run could not be added to History."; }
       return { item, warning };

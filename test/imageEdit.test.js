@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { imageEditSize, imageEditPoint, buildImageEditPrompt } from "../src/imageEdit.js";
+import { imageEditSize, imageEditPoint, buildImageEditPrompt, imageEditArrowTips } from "../src/imageEdit.js";
 import { buildOpenAiImage26FalRequest, openAiImage26Models } from "../src/openAiImage26.js";
 import { prepareImageEdit, finishImageEdit } from "../server/image-edit.js";
 
@@ -10,6 +10,14 @@ const pixel = async (buffer, x, y) => {
   const { data, info } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)];
 };
+
+test("arrow hints use the last point, skip erased tips and taps, and stay in bounds at the image edge", () => {
+  const arrow = { layer: "drawing", tool: "arrow", points: [{ x: 0, y: 0 }, { x: .75, y: .25 }, { x: 1, y: .5 }] };
+  const context = { canvas: { width: 20, height: 10 }, getImageData: (x, y) => ({ data: [0, 0, 0, x === 19 && y === 5 ? 255 : 0] }) };
+  const marks = [arrow, { ...arrow, points: arrow.points.slice(0, 2) }, { ...arrow, points: arrow.points.slice(-1) },
+    { ...arrow, tool: "pen" }, { ...arrow, layer: "selection" }];
+  assert.deepEqual(imageEditArrowTips(marks, context), [{ x: 1, y: .5 }]);
+});
 
 test("edit sizes satisfy the actual Sunburst payload limits across portrait, landscape and tiny images", () => {
   for (const [width, height] of [[1,1], [3,1], [1,3], [1920,1080], [1080,1920], [11162,3072], [4000,6000], [6000,4000], [3840,2160], [5000,1667], [1667,5000], [703,514]]) {

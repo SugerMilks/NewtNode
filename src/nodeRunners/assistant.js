@@ -43,7 +43,7 @@ export async function runAssistantConversation({ node, quickAction, incoming = {
   const { response, data } = await nodeApi.assistantChat({ ...request, ...workflowContextPayload(workflowContext), nodeId: node.id, nodeTitle: node.data.title });
   if (!response.ok) throw new Error(data.error || "Assistant conversation failed.");
   if (!String(data.reply || "").trim()) throw new Error("Assistant returned an empty response. Your current prompt is preserved.");
-  const structured = Object.fromEntries(["reply", "prompt", "brief", "imageAction", "imageJobs"]
+  const structured = Object.fromEntries(["reply", "prompt", "brief", "imageAction", "imageJobs", "freshImage", "settingChanges"]
     .filter(key => Object.hasOwn(data, key)).map(key => [key, data[key]]));
-  return { ...data, ...parseAssistantResponse(structured, request.abilities) };
+  return { ...data, ...parseAssistantResponse(structured, request.abilities, request) };
 }

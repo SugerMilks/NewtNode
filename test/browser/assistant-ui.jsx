@@ -48,6 +48,7 @@ function Harness() {
   const closePreview = () => { setPreview(null); preview?.onReturnToConversation?.(); };
   const update = (id, patch) => {
     setPatches(values => [...values, { id, patch }]);
+    if (id !== node.id) setTargets(values => values.map(item => item.id === id ? { ...item, data: { ...item.data, ...patch } } : item));
     setNode(value => value.id === id ? { ...value, data: { ...value.data, ...patch } } : value);
   };
   React.useEffect(() => {
@@ -73,7 +74,7 @@ function Harness() {
     replace: () => { setNode({ ...initial, id: "new-project-assistant", canvasId: "new-project-canvas" }); setRuns([]); },
     reset: () => { setNode(initial); setTargets([target]); setIncoming(initialIncoming); setMount(value => value + 1); setRuns([]); setPatches([]); }
   };
-  const bodyProps = { node, config, outputPort: config.output[0], incoming,
+  const bodyProps = { node, config, outputPort: config.output[0], incoming, imageModelOptions: ["Nano Banana Pro", "Seedream 5.5"], generationProvider: "fal",
     onUpdate: update, onRun: (submitted, action) => setRuns(values => [...values, { node: submitted, action,
       prepared: isAssistantQuickAction(action) ? prepareAssistantQuickAction(submitted, action, incoming) : null }]),
     running: node.data.status === "running", targets, onPreview: setPreview, workflowContext, hidden,

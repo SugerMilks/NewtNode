@@ -6,7 +6,7 @@ import { formatRunCost } from "../generationPricing.js";
 import { assistantLimits } from "../assistantConversation.js";
 import { fileNameFromLocalUrl, isLocalDraggableMediaUrl, isLocalOutputUrl } from "../mediaAssets.js";
 import { canPinResult } from "../nodeActions.js";
-import { resultRecipe, recipeInputTitle } from "../generationRecipes.js";
+import { hasEditableImageRecipe, resultRecipe, recipeInputTitle } from "../generationRecipes.js";
 import { historyApi } from "../api/newtApi.js";
 import { runAssistantConversation } from "../nodeRunners/assistant.js";
 import { Conversation, Composer } from "./AssistantNodeBody.jsx";
@@ -60,7 +60,7 @@ const display = value => typeof value === "boolean" ? (value ? "On" : "Off") : S
 
 export function RecipeDialog({ item, history, projectId, projectName, close, recreate }) {
   const [record, setRecord] = useState(null);
-  const lookup = item.type === "image" && !item.generationRecipe && isLocalOutputUrl(item.url);
+  const lookup = item.type === "image" && !hasEditableImageRecipe(item) && isLocalOutputUrl(item.url);
   React.useEffect(() => {
     if (!lookup) return;
     let active = true;
@@ -97,7 +97,7 @@ export function RecipeDialog({ item, history, projectId, projectName, close, rec
             input.values.shotPreset, input.values.lensPreset, input.values.typePreset].filter(Boolean).join(" / ")}</span>}
         </div>
       </div>)}
-      {Array.isArray(recipe.missingLabels) && recipe.missingLabels.length > 0 && <p>Recorded references: {recipe.missingLabels.join(", ")}</p>}
+      {Array.isArray(recipe.missingLabels) && recipe.missingLabels.length > 0 && <p className="recipe-note">References to reconnect: {recipe.missingLabels.map(label => label === "MOOD_BOARD.png" ? "Mood Board" : label).join(", ")}</p>}
       {error && <p className="assistant-error" role="alert">{error}</p>}
     </div>
     {!loading && recipe.canRecreate && <footer><button className="assistant-primary" onClick={() => {
