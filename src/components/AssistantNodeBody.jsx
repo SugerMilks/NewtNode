@@ -79,7 +79,7 @@ export function Conversation({ messages, onPreview }) {
   </div>;
 }
 
-export function Composer({ data, busy, update, send, canGeneratePrompt, inspect = false, voice }) {
+export function Composer({ data, busy, update, send, canGeneratePrompt, autoImageModel, inspect = false, voice }) {
   const message = textValue(data.assistantMessage);
   const directGeneration = !message.trim() && canGeneratePrompt;
   const canSend = !busy && !voice?.active && message.length <= assistantLimits.message && (Boolean(message.trim()) || directGeneration);
@@ -95,7 +95,9 @@ export function Composer({ data, busy, update, send, canGeneratePrompt, inspect 
         }} />
       {voice && <MyNewtVoiceButton chat voice={voice} disabled={busy} sendLabel="Send voice message" />}
       {!voice?.active && <button type="submit" className="assistant-icon-button assistant-primary" aria-label={directGeneration ? "Generate from Prompt output" : "Send message"}
-        title={directGeneration ? "Generate the current Prompt output with the connected Image Model's settings and generation count. Each image is billed separately."
+        title={autoImageModel ? (directGeneration ? `Connect ${autoImageModel} and generate one paid image from Prompt.`
+          : `An image request can connect ${autoImageModel} and generate paid images. Questions and prompt-only requests stay in chat.`)
+          : directGeneration ? "Generate the current Prompt output with the connected Image Model's settings and generation count. Each image is billed separately."
           : inspect ? "Send question to Chat Model" : "Send to Chat Model. Visual prompts and explicit image requests can generate paid images with the connected model; questions and prompt-only requests stay in chat."}
         disabled={!canSend}><ArrowUp size={17} aria-hidden="true" /></button>}
   </form>;
@@ -176,8 +178,8 @@ function ConnectedModel({ data, targets, target, busy, update, modelControl }) {
             {missingTarget && <option value={savedTargetId} disabled>Disconnected Image Model</option>}
             {targets.map(item => <option key={item.id} value={item.id}>{modelName(item)}</option>)}
           </select>
-        </label> : target && modelControl ? null : <div className="assistant-field"><span>Connected model</span>
-          <p className="assistant-model-name">{missingTarget ? "Disconnected Image Model" : target ? modelName(target) : "No connected Image Model"}</p>
+        </label> : target && modelControl ? null : <div className="assistant-field"><span>{modelControl?.autoImageModel ? "On request" : "Connected model"}</span>
+          <p className="assistant-model-name">{missingTarget ? "Disconnected Image Model" : target ? modelName(target) : modelControl?.autoImageModel || "No connected Image Model"}</p>
           {missingTarget && targets.length === 1 && <button type="button" className="assistant-action" disabled={busy}
             title={`Use ${modelName(targets[0])}`} onClick={() => update({ assistantTargetId: targets[0].id })}>
             <Check size={14} aria-hidden="true" />Use connected model
@@ -211,7 +213,7 @@ function SettingsPanel({ id, open, data, targets, target, busy, update, modelCon
         <section className="assistant-settings-group" aria-label="Image Actions">
           <h3>Image Actions</h3>
           <AssistantSwitch label="Generate images" checked={data.assistantGenerateImages !== false} disabled={busy}
-            title="A submitted visual prompt or explicit single-image request generates one paid image with the connected Image Model. Questions and prompt-only requests stay in chat."
+            title="An image request generates a paid image. If no Image Model is connected, Chat can add one using your Newt Favorite or the default model."
             onChange={value => update({ assistantGenerateImages: value })} />
           <AssistantSwitch label="Revise images" checked={data.assistantAutoRevise !== false} disabled={busy}
             title="Edit the selected result, or a single attached image before any result is selected. Direct edit requests generate one paid revision with the connected model. Questions and prompt-only edits stay in chat."
@@ -327,7 +329,7 @@ function ConversationDialog({ data, messages, images, selectedImage, targets, ta
       <section className="assistant-dialog-chat" aria-label="Conversation" inert={compact && panelOpen} aria-hidden={compact && panelOpen ? true : undefined}>
         <Conversation messages={messages} onPreview={onPreview} />
         <PromptProposal data={data} busy={busy} update={update} />
-        <Composer data={data} busy={busy} update={update} send={send} canGeneratePrompt={canGeneratePrompt} voice={voice} />
+        <Composer data={data} busy={busy} update={update} send={send} canGeneratePrompt={canGeneratePrompt} autoImageModel={modelControl?.autoImageModel} voice={voice} />
         {voice.error && <p className="assistant-error" role="alert">{voice.error}</p>}
         {textValue(data.assistantMessage).length > assistantLimits.message && <p className="assistant-error" role="alert">Shorten your message to {assistantLimits.message} characters before sending.</p>}
         {data.error && <p className="assistant-error" role="alert">{data.error}</p>}
@@ -372,7 +374,7 @@ function AssistantBody({ node, config, outputPort, incoming = {}, onUpdate, onRu
     const patch = assistantLinkedImagePatch(node, targets, chosen);
     if (Object.keys(patch).length) onUpdate(node.id, patch);
   };
-  const canGeneratePrompt = Boolean(target && target.data.status !== "running" && !target.data.outpaintBusy
+  const canGeneratePrompt = Boolean((modelControl?.autoImageModel || (target && target.data.status !== "running" && !target.data.outpaintBusy))
     && textValue(data.resultText).trim() && !textValue(data.assistantProposal).trim());
   const send = voiceDraft => {
     if (voiceDraft && !busy) return onRun(node, "assistant-chat", voiceDraft);

@@ -12,6 +12,7 @@ import { copyCanvasGraph } from "../src/projectCanvases.js";
 import { nodeApi } from "../src/api/newtApi.js";
 import { runImageModelGeneration } from "../src/nodeRunners/mediaModels.js";
 import { runAssistantConversation } from "../src/nodeRunners/assistant.js";
+import { processAssistantConversation } from "../server/assistant-conversation.js";
 import { hasBatchInputs } from "../src/batchNode.js";
 
 const source = readFileSync(new URL("../src/NodeEditor.jsx", import.meta.url), "utf8");
@@ -21,6 +22,7 @@ const helpers = ["assistantWorkspace", "assistantRevisionSource", "normalizeEdit
 helpers.push("assistantModelCommand", "assistantRenderInputs", "imageModelSelectionPatch", "isAutoImageAspectRatio", "imageModelAutoAspectInputUrls");
 helpers.push("assistantControlScope", "validatedSettingChanges", "planAssistantSettings", "syncDirectorWardrobes", "hasCameraPreset", "styleOutputEnabled");
 helpers.push("assistantControlAdditions", "estimatedNodeRect", "isPaletteGrade", "normalizeStyleGradePresetName", "gradePromptPiece", "libraryLookPrompt");
+helpers.push("assistantRequestsImageModel", "assistantNewModelChoice", "assistantPendingModel", "sameAssistantContext");
 const previewSyncSource = source.slice(source.indexOf("  function syncConnectedPreviewNodes("), source.indexOf("  function captureEditorStill("));
 const compiled = buildSync({ stdin: { contents: `${source}\n${previewSyncSource}\nexport { ${helpers.join(", ")} };`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "jsx" },
   bundle: true, write: false, platform: "node", format: "cjs", packages: "external", jsx: "automatic", define: { "import.meta.env": "{}" }, external: ["/newt-mark.png"], loader: { ".css": "empty" } });
@@ -776,6 +778,34 @@ for (const action of ["assistant-describe", "assistant-improve-prompt", "assista
   assert.equal(data.assistantBusy, false);
 });
 
+test("Describe prioritizes the user's exclusions in the vision request and only publishes text", async t => {
+  const original = assistantNode({ text: "Describe the image but without any of the people.",
+    assistantBrief: "Earlier portrait of a couple. Keep the warm lighting.", resultText: "Two people in a cafe." });
+  const reference = { id: "reference", type: "image", data: { resultUrl: "/uploads/cafe.png" } };
+  const scene = "Warm afternoon light falls across a quiet cafe with tall windows and oak tables.";
+  t.mock.method(nodeApi, "assistantChat", async request => ({
+    response: { ok: true },
+    data: await processAssistantConversation(request, { runMediaDescriptionLlm: async ({ prompt, inputs }) => {
+      const payload = JSON.parse(prompt.split("\n\n").at(-1));
+      assert.equal(payload.originalBrief, original.data.text);
+      assert.equal(payload.brief, original.data.assistantBrief);
+      assert.match(payload.message, /Omit excluded subjects entirely from prompt/);
+      assert.ok(!payload.message.includes(original.data.text), "The full brief is supplied once, not copied into the shorter message");
+      assert.deepEqual(inputs.map(item => item.url), [reference.data.resultUrl]);
+      assert.equal(payload.abilities.generate || payload.abilities.autoRevise || payload.abilities.imageSets, false);
+      return { text: JSON.stringify({ reply: "Here is the setting.", prompt: scene, brief: "", imageAction: "none" }) };
+    } })
+  }));
+  const h = coordinator([original, reference, revisionTarget], [
+    wire("reference", "smart", "imageIn", "imageOut"), wire("smart", "model", "promptIn")
+  ], { runAssistantConversation });
+  const outcome = await h.run(h.get("smart"), "assistant-describe");
+  assert.equal(outcome.status, "complete", outcome.error?.stack);
+  assert.equal(h.get("smart").data.resultText, scene);
+  assert.equal(h.get("smart").data.assistantMessage, original.data.assistantMessage);
+  assert.deepEqual(h.get("model"), revisionTarget);
+});
+
 test("invalid quick action fails before submission and releases request state", async () => {
   const original = assistantNode({ resultText: " \n " });
   for (const action of ["assistant-describe", "assistant-improve-prompt"]) {
@@ -922,6 +952,113 @@ const addedControls = [
   { target: "style1", field: "gradePreset", value: "Warm Grade", quote: "warm grade" }
 ];
 const newControlsMessage = "Change the camera to low angle and 35mm, set the style to Anime with a warm grade.";
+
+const newChat = (message, data = {}) => assistantNode({ assistantMessage: message, assistantProposal: "", assistantImages: [], assistantSelectedImageId: "", ...data });
+const newt = { id: "private-agent", type: "myNewt", canvasId: "other", data: { favoriteImageModel: "Nano Banana 3" } };
+const chatModels = ["Nano Banana Pro", "Nano Banana 3", "Seedream 5.5"];
+
+test("Chat creates the Favorite, Camera and Style in one Undo and renders the first image from the new wires", async t => {
+  const chat = newChat(newControlsMessage + " Set resolution to 4K and generate an image of a pavilion.");
+  const renders = [], snapshots = [];
+  t.mock.method(nodeApi, "assistantChat", async request => ({
+    response: { ok: true },
+    data: await processAssistantConversation(request, { runTextLlm: async ({ prompt, systemPrompt }) => {
+      const input = JSON.parse(prompt.split("\n\n").at(-1));
+      assert.equal(input.workspace.imageTarget, "onRequest");
+      assert.deepEqual(input.workspace.destinations, []);
+      assert.equal(input.abilities.generate, true);
+      assert.match(systemPrompt, /onRequest/);
+      assert.doesNotMatch(prompt, /private-agent/);
+      assert.equal(input.generationContext.settings.targets.image.current.model, "Nano Banana 3");
+      assert.equal(h.nodesRef.current.length, 2);
+      assert.equal(h.edgesRef.current.length, 0);
+      return { text: JSON.stringify({ ...generateReply, settingChanges: [...addedControls,
+        { target: "image", field: "resolution", value: "4K", quote: "resolution to 4K" }] }) };
+    } })
+  }));
+  const h = coordinator([chat, newt], [], {
+    enabledImageModels: chatModels, runAssistantConversation, deferUpdates: true,
+    pushUndoSnapshot: (owner, nodes) => snapshots.push({ owner, nodes, edges: h.edgesRef.current }),
+    runImageModelGeneration: async request => { renders.push(request); return [{ type: "image", url: "/outputs/first.png" }]; }
+  });
+  const result = await h.run(h.get("smart"), "assistant-chat");
+  assert.equal(result.status, "complete", result.error?.stack);
+  h.flushUpdates();
+  assert.deepEqual(snapshots, [{ owner: "canvas", nodes: [chat, newt], edges: [] }]);
+  assert.equal(renders.length, 1);
+  assert.equal(renders[0].node.data.model, "Nano Banana 3");
+  assert.equal(renders[0].node.data.resolution, "4K");
+  assert.match(renders[0].prompt, /35mm.*low angle/is);
+  assert.match(renders[0].prompt, /Stylized anime illustration/i);
+  const model = h.get(renders[0].node.id);
+  assert.equal(model.data.title, "Image Model");
+  assert.equal(model.canvasId, chat.canvasId);
+  assert.ok(model.x > editor.estimatedNodeRect(chat).right);
+  assert.equal(model.data.resultUrl, "/outputs/first.png");
+  assert.equal(h.get("smart").data.assistantImages[0].targetId, model.id);
+  assert.equal(h.edgesRef.current.length, 3);
+  const restored = editor.normalizeEditorGraph(...roundtrip([h.nodesRef.current, h.edgesRef.current, []]));
+  const inputs = editor.buildIncomingByNode(restored.nodes, restored.edges)[model.id];
+  assert.equal(inputs.promptIn[0].source.id, chat.id);
+  assert.equal(inputs.promptIn[0].edge.color, editor.getNodeConfig("text").output[0].color);
+  assert.equal(inputs.cameraIn.length, 1);
+  assert.equal(inputs.styleIn.length, 1);
+});
+
+for (const [message, expected] of [
+  ["Generate an image of a pavilion", "Nano Banana Pro"],
+  ["Use Seedream 5.5 to create an image of a pavilion", "Seedream 5.5"],
+  ["", "Nano Banana 3"]
+]) test("Chat creates one model and reuses it: " + (message || "direct Prompt arrow"), async () => {
+  const calls = [];
+  const h = coordinator([newChat(message), ...(expected === "Nano Banana Pro" ? [] : [newt])], [], {
+    enabledImageModels: chatModels,
+    runAssistantConversation: async () => generateReply,
+    runImageModelGeneration: async request => { calls.push(request.node); return [{ type: "image", url: `/outputs/${calls.length}.png` }]; }
+  });
+  const run = () => h.run(h.get("smart"), message ? "assistant-chat" : "assistant-generate-prompt");
+  const first = await run();
+  assert.equal(first.status, "complete", first.error?.stack);
+  h.get("smart").data.assistantMessage = message ? "Generate another image" : "";
+  const second = await run();
+  assert.equal(second.status, "complete", second.error?.stack);
+  assert.deepEqual(calls.map(node => node.data.model), [expected, expected]);
+  assert.equal(calls[0].id, calls[1].id);
+  assert.equal(h.edgesRef.current.length, 1);
+  assert.equal(h.get(calls[0].id).data.resultItems.length, 2);
+});
+
+for (const mode of ["clarification", "help", "prompt", "disabled", "muted", "locked", "stale", "unavailable", "provider", "rewired", "favorite changed", "context changed", "invalid settings"]) {
+  test("Chat does not create a model or render for " + mode, async () => {
+    const chat = newChat(({ help: "How do I generate an image?", prompt: "Write a prompt to generate an image" })[mode] || "Generate an image of a pavilion", {
+      assistantGenerateImages: mode !== "disabled", assistantTargetId: mode === "stale" ? "deleted" : ""
+    });
+    const muted = { ...revisionTarget, data: { ...revisionTarget.data, nodeDisabled: true } };
+    let renders = 0, snapshots = 0;
+    const h = coordinator([chat, newt, muted], mode === "muted" ? [controlWires[0]] : [], {
+      enabledImageModels: mode === "unavailable" ? ["Nano Banana Pro"] : chatModels,
+      generationProvider: mode === "provider" ? "atlas" : "fal",
+      groupView: { lockedIds: new Set(mode === "locked" ? [chat.id] : []) },
+      pushUndoSnapshot: () => snapshots++,
+      runAssistantConversation: async request => {
+        if (mode === "rewired") h.edgesRef.current.push(controlWires[0]);
+        if (mode === "favorite changed") h.get(newt.id).data.favoriteImageModel = "Seedream 5.5";
+        if (mode === "context changed") h.get("smart").data.text = "Keep the original scene.";
+        if (mode === "clarification") return { reply: "Which location?", prompt: "", brief: "", imageAction: "none" };
+        if (mode === "invalid settings") return { ...generateReply, settingChanges: addedControls };
+        return generateReply;
+      },
+      runImageModelGeneration: async () => { renders++; return []; }
+    });
+    const result = await h.run(h.get("smart"), "assistant-chat");
+    assert.equal(result.status, mode === "clarification" ? "complete" : "error");
+    assert.equal(h.nodesRef.current.length, 3);
+    assert.equal(h.edgesRef.current.length, ["muted", "rewired"].includes(mode) ? 1 : 0);
+    assert.equal(renders, 0);
+    assert.equal(snapshots, 0);
+    assert.equal(h.get("smart").data.assistantRequestId || "", "");
+  });
+}
 
 for (const render of [false, true]) test("Chat creates one Camera and Style on the selected model, persists, then reuses them" + (render ? " with an immediate render" : ""), async t => {
   const target = { ...revisionTarget, canvasId: "canvas", x: 1250, y: 20 };
@@ -1252,6 +1389,32 @@ test("externally generated images become conversation/revision sources without c
   assert.equal(h.get("smart").data.assistantConversation.at(-3).imageUrl, "/outputs/external-2.png");
 });
 
+for (const timing of ["chat", "aspect"]) test(`editing Context during ${timing} stops a stale selected-image revision`, async () => {
+  let submissions = 0;
+  const h = coordinator([assistantNode({ assistantProposal: "" }), revisionTarget], [wire("smart", "model", "promptIn")], {
+    runAssistantConversation: async () => {
+      if (timing === "chat") h.get("smart").data.text = "Keep the original colors.";
+      return revisionReply;
+    },
+    resolveImageModelAspectRatio: async () => {
+      if (timing === "aspect") h.get("smart").data.assistantBrief = "Use muted colors.";
+      return "1:1";
+    },
+    runImageModelGeneration: async () => { submissions++; return []; }
+  });
+  const outcome = await h.run(h.get("smart"), "assistant-chat");
+  assert.equal(outcome.status, "error");
+  assert.match(outcome.error.message, /Context changed/);
+  assert.equal(submissions, 0);
+  const data = h.get("smart").data;
+  assert.equal(data.assistantRequestId, "");
+  if (timing === "chat") {
+    assert.equal(data.text, "Keep the original colors.");
+    assert.equal(data.resultText, "Approved prompt");
+    assert.equal(data.assistantMessage, "Make it blue");
+  } else assert.equal(data.assistantBrief, "Use muted colors.");
+});
+
 for (const timing of ["chat", "aspect"]) test(`a connected model selection change during ${timing} blocks a stale revision`, async () => {
   const node = assistantNode({ assistantProposal: "", assistantImages: [], assistantSelectedImageId: "" });
   const target = { ...revisionTarget, data: { ...revisionTarget.data, resultUrl: "/outputs/one.png",
@@ -1329,7 +1492,7 @@ for (const sourceType of ["selected", "attachment", "text-only"]) test(`distinct
   assert.match(data.assistantConversation.find(turn => turn.content.includes("billed individually")).content, /Creating 3 separate images/);
 });
 
-for (const failure of ["provider", "stop", "model", "input", "source", "ability", "project"]) test(`partial set preserves results and stops remaining work on ${failure}`, async () => {
+for (const failure of ["provider", "stop", "model", "input", "context", "source", "ability", "project"]) test(`partial set preserves results and stops remaining work on ${failure}`, async () => {
   const node = assistantNode({ assistantProposal: "" }), ref = { id: "ref", type: "image", data: { resultUrl: "/uploads/group.png" } };
   let calls = 0, h;
   h = coordinator([node, revisionTarget, ref], [wire("smart", "model", "promptIn"), wire("ref", "smart", "imageIn", "imageOut")], {
@@ -1341,6 +1504,7 @@ for (const failure of ["provider", "stop", "model", "input", "source", "ability"
         if (failure === "stop") h.get("smart").data.assistantSetStop = true;
         if (failure === "model") h.get("model").data.resolution = "4K";
         if (failure === "input") h.get("ref").data.resultUrl = "/uploads/different.png";
+        if (failure === "context") h.get("smart").data.assistantBrief = "A different direction.";
         if (failure === "source") {
           h.get("smart").data.assistantImages = [...h.get("smart").data.assistantImages, { id: "new-selection", url: "/outputs/elsewhere.png" }];
           h.get("smart").data.assistantSelectedImageId = "new-selection";

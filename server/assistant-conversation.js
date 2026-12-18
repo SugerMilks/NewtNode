@@ -40,7 +40,7 @@ export async function processAssistantConversation(request, {
     : { frames: [], videos: [] };
   const prompt = buildAssistantPrompt(request, review.frames);
   const options = {
-    prompt, systemPrompt: assistantInstructions(await assistantKnowledge(request)),
+    prompt, systemPrompt: assistantInstructions(await assistantKnowledge(request), request),
     ...(request.quickAction ? models.quick : models.chat),
     responseMimeType: "application/json", reasoningEffort: "low",
     route: "assistant-chat"

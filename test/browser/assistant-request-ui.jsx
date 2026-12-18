@@ -29,13 +29,16 @@ const edges = [
 const delay = () => new Promise(resolve => setTimeout(resolve, 30));
 
 export function AssistantRequestHarness() {
-  const [nodes, setProjectNodes] = React.useState(() => new URLSearchParams(location.search).has("attached")
+  const params = new URLSearchParams(location.search);
+  const [nodes, setProjectNodes] = React.useState(() => params.has("noModel")
+    ? [initial[0], { id: "agent", type: "myNewt", canvasId: "qa", data: { favoriteImageModel: "Seedream 5.5" } }]
+    : params.has("attached")
     ? initial.map(node => node.id === "assistant" ? { ...node, data: { ...node.data,
       assistantImages: [], assistantSelectedImageId: "" } } : node)
     : initial);
   const [outcome, setOutcome] = React.useState(null);
   const [fail, setFail] = React.useState(false);
-  const nodesRef = React.useRef(nodes), edgesRef = React.useRef(new URLSearchParams(location.search).has("emptyControls")
+  const nodesRef = React.useRef(nodes), edgesRef = React.useRef(params.has("noModel") ? [] : params.has("emptyControls")
     ? edges.filter(edge => !["cameraIn", "styleIn"].includes(edge.to.port)) : edges);
   const assistantScopeRef = React.useRef("qa-project"), assistantRunsRef = React.useRef(new Set());
   const calls = React.useRef([]);
@@ -111,7 +114,7 @@ export function AssistantRequestHarness() {
     <button onClick={acceptEdit}>Accept simulated Advanced Edit</button>
     <button onClick={run} disabled={nodes[0].data.status === "running"}>Send image revision</button>
     <button onClick={runSet} disabled={nodes[0].data.status === "running"}>Send image set</button>
-    {["Switch to Seedream 5.5", "Use Seedream 5.5 to create a desert at night", "Switch to Nano Banana 3", "Set 2K and a 50mm lens", "Use a warm grade"].map(message =>
+    {["Switch to Seedream 5.5", "Use Seedream 5.5 to create a desert at night", "create a desert at night", "Switch to Nano Banana 3", "Set 2K and a 50mm lens", "Use a warm grade"].map(message =>
       <button key={message} onClick={async () => {
         setOutcome(null);
         controller.update("assistant", { assistantMessage: message, assistantProposePrompt: true });

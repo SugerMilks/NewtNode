@@ -63,9 +63,11 @@ test("diagnose unavailable targets separately from switches and image sources wi
 test("workflow help cannot publish prompts, overwrite the brief or cause a render even if the model asks", async () => {
   const message = "How do I compare two generated images?";
   const node = { ...chat, data: { ...chat.data, assistantMessage: message, assistantBrief: "Keep the setting", resultText: "Approved" } };
-  const result = await processAssistantConversation({ message, workspace: ready, abilities, turnMode: "creative" }, {
+  const result = await processAssistantConversation({ message, workspace: ready, abilities, turnMode: "creative",
+    originalBrief: "Generate an image and change the model.", brief: node.data.assistantBrief }, {
     runTextLlm: async ({ prompt, systemPrompt }) => {
       assert.match(systemPrompt, /Preview > Compare uses two/);
+      assert.match(systemPrompt, /overrides Context only where they conflict/);
       for (const { type, label } of nodeTypeDefinitions) assert.ok(systemPrompt.includes(type + " = " + label + ": "));
       assert.doesNotMatch(systemPrompt, /No further instructions available/);
       const input = JSON.parse(prompt.split("\n\n").at(-1));

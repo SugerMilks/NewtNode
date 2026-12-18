@@ -77,6 +77,21 @@ test("Chat requires settings support and rechecks the model-specific choices ret
   await assert.rejects(run(), /Could not verify/);
 });
 
+test("on-request models require backend support and an explicit image request", async t => {
+  const workspace = { imageTarget: "onRequest", destinations: [] };
+  const routes = { assistantConversation: true, assistantWorkspace: true, assistantImageGeneration: true, assistantFreshImages: true };
+  const calls = mockChat(t, { ...response, imageAction: "generate" }, routes);
+  const run = message => runAssistantConversation({ node: assistant({ assistantMessage: message }), canGenerate: true, workspace });
+  await assert.rejects(run("Generate an image of a lighthouse"), /Restart NewtNode to activate automatic Image Model/);
+  assert.equal(calls.length, 1);
+  routes.assistantImageModelCreation = true;
+  assert.equal((await run("Generate an image of a lighthouse")).imageAction, "generate");
+  for (const text of ["How do I generate an image?", "Write a prompt to generate an image", "Set the camera to 50mm",
+    "A lighthouse", "Do not generate an image", "Generate a video", "Generate a prompt for an image"]) {
+    assert.equal((await run(text)).imageAction, "none", text);
+  }
+});
+
 test("independent generations clear stale context without removing earlier versions or overriding disabled abilities", async t => {
   const node = assistant({ assistantMessage: "Now a glass pavilion at sunrise", assistantImages: [selected] });
   const reply = { ...response, prompt: "Glass pavilion at sunrise", brief: "", imageAction: "generate", freshImage: true, imageJobs: [] };
@@ -349,6 +364,40 @@ for (const action of ["assistant-describe", "assistant-improve-prompt"]) test(`$
   else assert.equal(sent.textInputs[0].text, "A tree by a lake");
   assert.ok(!sent.message.includes("Make the coat blue"));
   assert.equal(node.data.assistantProposePrompt, false);
+});
+
+for (const local of [true, false]) test(`Improve Prompt sends Context with the ${local ? "local Prompt" : "connected Text"} source`, async t => {
+  const calls = mockChat(t);
+  const source = "A cafe full of people, with a sign reading OPEN.";
+  const node = assistant({ resultText: local ? source : "", text: "Leave out all the people.",
+    assistantBrief: "Preserve the lettering and warm light." });
+  const incoming = { textIn: [connection({ type: "plainText", data: { text: local ? "Other idea" : source } })] };
+  const prepared = prepareAssistantQuickAction(node, "assistant-improve-prompt", incoming);
+  await runAssistantConversation({ node: prepared.node, quickAction: prepared.action, incoming: prepared.incoming });
+  const sent = JSON.parse(calls.at(-1).options.body);
+  assert.equal(sent.originalBrief, node.data.text);
+  assert.equal(sent.brief, node.data.assistantBrief);
+  assert.equal(sent.currentPrompt, local ? source : "");
+  assert.deepEqual(sent.textInputs.map(item => item.text), local ? [] : [source]);
+  assert.match(sent.message, /Context take priority/);
+  assert.ok(!sent.message.includes(sent.originalBrief));
+  assert.equal(sent.abilities.generate || sent.abilities.autoRevise || sent.abilities.imageSets, false);
+});
+
+test("Revisions send both Context briefs separately from the overriding note and current prompt", async t => {
+  const calls = mockChat(t);
+  const node = assistant({ resultText: "A quiet cafe with a sign reading OPEN.", text: "Exclude people and cars. Keep warm lighting.",
+    assistantBrief: "Keep the sign lettering exact.", assistantRevisionNote: "Bring back one person by the window." });
+  const prepared = prepareAssistantQuickAction(node, "assistant-revise-prompt");
+  await runAssistantConversation({ node: prepared.node, quickAction: prepared.action, incoming: prepared.incoming });
+  const sent = JSON.parse(calls.at(-1).options.body);
+  assert.equal(sent.quickAction, "assistant-improve-prompt");
+  assert.equal(sent.originalBrief, node.data.text);
+  assert.equal(sent.brief, node.data.assistantBrief);
+  assert.equal(sent.currentPrompt, node.data.resultText);
+  assert.ok(sent.message.endsWith("Revision note:\n" + node.data.assistantRevisionNote));
+  assert.ok(!sent.message.includes(sent.originalBrief) && !sent.message.includes(sent.brief));
+  assert.equal(sent.abilities.generate || sent.abilities.autoRevise || sent.abilities.imageSets, false);
 });
 
 for (const useReferences of [false, true]) test(`Improve Prompt sends full output as the source with references=${useReferences}`, async t => {

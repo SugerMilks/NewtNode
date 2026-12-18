@@ -50,6 +50,22 @@ test("Describe uses connected visuals instead of a saved selected result and pre
   assert.deepEqual(original, before);
 });
 
+test("Describe adds direction only for nonblank Context, not the draft, Prompt, history or wired Text", () => {
+  const describe = data => prepareAssistantQuickAction(node(data), "assistant-describe", {
+    videoIn: [{}], ...connectedText("Omit the skyline")
+  }).node.data.assistantMessage;
+  const standard = describe({ text: undefined });
+  assert.match(standard, /subject, composition, lighting, color, style and visible details/);
+  assert.doesNotMatch(standard, /originalBrief|Working brief|Omit the skyline/);
+  assert.equal(describe({ text: " \n ", assistantBrief: "\t" }), standard);
+  for (const data of [{ text: "Focus on the lighting" }, { text: "", assistantBrief: "Only describe the architecture" }]) {
+    const directed = describe(data);
+    assert.ok(directed.startsWith(standard));
+    assert.match(directed, /Context take priority/);
+    assert.match(directed, /originalBrief .*first.*brief \(Working brief\)/);
+  }
+});
+
 test("Describe explicitly enables connected visual context and includes video limitations", () => {
   const prepared = prepareAssistantQuickAction(node({ assistantUseReferences: false }), "assistant-describe", { videoIn: [{}] });
   assert.equal(prepared.node.data.assistantUseReferences, true);
@@ -128,16 +144,48 @@ test("Improve Prompt prioritizes Prompt output without changing connected text o
   }
 });
 
+test("Improve Prompt follows either Context brief and keeps the default instructions when both are blank", () => {
+  const improve = data => prepareAssistantQuickAction(node(data), "assistant-improve-prompt", connectedText()).node.data.assistantMessage;
+  const standard = improve({ text: undefined });
+  assert.match(standard, /original brief and earlier conversation are background only/);
+  assert.equal(improve({ text: " \n ", assistantBrief: "\t" }), standard);
+  for (const data of [{ text: "Exclude the crowd" }, { text: "", assistantBrief: "Use watercolor" }]) {
+    const instruction = improve(data);
+    assert.match(instruction, /Context take priority over conflicting details in the source prompt/);
+    assert.match(instruction, /originalBrief .*first.*brief \(Working brief\)/);
+    assert.match(instruction, /Omit excluded subjects entirely/);
+    assert.doesNotMatch(instruction, /background only/);
+  }
+});
+
+test("Revisions apply either Context brief below the newest note and leave blank Context unchanged", () => {
+  const revise = data => prepareAssistantQuickAction(node({ ...data, assistantRevisionNote: "Keep the crowd." }), "assistant-revise-prompt").node.data.assistantMessage;
+  const standard = revise({ text: undefined });
+  assert.equal(revise({ text: " \n ", assistantBrief: "\t" }), standard);
+  assert.match(standard, /Use the brief, conversation and visuals only as context/);
+  for (const data of [{ text: "Exclude the crowd" }, { text: "", assistantBrief: "Use watercolor" }]) {
+    const instruction = revise(data);
+    assert.match(instruction, /newest note wins all conflicts, even with Context/);
+    assert.match(instruction, /originalBrief first, then brief.*over prompt, chat and visuals/);
+    assert.match(instruction, /Omit still-excluded subjects without negations/);
+    assert.ok(instruction.endsWith("Revision note:\nKeep the crowd."));
+  }
+});
+
 test("Revisions require a published prompt and a bounded note, independent of other drafts", () => {
   const prepare = data => prepareAssistantQuickAction(node(data), "assistant-revise-prompt", connectedText());
   assert.throws(() => prepare({ resultText: " ", assistantRevisionNote: "Fog", assistantProposal: "Pending" }), /Add a prompt/);
   assert.throws(() => prepare({ assistantRevisionNote: "  " }), /Add a revision note/);
   assert.throws(() => prepare({ assistantRevisionNote: "x".repeat(revisionNoteLimit + 1) }), /Shorten/);
-  const prepared = prepare({ assistantRevisionNote: "x".repeat(revisionNoteLimit) });
-  const request = normalizeAssistantRequest({ quickAction: prepared.action, message: prepared.node.data.assistantMessage,
-    abilities: { generate: true, autoRevise: true, imageSets: true } });
-  assert.equal(request.abilities.generate || request.abilities.autoRevise || request.abilities.imageSets, false);
-  assert.equal(prepared.incoming.textIn, undefined);
+  const note = "x".repeat(revisionNoteLimit);
+  for (const text of ["", "Keep warm lighting."]) {
+    const prepared = prepare({ text, assistantRevisionNote: note });
+    const request = normalizeAssistantRequest({ quickAction: prepared.action, message: prepared.node.data.assistantMessage,
+      abilities: { generate: true, autoRevise: true, imageSets: true } });
+    assert.ok(request.message.endsWith("Revision note:\n" + note));
+    assert.equal(request.abilities.generate || request.abilities.autoRevise || request.abilities.imageSets, false);
+    assert.equal(prepared.incoming.textIn, undefined);
+  }
 });
 
 test("Revisions update only the submitted prompt and clear only its matching note", () => {
@@ -153,6 +201,11 @@ test("Revisions update only the submitted prompt and clear only its matching not
   assert.equal(patch.assistantRevisionNote, "");
   assert.equal(patch.assistantMessage, undefined);
   assert.equal(finish({ assistantRevisionNote: "Next note" }).assistantRevisionNote, undefined);
+  for (const change of [{ text: "New original brief" }, { assistantBrief: "New working brief" }]) {
+    const stale = finish(change);
+    assert.equal(stale.assistantConversation.at(-1).prompt, result.prompt);
+    for (const key of ["resultText", "assistantProposal", "assistantBrief", "assistantRevisionNote"]) assert.equal(stale[key], undefined, key);
+  }
   for (const stale of [finish({ resultText: "Manual edit" }), finish({ assistantProposal: "Newer proposal" }),
     finish({}, { ...result, prompt: "" })]) {
     assert.equal(stale.resultText, undefined);

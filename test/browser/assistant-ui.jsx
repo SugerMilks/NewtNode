@@ -85,6 +85,7 @@ function Harness() {
   return <main style={{ padding: 16 }} onContextMenu={canvasContextMenu}>
     <FullResolutionImageContextMenu />
     {IntegratedNodeCard ? <IntegratedNodeCard key={mount} {...bodyProps} incomingByNode={{ [node.id]: incoming }} assistantTargets={targets} onPreviewOpen={setPreview}
+      autoImageModel={new URLSearchParams(location.search).has("onRequest") ? "Seedream 5.5" : undefined}
       onDragStart={() => {}} onRemove={() => {}} selected={false} /> : <article className="node-card text" style={{ position: "relative" }}>
       <header className="node-title" style={{ padding: "12px 18px" }}>Chat Model</header>
       <AssistantNodeBody key={mount} {...bodyProps} />

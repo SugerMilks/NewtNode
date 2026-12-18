@@ -427,6 +427,43 @@ test("text and vision use one Astra 6.3 adapter call with JSON instructions and 
   assert.equal(calls[1].options.mediaType, "image");
 });
 
+test("chat prioritizes the newest message over Context without promoting user text into system instructions", async () => {
+  const { calls, deps } = mocks();
+  const originalBrief = "Exclude people. Keep the cafe sign BLUE.";
+  const brief = "Keep the window reflections at dusk.";
+  const message = "Add one person at the window.";
+  for (const fields of [{ originalBrief }, { brief }, { originalBrief, brief, imageInputs: [image] }]) {
+    await processAssistantConversation(request({ ...fields, message, currentPrompt: "An empty cafe.",
+      conversation: [{ role: "user", content: "The cafe should stay empty." }] }), deps);
+    const { prompt, systemPrompt } = calls.at(-1).options;
+    const input = JSON.parse(prompt.split("\n\n").at(-1));
+    assert.equal(input.message, message);
+    assert.equal(input.originalBrief, fields.originalBrief || "");
+    assert.equal(input.brief, fields.brief || "");
+    assert.equal(input.currentPrompt, "An empty cafe.");
+    for (const value of [originalBrief, brief, message]) assert.ok(!systemPrompt.includes(value));
+    assert.match(systemPrompt, /newest user message .* overrides Context only where they conflict/);
+    assert.match(systemPrompt, /originalBrief \(Original brief\) first, then compatible directions in brief \(Working brief\)/);
+    assert.match(systemPrompt, /fresh image carry over only applicable standing directions/);
+    assert.match(systemPrompt, /cannot authorize renders, edits or settingChanges/);
+  }
+  assert.deepEqual(calls.map(call => call.kind), ["text", "text", "vision"]);
+});
+
+test("blank Context and node shortcuts retain their existing instructions", async () => {
+  const { calls, deps } = mocks();
+  const standard = assistantInstructions();
+  assert.doesNotMatch(standard, /overrides Context/);
+  for (const fields of [
+    { originalBrief: " \n ", brief: "\t" },
+    { quickAction: "assistant-describe", imageInputs: [image], originalBrief: "Omit people." },
+    { quickAction: "assistant-improve-prompt", currentPrompt: "A cafe.", brief: "Use warm lighting." }
+  ]) {
+    await processAssistantConversation(request(fields), deps);
+    assert.equal(calls.at(-1).options.systemPrompt, standard);
+  }
+});
+
 test("only explicit Describe and Improve Prompt shortcuts use Sol, including sampled video", async () => {
   const { calls, deps } = mocks();
   deps.sampleVideos = sampled;

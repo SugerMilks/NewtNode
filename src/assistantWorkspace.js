@@ -56,7 +56,7 @@ export function normalizeAssistantWorkspace(value) {
   return {
     inputs: Object.fromEntries(["textIn", "imageIn", "videoIn"].map(port => [port, count(value.inputs?.[port])])),
     switches: Object.fromEntries(switches.map(key => [key, value.switches?.[key] === true])),
-    imageTarget: ["none", "choose", "disconnected", "selected", "busy", "unavailable"].includes(value.imageTarget) ? value.imageTarget : "unknown",
+    imageTarget: ["none", "choose", "disconnected", "selected", "busy", "unavailable", "onRequest"].includes(value.imageTarget) ? value.imageTarget : "unknown",
     revisionSource: ["selected", "single attachment", "none"].includes(value.revisionSource) ? value.revisionSource : "unknown",
     pendingProposal: value.pendingProposal === true,
     moreDestinations: value.moreDestinations === true,

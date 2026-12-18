@@ -851,6 +851,30 @@ try {
   assert.deepEqual(nextEdit.imageCalls.at(-1).references.map(item => item.url), [desert.url, "/uploads/board-second.png"]);
   assert.equal(nextEdit.nodes[0].data.assistantImages.at(-1).parentImageId, desert.id);
   await page.screenshot({ path: path.join(directory, "request-lifecycle.png") });
+  await page.goto("http://127.0.0.1:" + vite.httpServer.address().port + "/test/browser/assistant-ui.html?integrated=1&onRequest=1");
+  await open.waitFor();
+  await page.evaluate(() => window.assistantUiQa.setTargets([]));
+  await patch({ resultText: "A pavilion", assistantMessage: "", assistantProposal: "" });
+  await open.click();
+  await setSettings(true);
+  assert.equal(await settings.locator(".assistant-model-name").innerText(), "Seedream 5.5");
+  assert.equal((await qa()).runs.length, 0);
+  await setSettings(false);
+  assert.match(await button("Generate from Prompt output").getAttribute("title"), /Seedream 5.5/);
+  await button("Generate from Prompt output").click();
+  assert.equal((await qa()).runs.at(-1).action, "assistant-generate-prompt");
+  await page.goto("http://127.0.0.1:" + vite.httpServer.address().port + "/test/browser/assistant-ui.html?integrated=1&requests=1&noModel=1");
+  const firstImage = await sendCommand("create a desert at night");
+  const createdModel = firstImage.nodes.find(node => node.type === "imageModel");
+  assert.equal(firstImage.imageCalls.length, 1);
+  assert.equal(firstImage.imageCalls[0].model, "Seedream 5.5");
+  assert.equal(createdModel.data.resultUrl, firstImage.nodes[0].data.assistantImages.at(-1).url);
+  assert.deepEqual(firstImage.edges[0].from, { nodeId: "assistant", port: "promptOut" });
+  assert.deepEqual(firstImage.edges[0].to, { nodeId: createdModel.id, port: "promptIn" });
+  const secondImage = await sendCommand("Send image revision");
+  assert.equal(secondImage.edges.length, 1);
+  assert.equal(secondImage.nodes.filter(node => node.type === "imageModel").length, 1);
+  assert.equal(secondImage.imageCalls[1].sourceUrl, createdModel.data.resultUrl);
   await page.goto("http://127.0.0.1:" + vite.httpServer.address().port + "/test/browser/assistant-ui.html?integrated=1&requests=1&emptyControls=1");
   const lens = await sendCommand("Set 2K and a 50mm lens");
   assert.equal(lens.edges.filter(edge => edge.to.port === "cameraIn").length, 1);
@@ -884,7 +908,7 @@ try {
     }
   }
   assert.deepEqual(errors, []); assert.deepEqual(requests, []);
-  console.log(JSON.stringify({ ok: true, directory, apiCalls: 0, simulatedEdits: 1, checks: ["assistant icon", "left-aligned ports", "compact node", "node Context with persisted briefs", "chat-only settings gear and grouped controls", "model selection and missing-target recovery", "results-only sidebar", "chat-first dialog", "Enter/Shift-Enter", "automatic description output", "discussion preserves output", "manual mode", "preview returns to conversation", "Advanced Edit version and activity", "versions", "keyboard isolation", "scope cleanup", "mobile and desktop", "connection-gated node shortcuts outside conversation", "shortcuts publish without changing drafts, switches or rendering", "real React batched request lifecycle", "Camera and Style creation and reuse", "Advanced Edit followed by two auto revisions", "connected Preview updates", "failure unlocks without retry"] }, null, 2));
+  console.log(JSON.stringify({ ok: true, directory, apiCalls: 0, simulatedEdits: 1, checks: ["assistant icon", "left-aligned ports", "compact node", "node Context with persisted briefs", "chat-only settings gear and grouped controls", "model selection and missing-target recovery", "results-only sidebar", "chat-first dialog", "Enter/Shift-Enter", "automatic description output", "discussion preserves output", "manual mode", "preview returns to conversation", "Advanced Edit version and activity", "versions", "keyboard isolation", "scope cleanup", "mobile and desktop", "connection-gated node shortcuts outside conversation", "shortcuts publish without changing drafts, switches or rendering", "real React batched request lifecycle", "Favorite Image Model creation and reuse", "Camera and Style creation and reuse", "Advanced Edit followed by two auto revisions", "connected Preview updates", "failure unlocks without retry"] }, null, 2));
 } catch (error) {
   console.error(JSON.stringify({ directory, errors, requests, body: await page?.locator("body").innerText().catch(() => "") }));
   await page?.screenshot({ path: path.join(directory, "failure.png") }).catch(() => {});

@@ -908,6 +908,7 @@ function buildHealthPayload() {
       assistantFreshImages: true,
       assistantSettings: true,
       assistantControlCreation: true,
+      assistantImageModelCreation: true,
       seedanceMultiProviderDrafts: true,
       nanoBanana3: true,
       nanoBanana3Krea: true,

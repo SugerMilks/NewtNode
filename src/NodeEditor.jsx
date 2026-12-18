@@ -60,7 +60,7 @@ import { NewtLearningControls } from "./components/NewtLearningControls.jsx";
 import "./components/newtLearning.css";
 const NewtLearningDialog = React.lazy(() => import("./components/NewtLearningDialog.jsx"));
 import { buildMyNewtLocalWorkflow } from "./myNewt/localActions.js";
-import { myNewtFavoriteCreationPatch, applyMyNewtPresetModelChoices } from "./myNewt/favoriteModels.js";
+import { myNewtFavoriteCreationPatch, applyMyNewtPresetModelChoices, normalizeMyNewtFavoriteModels } from "./myNewt/favoriteModels.js";
 import { buildMyNewtDuplicateGraph } from "./myNewt/localCopies.js";
 import { useNewtPresets } from "./myNewt/useNewtPresets.js";
 import { bindNewtPresetInputs, buildNewtPresetGraph, instantiateNewtPreset, newtPresetOffset } from "./myNewt/presets.js";
@@ -409,7 +409,7 @@ import { assistantSettingsScope, planAssistantSettings, validatedSettingChanges 
 import { runAssistantImageSet } from "./nodeRunners/assistantImageSet.js";
 import { runAssistantConversation } from "./nodeRunners/assistant.js";
 import { assistantWorkspace } from "./assistantWorkspace.js";
-import { assistantCompletionPatch, normalizeAssistantLook, normalizeAssistantControls } from "./assistantConversation.js";
+import { assistantCompletionPatch, assistantRequestsImageModel, normalizeAssistantLook, normalizeAssistantControls, sameAssistantContext } from "./assistantConversation.js";
 import { isAssistantQuickAction, prepareAssistantQuickAction, assistantQuickActionCompletionPatch } from "./assistantQuickActions.js";
 import { smartTextGenerationContext, migrateSmartTextInputs } from "./smartTextPrompt.js";
 import {
@@ -1192,8 +1192,9 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     [modelPreferences, modelPreferencesReady]
   );
   const assistantSettingsRef = React.useRef(null);
-  assistantSettingsRef.current = { lockedIds: groupView.lockedIds, provider: generationProvider, models: enabledImageModels, activeCanvasId,
+  const assistantSettings = { lockedIds: groupView.lockedIds, provider: generationProvider, models: enabledImageModels, activeCanvasId, modelPreferencesReady,
     pushUndoSnapshot, placementRect, occupiedPlacementRects, settleNewNodePlacement, getConnectionError };
+  assistantSettingsRef.current = assistantSettings;
   const enabledCoverageModels = React.useMemo(
     () => coverageModelOptions.filter((model) => enabledImageModels.includes(model)),
     [enabledImageModels]
@@ -6363,13 +6364,20 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     }
     const beforeRequest = current;
     const command = action === "assistant-chat" && assistantModelCommand(current.data.assistantMessage);
+    const reject = error => {
+      updateAssistantNode(current.id, { status: "error", error });
+      return { status: "error" };
+    };
+    const newModelChoice = chat => assistantNewModelChoice(chat, nodesRef.current, edgesRef.current, assistantSettingsRef.current, command?.model);
+    const directPrompt = action === "assistant-generate-prompt" && current.data.resultText?.trim() && !current.data.assistantProposal?.trim();
+    const mayCreate = directPrompt || (action === "assistant-chat" && assistantRequestsImageModel(command?.request ?? current.data.assistantMessage));
+    const choice = mayCreate && newModelChoice(current);
+    if (choice?.error) return reject(choice.error);
+    // Plan against normal defaults without publishing a node for a clarification or rejected turn.
+    const pendingModel = choice?.model ? assistantPendingModel(current, choice.model, generationProvider) : null;
     let requestedModelPatch;
-    if (command) {
+    if (command && !pendingModel) {
       const model = assistantTarget(current, assistantImageTargets(current.id, nodesRef.current, edgesRef.current));
-      const reject = error => {
-        updateAssistantNode(current.id, { status: "error", error });
-        return { status: "error" };
-      };
       if (!model) return reject("Connect and select one Image Model in Chat Settings > Image Actions first.");
       if (groupView.lockedIds.has(model.id)) return reject("Unlock the Image Model's group before switching models.");
       if (model.data.status === "running" || model.data.outpaintBusy) return reject("Wait for the Image Model to finish before switching models.");
@@ -6401,6 +6409,30 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     const incoming = byNode[current.id] || {};
     let target, revisionSource, autoRevision = false, autoGeneration = false, freshImage = false, generationSignature = "", imageJobs = [];
     let selectedSheets = [];
+    // After accepting a reply, current includes the model's own Working brief update.
+    const checkChatContext = live => {
+      if (action === "assistant-chat" && !sameAssistantContext(current.data, live.data)) {
+        throw new Error("Context changed. Image submission stopped. Send your request again to use the updated brief.");
+      }
+    };
+    const applyGraphChanges = (live, model, edits) => {
+      const env = assistantSettingsRef.current;
+      const apply = node => edits?.patches.has(node.id) ? { ...node, data: { ...node.data, ...edits.patches.get(node.id) } } : node;
+      const added = assistantControlAdditions(edits?.additions || new Map(), apply(model), env, pendingModel ? live : null);
+      let next = edits?.patches.size ? nodesRef.current.map(apply) : nodesRef.current;
+      for (const previous of edits?.sheets || []) {
+        next = syncDirectorWardrobes(next, edgesRef.current, previous);
+        next = syncConnectedPreviewNodes(next, previous.id, edgesRef.current);
+      }
+      // Snapshot before publishing either half of the graph. A same-turn render reads both refs.
+      env.pushUndoSnapshot(current.canvasId, nodesRef.current.map(n => n.id === current.id ? beforeRequest : n));
+      nodesRef.current = added.nodes.length ? next.concat(added.nodes) : next;
+      if (added.nodes.length) {
+        edgesRef.current = edgesRef.current.concat(added.edges);
+        setEdges(edgesRef.current);
+        for (const node of added.nodes) void env.settleNewNodePlacement(node.id).catch(() => {});
+      }
+    };
     const currentRevisionSource = (sourceNode, graph, targets = assistantImageTargets(sourceNode.id, nodesRef.current, edgesRef.current)) => {
       const selected = assistantLinkedImages(sourceNode, targets).selected;
       if (selected) return selected;
@@ -6412,11 +6444,17 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
     assistantRunsRef.current.add(current.id);
     updateAssistantNode(current.id, { status: "running", error: "", assistantRequestId: requestId, assistantSetProgress: null, assistantSetStop: false, assistantBusy: ["assistant-generate-image", "assistant-generate-prompt"].includes(action) });
     try {
-      if (action === "assistant-generate-prompt") current = { ...current, data: { ...current.data, assistantUseResult: false } };
+      if (action === "assistant-generate-prompt") {
+        current = { ...current, data: { ...current.data, assistantUseResult: false } };
+        if (pendingModel) {
+          applyGraphChanges(current, pendingModel);
+          byNode = buildIncomingByNode(nodesRef.current, edgesRef.current);
+        }
+      }
       if (action === "assistant-chat" || isAssistantQuickAction(action)) {
         const quickAction = isAssistantQuickAction(action) ? prepareAssistantQuickAction(current, action, incoming) : null;
         const submittedTargets = assistantImageTargets(current.id, nodesRef.current, edgesRef.current);
-        const submittedTarget = assistantTarget(current, submittedTargets);
+        const submittedTarget = pendingModel || assistantTarget(current, submittedTargets);
         // Stage compound commands. A later unsupported setting must not leave a model switch behind.
         const plannedTarget = requestedModelPatch ? { ...submittedTarget, data: { ...submittedTarget.data, ...requestedModelPatch } } : submittedTarget;
         const plannedNodes = requestedModelPatch ? nodesRef.current.map(n => n.id === submittedTarget.id ? plannedTarget : n) : nodesRef.current;
@@ -6434,12 +6472,18 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         if (modelImageConnections.some(connection => !connectedImagePromptItems([connection], byNode).some(item => item.url))) throw new Error("A connected Image Model reference is not ready. No Assistant request was submitted.");
         revisionSource = quickAction ? null : currentRevisionSource(current, byNode, submittedTargets);
         const chatNode = command ? { ...current, data: { ...current.data, assistantMessage: command.request } } : current;
+        const workspace = quickAction ? undefined : assistantWorkspace(current, plannedNodes, edgesRef.current, requestGraph, plannedTarget, revisionSource, enabledImageModels);
+        const generationContext = smartTextGenerationContext(current.id, plannedNodes, edgesRef.current);
+        if (pendingModel) {
+          workspace.imageTarget = "onRequest";
+          generationContext.models = [pendingModel.data.model];
+        }
         let processed = await runAssistantConversation({ node: quickAction?.node || chatNode, quickAction: quickAction?.action, incoming: requestIncoming,
           imageInputs: connectedAssetItems(requestIncoming.imageIn).filter(item => item.type === "image"),
           videoInputs: connectedAssetItems(requestIncoming.videoIn).filter(item => item.type === "video"),
           modelImageInputs: connectedImagePromptItems(modelImageConnections, byNode),
-          workspace: quickAction ? undefined : assistantWorkspace(current, plannedNodes, edgesRef.current, requestGraph, plannedTarget, revisionSource, enabledImageModels),
-          generationContext: { ...smartTextGenerationContext(current.id, plannedNodes, edgesRef.current),
+          workspace,
+          generationContext: { ...generationContext,
             ...(controls ? { settings: controls.catalog } : {}),
             ...(requestGraph === byNode ? submittedModelContext : assistantModelContext(submittedTarget, requestGraph)) }, workflowContext: context,
           canRevise: !quickAction && Boolean(submittedTarget && revisionSource?.url),
@@ -6447,11 +6491,19 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           canGenerate: !quickAction && Boolean(submittedTarget) });
         if (!isCurrent(current.id)) return { status: "skipped" };
         const live = nodesRef.current.find(item => item.id === current.id);
+        const imageRequested = !quickAction && ["generate", "revise", "create_set"].includes(processed.imageAction);
+        if (imageRequested) checkChatContext(live);
+        if (pendingModel && imageRequested && (live.canvasId !== pendingModel.canvasId || assistantSettingsRef.current.provider !== generationProvider
+          || newModelChoice(live)?.model !== choice.model)) {
+          throw new Error("The Image Model connection, Favorite or availability changed. No nodes were added or images submitted. Send your request again.");
+        }
+        if (pendingModel && !imageRequested && processed.settingChanges?.length) {
+          throw new Error("Ask to generate an image with these settings or connect an Image Model first. No changes were made.");
+        }
         const liveTargets = assistantImageTargets(live.id, nodesRef.current, edgesRef.current);
-        const liveTarget = assistantTarget(live, liveTargets);
+        const liveTarget = pendingModel || assistantTarget(live, liveTargets);
         const liveSource = assistantLinkedImages(live, liveTargets).selected;
-        if (!quickAction && ["generate", "revise", "create_set"].includes(processed.imageAction)
-          && (liveSource?.id !== submittedSource?.id || liveSource?.url !== submittedSource?.url)) {
+        if (imageRequested && (liveSource?.id !== submittedSource?.id || liveSource?.url !== submittedSource?.url)) {
           throw new Error("The selected connected image changed while Assistant was replying. No image generation was submitted. Send your request again to use the current image.");
         }
         // Validate the reply against one live snapshot. Rendering uses a fresh one after settings are applied.
@@ -6471,7 +6523,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         if (autoRevision && liveTarget.data.model !== submittedImageModel) {
           throw new Error("The Image Model changed during chat. Send the edit again to use the current model.");
         }
-        if (!quickAction && processed.imageAction === "revise" && revisionSource?.revisionReference
+        if (!quickAction && processed.imageAction === "revise" && (pendingModel || revisionSource?.revisionReference)
           && current.data.assistantAutoRevise !== false && current.data.assistantProposePrompt !== false) {
           if (!autoRevision || generationChanged()) {
             throw new Error("The image, connected inputs or revision settings changed. No image revision was submitted. Check Revise images under Settings > Image Actions and send your request again with one editable source.");
@@ -6519,30 +6571,14 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
         }
         if (imageJobs.length) patch.assistantConversation.push({ role: "assistant", content: `Creating ${imageJobs.length} separate images (each billed individually):\n${imageJobs.map((job, index) => `${index + 1}. ${job.label}`).join("\n")}` });
         const rendering = autoGeneration || autoRevision || imageJobs.length > 0;
-        if (edits) {
-          let next = nodesRef.current.map(n => edits.patches.has(n.id) ? { ...n, data: { ...n.data, ...edits.patches.get(n.id) } } : n);
-          for (const previous of edits.sheets) {
-            next = syncDirectorWardrobes(next, edgesRef.current, previous);
-            next = syncConnectedPreviewNodes(next, previous.id, edgesRef.current);
-          }
-          const env = assistantSettingsRef.current;
-          const added = assistantControlAdditions(edits.additions, liveTarget, env);
-          // Snapshot before publishing either half of the graph. A same-turn render reads both refs.
-          env.pushUndoSnapshot(current.canvasId, nodesRef.current.map(n => n.id === current.id ? beforeRequest : n));
-          nodesRef.current = added.nodes.length ? next.concat(added.nodes) : next;
-          if (added.nodes.length) {
-            edgesRef.current = edgesRef.current.concat(added.edges);
-            setEdges(edgesRef.current);
-            for (const node of added.nodes) void env.settleNewNodePlacement(node.id).catch(() => {});
-          }
-        }
+        if (edits || (pendingModel && rendering)) applyGraphChanges(live, liveTarget, edits);
         updateAssistantNode(current.id, { ...patch, status: rendering ? "running" : "complete", assistantRequestId: rendering ? requestId : "", assistantBusy: rendering });
         if (!rendering) { loadOutputHistory(); return { status: "complete" }; }
         // A chat image request authorizes its own render, independent of prompt-output publishing.
         freshImage = processed.freshImage === true && !autoRevision;
         current = { ...live, data: { ...live.data, ...patch, resultText: imageJobs.length ? live.data.resultText : processed.prompt,
           assistantProposal: "", assistantUseResult: imageJobs.length ? Boolean(!freshImage && assistantSelectedImage(live.data)?.url && live.data.assistantReviewResult !== false) : autoRevision } };
-        if (autoGeneration || (autoRevision && revisionSource?.revisionReference) || imageJobs.length || edits) {
+        if (autoGeneration || (autoRevision && revisionSource?.revisionReference) || imageJobs.length || edits || pendingModel) {
           const renderTarget = nodesRef.current.find(item => item.id === liveTarget.id);
           generationSignature = assistantGenerationSignature(nodesRef.current.find(item => item.id === current.id), renderTarget, nodesRef.current, edgesRef.current);
         }
@@ -6615,6 +6651,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
             const liveTargets = assistantImageTargets(live.id, nodesRef.current, edgesRef.current);
             const liveSelection = assistantLinkedImages(live, liveTargets).selected;
             if (live.data.assistantSetStop) throw new Error("Stopped after the current image.");
+            checkChatContext(live);
             if (assistantTarget(live, liveTargets)?.id !== target.id
               || liveSelection?.id !== expectedSelection?.id || liveSelection?.url !== expectedSelection?.url
               || generationSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
@@ -6654,11 +6691,12 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
       const count = autoRevision || autoGeneration ? 1 : nodeBatchCount(target, 9);
       const settled = await settleSequential(nodeRunIndexes(count), index => {
         if (!isCurrent(current.id) || !isCurrent(target.id)) throw new Error("Assistant context changed; remaining images were not submitted.");
+        const live = nodesRef.current.find(item => item.id === current.id);
+        checkChatContext(live);
         if (JSON.stringify(fullModelContext) !== JSON.stringify(assistantModelContext(target, buildIncomingByNode(nodesRef.current, edgesRef.current)))) {
           throw new Error("Connected Image Model inputs changed before image submission. Send your request again to use the current settings. No further images were submitted.");
         }
         if (autoRevision) {
-          const live = nodesRef.current.find(item => item.id === current.id);
           const liveSource = currentRevisionSource(live);
           const liveTarget = assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current));
           if (live.data.assistantAutoRevise === false || liveSource?.id !== selected?.id || liveSource?.url !== selected?.url
@@ -6667,7 +6705,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
           }
         }
         if (generationSignature) {
-          const live = nodesRef.current.find(item => item.id === current.id), liveTarget = nodesRef.current.find(item => item.id === target.id);
+          const liveTarget = nodesRef.current.find(item => item.id === target.id);
           if ((autoGeneration && live.data.assistantGenerateImages === false)
             || assistantTarget(live, assistantImageTargets(live.id, nodesRef.current, edgesRef.current))?.id !== target.id
             || generationSignature !== assistantGenerationSignature(live, liveTarget, nodesRef.current, edgesRef.current)) {
@@ -8069,6 +8107,7 @@ export default function NodeEditor({ active = true, lookRequest, onLookRequestCo
               myNewtController={node.type === "myNewt" ? myNewtController : undefined}
               assistantTargets={node.type === "text" ? assistantImageTargets(node.id, nodes, edges)
                 .map(target => groupView.lockedIds.has(target.id) ? { ...target, modelLocked: true } : target) : undefined}
+              autoImageModel={node.type === "text" ? assistantNewModelChoice(node, nodes, edges, assistantSettings)?.model : undefined}
               node={node}
               workflowContext={cardContext}
               connectedPortKeys={connectedPortKeys}
@@ -8288,6 +8327,7 @@ function NodeCard({
   node,
   previewZoom,
   assistantTargets = [],
+  autoImageModel,
   hidden = false,
   groupLocked = false,
   workflowContext,
@@ -8521,6 +8561,7 @@ function NodeCard({
         node={node}
         previewZoom={previewZoom}
         assistantTargets={assistantTargets}
+        autoImageModel={autoImageModel}
         hidden={hidden}
         workflowContext={workflowContext}
         myNewtController={myNewtController}
@@ -8734,6 +8775,7 @@ function NodeBody({
   node,
   previewZoom,
   assistantTargets = [],
+  autoImageModel,
   hidden = false,
   workflowContext,
   myNewtController,
@@ -8921,6 +8963,7 @@ function NodeBody({
         sourceLabel={sourceLabel}
         targets={assistantTargets}
         modelControl={{
+          autoImageModel,
           options: (imageModelOptions || []).filter(model => !imageModelRunIssue(model, {}, generationProvider)),
           change: (modelNode, model) => onUpdate(modelNode.id, imageModelSelectionPatch(modelNode.data, model, generationProvider))
         }}
@@ -16005,6 +16048,30 @@ function assistantLookContext(target, incomingByNode = {}) {
   });
 }
 
+function assistantNewModelChoice(chat, nodes, edges, env, requestedModel) {
+  if (chat.data.assistantTargetId || chat.data.nodeDisabled || env.lockedIds.has(chat.id)
+    || chat.data.assistantGenerateImages === false || chat.data.assistantProposePrompt === false
+    || (env.activeCanvasId && chat.canvasId !== env.activeCanvasId)) return null;
+  // Muted destinations are still wired. Other consumers of the Prompt output are independent.
+  if (edges.some(({ from, to }) => from.nodeId === chat.id && from.port === "promptOut" && to.port === "promptIn"
+    && nodes.some(node => node.id === to.nodeId && node.type === "imageModel"))) return null;
+  if (env.modelPreferencesReady === false) return { error: "Wait for Image Model settings to load." };
+  const { favoriteImageModel } = normalizeMyNewtFavoriteModels(nodes.find(node => node.type === "myNewt")?.data);
+  const models = env.models.filter(name => !isSam3ImageModel(name) && !imageModelRunIssue(name, {}, env.provider));
+  const standard = createDefaultNodeData("imageModel", nodeTypeLabel("imageModel")).model;
+  const model = requestedModel || favoriteImageModel || (models.includes(standard) ? standard : models[0]);
+  if (!model) return { error: "Enable a compatible Image Model in Settings before generating." };
+  if (!models.includes(model)) return { error: imageModelRunIssue(model, {}, env.provider)
+    || `Enable ${model} in Settings or request a different Image Model.` };
+  return { model };
+}
+
+function assistantPendingModel(chat, model, provider) {
+  const data = createDefaultNodeData("imageModel", nodeTypeLabel("imageModel"));
+  return { id: createNodeId("imageModel"), type: "imageModel", canvasId: chat.canvasId,
+    data: { ...data, ...imageModelSelectionPatch(data, model, provider) } };
+}
+
 function assistantControlScope(target, graph, edges, env) {
   const inputs = graph[target.id] || {};
   if ((env.activeCanvasId && target.canvasId !== env.activeCanvasId) || hasBatchInputs(inputs)) return null;
@@ -16015,28 +16082,41 @@ function assistantControlScope(target, graph, edges, env) {
   });
 }
 
-function assistantControlAdditions(additions, target, env) {
+function assistantControlAdditions(additions, target, env, chat) {
   const nodes = [], edges = [];
-  if (!additions.size) return { nodes, edges };
-  const anchor = env.placementRect(target);
+  if (!chat && !additions.size) return { nodes, edges };
   const occupied = env.occupiedPlacementRects(new Set(), target.canvasId);
+  const connect = (source, port) => {
+    const output = getNodeConfig(source.type).output[0];
+    const from = { nodeId: source.id, port: output.id }, to = { nodeId: target.id, port };
+    const issue = env.getConnectionError(from, to, [source, target]);
+    if (issue) throw new Error(issue + ". No changes were made.");
+    edges.push({ id: createNodeId("edge"), from, to, color: output.color });
+  };
+  if (chat) {
+    const origin = env.placementRect(chat);
+    const size = estimatedNodeRect(target);
+    const position = nearbyNodePosition({ width: size.right - size.left, height: size.bottom - size.top },
+      { x: origin.right + 100, y: origin.top }, occupied);
+    target = { ...target, ...position };
+    connect(chat, "promptIn");
+    nodes.push(target);
+    occupied.push(estimatedNodeRect(target));
+  }
+  const anchor = chat ? estimatedNodeRect(target) : env.placementRect(target);
   let y = anchor.top;
   for (const type of ["camera", "style"]) {
     if (!additions.has(type)) continue;
     const { port, patch } = additions.get(type);
     const node = { id: createNodeId(type), type, canvasId: target.canvasId,
       data: { ...createDefaultNodeData(type, nodeTypeLabel(type)), ...patch } };
-    const output = getNodeConfig(type).output[0];
-    const from = { nodeId: node.id, port: output.id }, to = { nodeId: target.id, port };
-    const issue = env.getConnectionError(from, to, [node, target]);
-    if (issue) throw new Error(issue + ". No changes were made.");
+    connect(node, port);
     const size = estimatedNodeRect(node);
     const width = size.right - size.left, height = size.bottom - size.top;
     Object.assign(node, nearbyNodePosition({ width, height }, { x: anchor.left - width - 100, y }, occupied));
     occupied.push(estimatedNodeRect(node));
     y = node.y + height + 80;
     nodes.push(node);
-    edges.push({ id: createNodeId("edge"), from, to, color: output.color });
   }
   return { nodes, edges };
 }

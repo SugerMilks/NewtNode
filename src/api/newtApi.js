@@ -105,6 +105,9 @@ export async function fetchJsonApi(path, options = {}, label = "Request") {
     const body = JSON.parse(options.body || "{}");
     if (health.routes?.assistantConversation !== true) throw new Error("Restart NewtNode to activate Assistant conversations. No message or generation was submitted.");
     if (body.workspace && health.routes?.assistantWorkspace !== true) throw new Error("Restart NewtNode to activate Chat Model workspace guidance. No message or generation was submitted.");
+    if (body.workspace?.imageTarget === "onRequest" && health.routes?.assistantImageModelCreation !== true) {
+      throw new Error("Restart NewtNode to activate automatic Image Model creation in Chat Model. No message or generation was submitted.");
+    }
     if (body.abilities?.imageSets && health.routes?.assistantImageSets !== true) throw new Error("Restart NewtNode to activate Assistant image sets. No message or generation was submitted.");
     if (body.abilities?.generate && health.routes?.assistantImageGeneration !== true) throw new Error("Restart NewtNode to activate Assistant image generation. No message or generation was submitted.");
     if (body.workspace && (body.abilities?.generate || body.abilities?.imageSets) && health.routes?.assistantFreshImages !== true) throw new Error("Restart NewtNode to activate fresh images in Chat Model. No message or generation was submitted.");
